@@ -68,7 +68,36 @@ fin = True
 '''
 
 
+def reinicia_vw_si_toca():
+    """Si existe dibujo/REINICIAR_VW (lo deja Claude cuando el Vectorworks DE CLAUDE se queda bloqueado, p. ej. con el aviso de
+    «open document limit»), se termina ese proceso. Nunca toca el Vectorworks de Enrique: solo el pid de auto/vectorworks_claude.pid
+    y solo si ese proceso es Vectorworks. La próxima orden lo vuelve a abrir limpio."""
+    marca = os.path.join(D, "REINICIAR_VW")
+    if not os.path.exists(marca):
+        return
+    os.remove(marca)
+    try:
+        pid = int(open(os.path.join(VW, "auto", "vectorworks_claude.pid")).read().strip())
+        com = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout
+        if "/Contents/MacOS/Vectorworks" not in com:
+            log("reiniciar: el pid %d no es un Vectorworks (%s)" % (pid, com.strip()))
+            return
+        os.kill(pid, 15)
+        for _ in range(10):
+            time.sleep(1)
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                break
+        else:
+            os.kill(pid, 9)
+        log("reiniciado el Vectorworks de Claude (pid %d)" % pid)
+    except Exception as ex:
+        log("reiniciar: %r" % (ex,))
+
+
 def main():
+    reinicia_vw_si_toca()
     os.makedirs(COLA, exist_ok=True)
     os.makedirs(DESTINO, exist_ok=True)
     # 1 · órdenes terminadas → Supabase

@@ -230,6 +230,15 @@ class Conv:
             h = vs.LNewObj()
             if o.get("giro"):
                 vs.HRotate(h, c[0], c[1], float(o["giro"]))
+        elif t == "solido":
+            a = self.objeto(o["a"], T, k)
+            b = self.objeto(o["b"], T, k)
+            f = {"suma": vs.AddSolid, "resta": vs.SubtractSolid, "interseccion": vs.IntersectSolid}[o["op"]]
+            r = f(a, b)
+            h = r[1] if isinstance(r, tuple) else r
+            if not h:
+                _aviso("no ha salido la operación «%s» del sólido %s" % (o["op"], o.get("id")))
+                return None
         elif t == "extrusion":
             z0 = float(o.get("z0", 0))
             vs.BeginXtrd(z0, z0 + float(o["h"]))

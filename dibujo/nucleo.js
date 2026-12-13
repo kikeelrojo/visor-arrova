@@ -93,12 +93,14 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "cadena": return o.pts;
     case "grupo": return o.objetos.flatMap(puntosObj);
     case "extrusion": return o.v.map(v => [v[0], v[1]]);
+    case "solido": return (o.plano || []).flat();
   }
   return [];
 }
 function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; recortar)
   if (o.t === "grupo") return o.objetos.flatMap(segmentosObj);
   if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
+  if (o.t === "solido") return o.plano || [];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena") return [];
   return recorrido(o).T.filter(t => t.l).map(t => t.l);
 }
@@ -108,6 +110,7 @@ function cajaObj(o) {
   if (o.t === "texto") return cajaTexto(o);
   if (o.t === "cota" || o.t === "cadena") return cajaPts(lineasCota(o).flat());
   if (o.t === "extrusion") return cajaPts(o.v);
+  if (o.t === "solido") return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : cajaPts(componentes(o).flatMap(x => x.v));
   return cajaPts(poliAprox(o));
 }
 function distSeg(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); }
@@ -117,6 +120,7 @@ function distObj(p, o) {
   if (o.t === "grupo") return Math.min(...o.objetos.map(x => distObj(p, x)));
   if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
+  if (o.t === "solido") { let m = Infinity; for (const [a, b] of (o.plano || [])) m = Math.min(m, distSeg(p, a, b)); return m; }
   const pol = o.t === "extrusion" ? o.v : poliAprox(o); let m = Infinity;
   for (let i = 0; i < pol.length - 1; i++) m = Math.min(m, distSeg(p, pol[i], pol[i + 1]));
   const cerr = o.t === "extrusion" || recorrido(o).cerrado;
@@ -156,9 +160,12 @@ function transformar(o, m) {
     case "cota": { P(o.a); P(o.b); if (I.sx !== 1 || I.sy !== 1) o.d *= Math.sqrt(I.sx * I.sy); if (Math.abs(I.ang % 180) > 1e-6) { o.orient = "a"; } return o; }
     case "cadena": o.pts.forEach(P); return o;
     case "grupo": o.objetos = o.objetos.map(x => transformar(x, m)); return o;
+    case "solido": o.a = transformar(o.a, m); o.b = transformar(o.b, m); if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o;
   }
   return o;
 }
+// extrusiones que forman un sólido (en el orden del árbol)
+function componentes(o) { return o.t === "solido" ? componentes(o.a).concat(componentes(o.b)) : o.t === "extrusion" ? [o] : []; }
 function mueveObj(o, dx, dy) { return transformar(o, M.mover(dx, dy)); }
 // convertir a polilínea (Modificar › Convertir)
 function aPolilinea(o) {
@@ -282,6 +289,7 @@ function pintaObj(L, o, T, k, e, op) {
     for (const t of textosCota(o, e)) L.texto(T(t.p), t.txt.base, t.pt * k * PT, false, "centro", t.ang, col, t.txt.sup);
     return;
   }
+  if (o.t === "solido") { for (const [a, b] of (o.plano || [])) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(at.lw * k, null, col); } if (!o.plano) for (const x of componentes(o)) { caminoObj(L, x, T); L.stroke(at.lw * k, [1 * k, 1 * k], col); } return; }
   const cerrado = caminoObj(L, o, T);
   if (cerrado && at.relleno && !op.sinRelleno) {
     const r = at.relleno;

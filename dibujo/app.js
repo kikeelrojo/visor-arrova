@@ -370,39 +370,75 @@ function aplicaTransfSel(m, duplicar) {
   if (duplicar) { selec.clear(); nuevos.forEach(o => selec.add(o)); }
 }
 
-/* ---- recortar: quita el trozo de línea entre los cruces más cercanos al toque */
-function recortarEn(p) {
-  const o = tocaObj(p, true); if (!o || !["linea", "polilinea", "rect"].includes(o.t)) { toast("Toca una línea, polilínea o rectángulo"); return; }
-  let base = o.t === "rect" ? rectAPoli(o) : o.t === "linea" ? {t: "polilinea", v: [o.a, o.b], cerrada: false} : o;
-  if (base.v.some(v => v[2] === "arco")) { toast("Recortar todavía no trabaja con polilíneas con arcos"); return; }
-  const v = base.v.map(q => [q[0], q[1]]), n = v.length, cerr = !!base.cerrada, nseg = cerr ? n : n - 1;
-  // tramo tocado y parámetro a lo largo del contorno
-  let mejor = null;
-  for (let i = 0; i < nseg; i++) { const a = v[i], b = v[(i + 1) % n], d = distSeg(p, a, b); if (!mejor || d < mejor.d) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; mejor = {d, i, t: L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0}; } }
-  const otros = []; for (const x of objetosVisiblesEdit()) if (x !== o) otros.push(...segmentosObj(x));
-  for (let i = 0; i < nseg; i++) for (let j = i + 2; j < nseg; j++) if (!(cerr && i === 0 && j === nseg - 1)) otros.push([v[j], v[(j + 1) % n]]);
-  // cortes a lo largo: (índice de tramo + t)
-  const cortes = [];
-  for (let i = 0; i < nseg; i++) { const a = v[i], b = v[(i + 1) % n]; for (const [c, d] of otros) { const x = cruce(a, b, c, d); if (x && x[2] > 1e-9 && x[2] < 1 - 1e-9) cortes.push(i + x[2]); } }
-  const s = mejor.i + mejor.t; cortes.sort((a, b) => a - b);
-  let lo = null, hi = null; for (const c of cortes) { if (c < s) lo = c; else if (hi === null) hi = c; }
-  const pt = u => { const i = Math.min(Math.floor(u), nseg - 1), t = u - i, a = v[i], b = v[(i + 1) % n]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
-  const trozo = (u0, u1) => { const out = [pt(u0)]; for (let k = Math.floor(u0) + 1; k <= Math.ceil(u1) - 1 && k <= nseg; k++) out.push(v[k % n]); out.push(pt(u1)); return out; };
-  marca();
-  const lista = listaEdit(), idx = lista.indexOf(o); lista.splice(idx, 1);
-  const res = [];
-  if (cerr) {
-    if (!cortes.length) { cambiado(); return; }      // sin cruces: se borra entero
-    const a = lo !== null ? lo : cortes[cortes.length - 1] - nseg, b = hi !== null ? hi : cortes[0] + nseg;
-    const camino = []; const u0 = b, u1 = a + nseg; const N = v.concat(v);
-    const ptN = u => { const i = Math.floor(u), t = u - i, A = N[i % (2 * n)], B = N[(i + 1) % (2 * n)]; return [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]; };
-    camino.push(ptN(u0)); for (let k = Math.floor(u0) + 1; k <= Math.ceil(u1) - 1; k++) camino.push(N[k % n]); camino.push(ptN(u1));
-    res.push({t: "polilinea", cerrada: false, v: camino});
-  } else {
-    if (lo !== null) res.push({t: "polilinea", cerrada: false, v: trozo(0, lo)});
-    if (hi !== null) res.push({t: "polilinea", cerrada: false, v: trozo(hi, nseg)});
+/* ---- recortar: quita el trozo entre los cruces más cercanos al toque (líneas, polilíneas con arcos, rectángulos, círculos y arcos) */
+// primitivas de un recorrido: {l:[a,b]} o {a:{c,r,a0,ba}} (ba con signo, grados)
+function primDe(o) {
+  if (o.t === "ovalo") { const p = ptsOvalo(o, 96); return {P: p.map((q, i) => ({l: [q, p[(i + 1) % p.length]]})), cerrado: true}; }
+  const {T, cerrado} = recorrido(o); return {P: T.filter(t => t.l || t.a).map(t => t.l ? {l: [t.l[0].slice(), t.l[1].slice()]} : {a: Object.assign({}, t.a)}), cerrado};
+}
+function enPrim(pr, t) { if (pr.l) return [pr.l[0][0] + (pr.l[1][0] - pr.l[0][0]) * t, pr.l[0][1] + (pr.l[1][1] - pr.l[0][1]) * t]; const a = rad(pr.a.a0 + pr.a.ba * t); return [pr.a.c[0] + pr.a.r * Math.cos(a), pr.a.c[1] + pr.a.r * Math.sin(a)]; }
+function tEnArco(A, p) { const ang = grad(Math.atan2(p[1] - A.c[1], p[0] - A.c[0])); if (Math.abs(A.ba) >= 360 - 1e-9) return (((ang - A.a0) % 360 + 360) % 360) / 360 * Math.sign(A.ba || 1) * (A.ba < 0 ? -1 : 1) || (((ang - A.a0) % 360 + 360) % 360) / 360; return A.ba >= 0 ? (((ang - A.a0) % 360 + 360) % 360) / A.ba : (((A.a0 - ang) % 360 + 360) % 360) / -A.ba; }
+function tEnArcoCompleto(A, p) { const ang = grad(Math.atan2(p[1] - A.c[1], p[0] - A.c[0])); const d = A.ba >= 0 ? ((ang - A.a0) % 360 + 360) % 360 : ((A.a0 - ang) % 360 + 360) % 360; return d / Math.abs(A.ba); }
+function corteCirculo(c, r, a, b) {            // recta a-b con círculo: parámetros t de la recta
+  const d = [b[0] - a[0], b[1] - a[1]], f = [a[0] - c[0], a[1] - c[1]], A = d[0] * d[0] + d[1] * d[1], B = 2 * (f[0] * d[0] + f[1] * d[1]), C = f[0] * f[0] + f[1] * f[1] - r * r, disc = B * B - 4 * A * C;
+  if (A < 1e-12 || disc < 0) return []; const s = Math.sqrt(disc); return [(-B - s) / (2 * A), (-B + s) / (2 * A)];
+}
+function cortesEntre(pr, q) {                  // parámetros t (0–1) sobre pr donde la corta q
+  const out = [], dentro01 = t => t >= -1e-9 && t < 1 - 1e-7;
+  if (pr.l && q.l) { const x = cruce(pr.l[0], pr.l[1], q.l[0], q.l[1]); if (x && dentro01(x[2])) out.push(x[2]); }
+  else if (pr.l && q.a) { for (const t of corteCirculo(q.a.c, q.a.r, pr.l[0], pr.l[1])) { if (!dentro01(t)) continue; const u = tEnArcoCompleto(q.a, enPrim(pr, t)); if (u >= -1e-7 && u <= 1 + 1e-7) out.push(t); } }
+  else if (pr.a && q.l) { for (const t of corteCirculo(pr.a.c, pr.a.r, q.l[0], q.l[1])) { if (t < -1e-7 || t > 1 + 1e-7) continue; const p = [q.l[0][0] + (q.l[1][0] - q.l[0][0]) * t, q.l[0][1] + (q.l[1][1] - q.l[0][1]) * t], u = tEnArcoCompleto(pr.a, p); if (dentro01(u)) out.push(u); } }
+  else if (pr.a && q.a) {
+    const c1 = pr.a.c, c2 = q.a.c, r1 = pr.a.r, r2 = q.a.r, d = dist(c1, c2); if (d < 1e-9 || d > r1 + r2 || d < Math.abs(r1 - r2)) return out;
+    const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, r1 * r1 - a * a)), m = [c1[0] + a * (c2[0] - c1[0]) / d, c1[1] + a * (c2[1] - c1[1]) / d];
+    for (const sg of [1, -1]) { const p = [m[0] + sg * h * (c2[1] - c1[1]) / d, m[1] - sg * h * (c2[0] - c1[0]) / d], u = tEnArcoCompleto(pr.a, p), v = tEnArcoCompleto(q.a, p); if (dentro01(u) && v >= -1e-7 && v <= 1 + 1e-7) out.push(u); }
   }
-  for (const r of res) { const ok = r.v.filter((q, i) => i === 0 || dist(q, r.v[i - 1]) > 1e-6); if (ok.length < 2) continue; const nuevo = Object.assign({}, o, ok.length === 2 ? {t: "linea", a: ok[0], b: ok[1]} : {t: "polilinea", v: ok, cerrada: false}, {id: nid()}); delete nuevo.v; if (ok.length > 2) nuevo.v = ok; delete nuevo.cerrada; if (nuevo.t === "polilinea") nuevo.cerrada = false; else { delete nuevo.v; } delete nuevo.r; delete nuevo.giro; if (nuevo.t === "linea") { delete nuevo.relleno; } lista.splice(idx, 0, nuevo); }
+  return out;
+}
+function subPrim(pr, t0, t1) { if (pr.l) return {l: [enPrim(pr, t0), enPrim(pr, t1)]}; return {a: {c: pr.a.c, r: pr.a.r, a0: pr.a.a0 + pr.a.ba * t0, ba: pr.a.ba * (t1 - t0)}}; }
+// trozo de recorrido → vértices de polilínea (los arcos como vértice de control + radio, igual que ArcTo de Vectorworks)
+function verticesDe(prims) {
+  const v = [enPrim(prims[0], 0)];
+  for (const pr of prims) {
+    if (pr.l) { v.push(pr.l[1].slice()); continue; }
+    const n = Math.max(1, Math.ceil(Math.abs(pr.a.ba) / 120));
+    for (let i = 0; i < n; i++) {
+      const A = {c: pr.a.c, r: pr.a.r, a0: pr.a.a0 + pr.a.ba * i / n, ba: pr.a.ba / n};
+      const p0 = enPrim({a: A}, 0), p1 = enPrim({a: A}, 1), am = rad(A.a0 + A.ba / 2), k = A.r / Math.cos(rad(A.ba / 2));
+      v.push([A.c[0] + k * Math.cos(am), A.c[1] + k * Math.sin(am), "arco", A.r]); v.push(p1);
+    }
+  }
+  return v.filter((q, i) => i === 0 || dist(q, v[i - 1]) > 1e-7);
+}
+function recortarEn(p) {
+  const o = tocaObj(p, true);
+  if (!o || !["linea", "polilinea", "rect", "circulo", "arco", "ovalo"].includes(o.t) || o.bloq) { toast("Toca una línea, polilínea, rectángulo, círculo o arco (sin bloquear)"); return; }
+  const {P, cerrado} = primDe(o), n = P.length; if (!n) return;
+  // tramo tocado y su parámetro
+  let mejor = null;
+  P.forEach((pr, i) => { let d, t; if (pr.l) { const a = pr.l[0], b = pr.l[1], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0; d = dist(p, enPrim(pr, t)); } else { t = Math.max(0, Math.min(1, tEnArcoCompleto(pr.a, p))); d = Math.abs(dist(p, pr.a.c) - pr.a.r); if (tEnArcoCompleto(pr.a, p) > 1) d = Infinity; } if (!mejor || d < mejor.d) mejor = {d, i, t}; });
+  // cortes con lo demás y con el propio recorrido (tramos no contiguos)
+  const otros = []; for (const x of objetosVisiblesEdit()) if (x !== o && !["texto", "cota", "cadena"].includes(x.t)) { if (x.t === "solido") (x.plano || []).forEach(l => otros.push({l})); else if (x.t === "grupo") x.objetos.forEach(y => primDe(y).P.forEach(q => otros.push(q))); else primDe(x).P.forEach(q => otros.push(q)); }
+  const cortes = [];
+  P.forEach((pr, i) => { for (const q of otros) for (const t of cortesEntre(pr, q)) cortes.push(i + t); P.forEach((q, j) => { if (Math.abs(i - j) <= 1 || (cerrado && Math.abs(i - j) === n - 1)) return; for (const t of cortesEntre(pr, q)) cortes.push(i + t); }); });
+  for (let i = cortes.length - 1; i >= 0; i--) { cortes[i] = Math.max(0, cortes[i]); if (!cerrado && (cortes[i] < 1e-7 || cortes[i] > n - 1e-7)) cortes.splice(i, 1); }
+  if (!cortes.length) { toast("No se cruza con nada: para quitarlo entero, bórralo"); return; }
+  cortes.sort((a, b) => a - b); for (let i = cortes.length - 1; i > 0; i--) if (cortes[i] - cortes[i - 1] < 1e-7) cortes.splice(i, 1);
+  const s = mejor.i + mejor.t; let lo = null, hi = null; for (const c of cortes) { if (c < s - 1e-9) lo = c; else if (hi === null && c > s + 1e-9) hi = c; }
+  const trozo = (u0, u1) => { const out = []; for (let u = u0; u < u1 - 1e-9;) { const i = Math.floor(u + 1e-12), fin = Math.min(u1, i + 1), pr = P[((i % n) + n) % n]; out.push(subPrim(pr, u - i, fin - i)); u = fin; } return out; };
+  let piezas = [];
+  if (cerrado) { const a = lo !== null ? lo : cortes[cortes.length - 1] - n, b = hi !== null ? hi : cortes[0] + n; piezas.push(trozo(b, a + n)); }
+  else { if (lo !== null) piezas.push(trozo(0, lo)); if (hi !== null) piezas.push(trozo(hi, n)); }
+  marca();
+  const l = listaEdit(), idx = l.indexOf(o); if (idx >= 0) l.splice(idx, 1);
+  const base = {clase: o.clase}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) base[k] = o[k];
+  for (const pz of piezas.filter(x => x.length)) {
+    let nuevo;
+    if (pz.length === 1 && pz[0].l) nuevo = Object.assign({}, base, {t: "linea", a: pz[0].l[0], b: pz[0].l[1]});
+    else if (pz.every(x => x.a) && pz.every(x => dist(x.a.c, pz[0].a.c) < 1e-6 && Math.abs(x.a.r - pz[0].a.r) < 1e-6)) { const ba = pz.reduce((s_, x) => s_ + x.a.ba, 0), a0 = ba >= 0 ? pz[0].a.a0 : pz[0].a.a0 + ba; nuevo = Object.assign({}, base, {t: "arco", c: pz[0].a.c.slice(), r: pz[0].a.r, ini: ((a0 % 360) + 360) % 360, barrido: Math.abs(ba)}); }
+    else nuevo = Object.assign({}, base, {t: "polilinea", cerrada: false, v: verticesDe(pz)});
+    nuevo.id = nid(); l.splice(Math.max(0, idx), 0, nuevo);
+  }
   selec.clear(); cambiado();
 }
 /* ---- desfase */
@@ -609,6 +645,24 @@ function extruirSeleccion() {
     cambiado(); toast("Extrusión hecha: Vista › Axonometría para verla en 3D");
   });
 }
+// sumar / restar / intersecar: en «restar», al primero que seleccionaste se le quitan los demás (como el principal de Vectorworks)
+function booleana(op) {
+  const s = sel().filter(o => o.t === "extrusion" || o.t === "solido");
+  if (s.length < 2) { toast("Selecciona dos o más sólidos (extrusiones). En Restar, el primero que toques es al que se le resta"); return; }
+  toast("Calculando…", 6000);
+  setTimeout(() => {
+    marca(); const l = listaEdit(), pos = Math.min(...s.map(o => l.indexOf(o)));
+    const r = Tres.booleana(op, clon(s)); for (const k of ["lw", "linea", "pluma"]) if (s[0][k] !== undefined) r[k] = s[0][k];
+    for (const o of s) l.splice(l.indexOf(o), 1); l.splice(pos, 0, r);
+    selec.clear(); selec.add(r); cambiado(); toast({suma: "Sumados", resta: "Restados", interseccion: "Intersecados"}[op] + (r.plano ? "" : " (sin planta: revisa los sólidos)"));
+  }, 20);
+}
+function descomponerSolido() {
+  const s = sel().filter(o => o.t === "solido"); if (!s.length) { toast("Selecciona un sólido sumado, restado o intersecado"); return; }
+  marca(); const l = listaEdit(); selec.clear();
+  for (const o of s) { const i = l.indexOf(o); const partes = [o.a, o.b].map(x => { x.id = x.id || nid(); if (x.t === "solido" && !x.plano) Tres.planta(x); return x; }); l.splice(i, 1, ...partes); partes.forEach(x => selec.add(x)); }
+  cambiado();
+}
 function dedup(v) { const out = []; for (const q of v) if (!out.length || dist(q, out[out.length - 1]) > 1e-6) out.push(q); if (out.length > 2 && dist(out[0], out[out.length - 1]) < 1e-6) out.pop(); return out; }
 
 /* ---- PDF */
@@ -634,7 +688,7 @@ const MENUS = {
   vista: () => [["Encuadrar", encuadrar, "⌘4"], ["Ampliar", () => zoom(1.5), "⌘+"], ["Reducir", () => zoom(1 / 1.5), "⌘−"], "-", ["Modelo (capas de diseño)", () => irVista("capa")]].concat(D.hojas.map(h => ["Hoja " + h.n, () => irVista(h.id)])).concat(["-", ["Axonometría (3D)", () => window.Tres && Tres.abrir()], ["Planta", () => window.Tres && Tres.cerrar()], "-", ["Paletas", () => $("bPaletas").click()]]),
   texto: () => [["Tamaño", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Estilo", null, "", false, [["Normal", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Negrita", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Cursiva", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alineación", null, "", false, [["Izquierda", () => textoSel(o => o.alin = "izq")], ["Centro", () => textoSel(o => o.alin = "centro")], ["Derecha", () => textoSel(o => o.alin = "der")]]], ["Interlineado", null, "", false, [["Sencillo", () => textoSel(o => o.interlineado = 1.2)], ["1,5 líneas", () => textoSel(o => o.interlineado = 1.8)], ["Doble", () => textoSel(o => o.interlineado = 2.4)]]], ["Mayúsculas", null, "", false, [["MAYÚSCULAS", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["minúsculas", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Primera en mayúscula", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Editar texto", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "doble toque"], ["Fuente: Helvetica", null, "", true]],
   modificar: () => [["Mover", null, "", false, [["Mover…", dlgMover, "⇧⌘M"], ["Duplicar en matriz…", dlgMatriz]]], ["Enviar", null, "", false, [["Al frente", () => enviar("frente"), "⌘F"], ["Adelante", () => enviar("adelante")], ["Atrás", () => enviar("atras")], ["Al fondo", () => enviar("fondo"), "⌘B"]]], ["Alinear", null, "", false, [["Izquierda", () => alinear("izq")], ["Centro horizontal", () => alinear("ch")], ["Derecha", () => alinear("der")], "-", ["Arriba", () => alinear("arr")], ["Centro vertical", () => alinear("cv")], ["Abajo", () => alinear("abj")]]], ["Rotar", null, "", false, [["90° a la izquierda", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["90° a la derecha", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Girar…", dlgGirar], "-", ["Simetría horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Simetría vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Escalar objetos…", dlgEscalar], "-", ["Trama…", dlgTrama], "-", ["Recortar (herramienta)", () => ponHerr("recortar")], ["Unir", unir, "⌘J"], "-", ["Componer", componer], ["Descomponer", descomponer], ["Convertir", null, "", false, [["A polilínea", convertirPoli], ["A líneas (descomponer)", descomponer]]], "-", ["Agrupar", agrupar, "⌘G"], ["Desagrupar", desagrupar, "⌘U"], ["Editar grupo", () => editarGrupo(), "⌘["], ["Salir del grupo", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Bloquear", () => bloquear(true), "⌘K"], ["Desbloquear", () => bloquear(false), "⇧⌘K"]],
-  modelo: () => [["Extrusión…", extruirSeleccion, "⌘E"], ["Axonometría (3D)", () => window.Tres && Tres.abrir()], ["Crear vista 2D de la axonometría", () => window.Tres && Tres.vista2d(), "", !(window.Tres && Tres.abierto())]],
+  modelo: () => [["Extrusión…", extruirSeleccion, "⌘E"], "-", ["Sumar sólidos", () => booleana("suma"), "⌥⌘A"], ["Restar sólidos", () => booleana("resta"), "⌥⌘S"], ["Intersecar sólidos", () => booleana("interseccion"), "⌥⌘I"], ["Descomponer sólido", descomponerSolido], "-", ["Axonometría (3D)", () => window.Tres && Tres.abrir()], ["Crear vista 2D de la axonometría", () => window.Tres && Tres.vista2d(), "", !(window.Tres && Tres.abierto())]],
 };
 let menuAbierto = null;
 function cierraMenus() { $("desplegable").hidden = true; document.querySelectorAll(".menu.abierto").forEach(m => m.classList.remove("abierto")); menuAbierto = null; const s = document.querySelector(".desplegable.sub"); if (s) s.remove(); }
@@ -668,6 +722,8 @@ addEventListener("keydown", ev => {
   if (ev.key === "Enter" && ev.target.id !== "num") termina();
   if ((ev.key === "Backspace" || ev.key === "Delete") && ev.target.id !== "num") { ev.preventDefault(); borrarSel(); }
   if (cmd) {
+    const kc = (ev.code || "").replace("Key", "").toLowerCase();
+    if (ev.altKey && ["a", "s", "i"].includes(kc)) { ev.preventDefault(); booleana({a: "suma", s: "resta", i: "interseccion"}[kc]); return; }
     const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: () => guardar(), o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, "[": () => editarGrupo(), "]": salirGrupo, m: () => ev.shiftKey && dlgMover()};
     if (acc[k]) { ev.preventDefault(); acc[k](); }
     return;
@@ -763,7 +819,7 @@ function pintaInfo() {
   if (o.recorte) { infoViewport(p, o); return; }
   escalaPintado = escalaAct();
   const c = cajaPts(s.map(cajaObj).flatMap(b => [[b[0], b[1]], [b[2], b[3]]])), W_ = c[2] - c[0], H_ = c[3] - c[1], X = (c[0] + c[2]) / 2, Y = (c[1] + c[3]) / 2;
-  const tipos = {linea: "Línea", polilinea: "Polilínea", rect: "Rectángulo", circulo: "Círculo", ovalo: "Óvalo", arco: "Arco", texto: "Texto", cota: "Cota", cadena: "Cadena de cotas", grupo: "Grupo", extrusion: "Extrusión"};
+  const tipos = {linea: "Línea", polilinea: "Polilínea", rect: "Rectángulo", circulo: "Círculo", ovalo: "Óvalo", arco: "Arco", texto: "Texto", cota: "Cota", cadena: "Cadena de cotas", grupo: "Grupo", extrusion: "Extrusión", solido: "Sólido"};
   const una = s.length === 1;
   let h = '<div style="margin-bottom:4px"><b>' + (una ? tipos[o.t] || o.t : s.length + " objetos") + '</b>' + (una && o.bloq ? " · bloqueado" : "") + '</div>';
   h += '<div class="fila"><span>Clase</span><select data-k="clase">' + (valorComun(s, x => x.clase) === "—" ? "<option>—</option>" : "") + clasesLista().map(cl => '<option' + (cl === valorComun(s, x => x.clase) ? " selected" : "") + '>' + esc(cl) + '</option>').join("") + '</select></div>';
@@ -780,11 +836,13 @@ function pintaInfo() {
     if (o.t === "texto") h += '<div class="fila dos"><span>X · Y</span><input data-k="tx" value="' + nfmt(o.p[0]) + '"><input data-k="ty" value="' + nfmt(o.p[1]) + '"></div><textarea data-k="txt">' + esc(o.txt) + '</textarea><div class="fila dos"><span>Tamaño · Giro</span><select data-k="pt">' + [4, 5, 6, 7, 8, 10, 12, 14, 18, 24].map(n => '<option' + (n === o.pt ? " selected" : "") + '>' + n + '</option>').join("") + (![4, 5, 6, 7, 8, 10, 12, 14, 18, 24].includes(o.pt) ? '<option selected>' + o.pt + '</option>' : "") + '</select><input data-k="tgiro" value="' + nfmt(o.giro || 0) + '"></div><div class="fila"><span>Estilo</span><span><label><input type="checkbox" data-k="negrita"' + (o.negrita ? " checked" : "") + '> Negrita</label> <label><input type="checkbox" data-k="cursiva"' + (o.cursiva ? " checked" : "") + '> Cursiva</label></span></div><div class="fila"><span>Alineación</span><select data-k="alin">' + [["izq", "Izquierda"], ["centro", "Centro"], ["der", "Derecha"]].map(([v, t]) => '<option value="' + v + '"' + ((o.alin || "izq") === v ? " selected" : "") + '>' + t + '</option>').join("") + '</select></div>';
     if (o.t === "cota" || o.t === "cadena") h += '<div class="fila"><span>Separación</span><input data-k="d" value="' + nfmt(o.d) + '"></div><div class="fila"><span>Texto</span><input data-k="ctexto" value="' + esc(o.texto || "") + '" placeholder="la medida"></div>';
     if (o.t === "grupo") h += '<div class="fila"><span>Contiene</span><span>' + o.objetos.length + ' objetos</span></div><div class="botones"><button class="btn" id="bEdGr">Editar grupo</button></div>';
+    if (o.t === "solido") h += '<div class="fila"><span>Operación</span><span>' + ({suma: "suma", resta: "resta", interseccion: "intersección"})[o.op] + ' de ' + componentes(o).length + ' extrusiones</span></div><div class="botones"><button class="btn" id="bDescSol">Descomponer</button></div>';
     h += '<div class="fila"><span>Nombre</span><input data-k="nombre" value="' + esc(o.nombre || "") + '"></div>';
   }
   p.innerHTML = h;
   p.querySelectorAll("[data-k]").forEach(i => i.onchange = () => cambiaInfo(i.dataset.k, i.type === "checkbox" ? i.checked : i.value, s, {X, Y, W_, H_, c}));
   if ($("bEdGr")) $("bEdGr").onclick = () => editarGrupo(o);
+  if ($("bDescSol")) $("bDescSol").onclick = descomponerSolido;
 }
 function cambiaInfo(k, v, s, g) {
   const o = s[0], n = pnum(v);

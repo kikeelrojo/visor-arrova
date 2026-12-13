@@ -1,110 +1,194 @@
 "use strict";
-/* tresd.js · vista axonométrica de las extrusiones y «Crear vista 2D» (líneas vistas, sin las ocultas) */
+/* tresd.js · sólidos (extrusiones y sus sumas, restas e intersecciones), axonometría y líneas vistas («Crear vista 2D» y planta de los sólidos).
+   Usa lib3d.js (three.js + three-bvh-csg + three-mesh-bvh, en el global T3). */
 const Tres = (() => {
+  const {THREE, OrbitControls, mergeVertices, Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION} = T3;
+  const evaluador = new Evaluator(); evaluador.attributes = ["position", "normal"]; evaluador.useGroups = false;
   let ren = null, esc = null, cam = null, ctl = null, abiertoYa = false, grupo = null, caja = null;
   const div = $("v3d");
-  function prepara() {
-    if (ren) return;
-    ren = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
-    ren.setPixelRatio(window.devicePixelRatio || 1); ren.setClearColor(0xffffff, 1);
-    div.appendChild(ren.domElement);
-    esc = new THREE.Scene();
-    cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7);
-    cam.up.set(0, 0, 1);
-    ctl = new THREE.OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.screenSpacePanning = true;
-    ctl.addEventListener("change", pinta);
-  }
-  function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); pinta(); }
-  function pinta() { if (ren && abiertoYa) ren.render(esc, cam); }
-  function extrusiones() { const out = []; for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) for (const o of c.objetos) recoge(o, out, c); return out; }
-  function recoge(o, out, c) { if (o.t === "extrusion") out.push({o, c}); if (o.t === "grupo") o.objetos.forEach(x => recoge(x, out, c)); }
-  // malla de una extrusión: tapas (triangulación de THREE.Shape) y caras laterales; aristas: contorno de las tapas y verticales que no sean «lisas»
-  function malla(o) {
+
+  /* ---- geometría de un sólido */
+  function geoExtrusion(o) {
     const v = o.v.map(q => new THREE.Vector2(q[0], q[1])); if (THREE.ShapeUtils.isClockWise(v)) v.reverse();
-    const z0 = o.z0 || 0, z1 = z0 + o.h;
-    const geo = new THREE.ExtrudeGeometry(new THREE.Shape(v), {depth: o.h, bevelEnabled: false});
-    geo.translate(0, 0, z0);
-    const n = v.length, aristas = [];
-    for (let i = 0; i < n; i++) {
-      const a = v[i], b = v[(i + 1) % n];
-      aristas.push([[a.x, a.y, z0], [b.x, b.y, z0]], [[a.x, a.y, z1], [b.x, b.y, z1]]);
-      const p = v[(i - 1 + n) % n], u1 = new THREE.Vector2().subVectors(a, p).normalize(), u2 = new THREE.Vector2().subVectors(b, a).normalize();
-      const giro = Math.acos(Math.max(-1, Math.min(1, u1.dot(u2)))) * 180 / Math.PI;
-      aristas.push({p: [[a.x, a.y, z0], [a.x, a.y, z1]], lisa: giro < 15, n1: [u1.y, -u1.x], n2: [u2.y, -u2.x]});
-    }
-    return {geo, aristas};
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(v), {depth: o.h, bevelEnabled: false, curveSegments: 1});
+    g.translate(0, 0, o.z0 || 0); g.deleteAttribute("uv");
+    return g;
   }
-  function construye() {
-    if (grupo) { esc.remove(grupo); grupo.traverse(x => { if (x.geometry) x.geometry.dispose(); }); }
-    grupo = new THREE.Group(); grupo.userData.aristas = [];
-    const mat = new THREE.MeshBasicMaterial({color: 0xffffff, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide});
-    const lin = new THREE.LineBasicMaterial({color: 0x000000});
-    const pos = [];
-    for (const {o} of extrusiones()) {
-      if (!o.v || o.v.length < 3 || !(o.h > 0)) continue;
-      const m = malla(o), me = new THREE.Mesh(m.geo, mat); me.userData.o = o; grupo.add(me);
-      for (const a of m.aristas) { const s = Array.isArray(a) ? a : a.p; if (!(a.lisa)) pos.push(...s[0], ...s[1]); grupo.userData.aristas.push(a); }
-    }
-    // lo 2D de la capa activa, en el suelo y en gris (referencia)
-    const g2 = []; for (const o of capaAct().objetos) if (o.t !== "extrusion" && o.t !== "texto" && o.t !== "cota" && o.t !== "cadena") { const p = o.t === "grupo" ? [] : poliAprox(o); for (let i = 0; i < p.length - 1; i++) g2.push(p[i][0], p[i][1], 0, p[i + 1][0], p[i + 1][1], 0); if (recorrido(o).cerrado && p.length > 2) g2.push(p[p.length - 1][0], p[p.length - 1][1], 0, p[0][0], p[0][1], 0); }
-    const gl = new THREE.BufferGeometry(); gl.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); grupo.add(new THREE.LineSegments(gl, lin));
-    if (g2.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(g2, 3)); grupo.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({color: 0xbbbbbb}))); }
-    esc.add(grupo);
-    caja = new THREE.Box3().setFromObject(grupo);
+  const cache = new Map();                                       // clave → geometría (para no repetir booleanas)
+  function geoSolido(o) {
+    if (o.t === "extrusion") return geoExtrusion(o);
+    const k = JSON.stringify([o.op, o.a, o.b], (key, v) => key === "plano" || key === "id" || key === "clase" || key === "nombre" ? undefined : v);
+    if (cache.has(k)) return cache.get(k).clone();
+    const A = new Brush(geoSolido(o.a)), B = new Brush(geoSolido(o.b)); A.updateMatrixWorld(); B.updateMatrixWorld();
+    const r = evaluador.evaluate(A, B, {suma: ADDITION, resta: SUBTRACTION, interseccion: INTERSECTION}[o.op]);
+    const g = r.geometry; if (g.clearGroups) g.clearGroups();
+    if (cache.size > 200) cache.clear(); cache.set(k, g.clone());
+    return g;
   }
-  function abrir() {
-    if (!extrusiones().length) { toast("No hay extrusiones: selecciona un contorno cerrado y Modelo › Extrusión"); return; }
-    prepara(); abiertoYa = true; div.hidden = false; cv.style.visibility = "hidden"; $("axoEd").hidden = false;
-    construye();
-    const c = caja.getCenter(new THREE.Vector3()), s = caja.getSize(new THREE.Vector3()), R = Math.max(s.x, s.y, s.z) || 1000;
-    ctl.target.copy(c); cam.position.set(c.x + R, c.y - R, c.z + R * 0.82);         // axonometría: frente izquierdo, desde arriba
-    cam.userData.h = R * 1.8; ctl.update(); tam();
-  }
-  function cerrar() { if (!abiertoYa) return; abiertoYa = false; div.hidden = true; cv.style.visibility = ""; $("axoEd").hidden = true; pedir(); }
-  // ---- líneas vistas: se muestrean las aristas y se mira si algo las tapa (rayo hacia la cámara)
-  function vista2d() {
-    if (!abiertoYa) return;
-    const dir = new THREE.Vector3(); cam.getWorldDirection(dir);                  // hacia donde mira la cámara
-    const haciaCam = dir.clone().negate(), der = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), arr = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
-    const s = caja.getSize(new THREE.Vector3()), tam_ = Math.max(s.x, s.y, s.z) || 1000, eps = tam_ * 2e-5;
-    const ray = new THREE.Raycaster(), mallas = grupo.children.filter(x => x.isMesh);
-    const tapado = p => { ray.set(new THREE.Vector3(p[0], p[1], p[2]).addScaledVector(haciaCam, eps * 20), haciaCam); ray.far = tam_ * 10; return ray.intersectObjects(mallas, false).length > 0; };
-    const proy = p => { const v = new THREE.Vector3(p[0], p[1], p[2]); return [v.dot(der), v.dot(arr)]; };
-    const lineas = [];
-    for (const a of grupo.userData.aristas) {
-      let seg = Array.isArray(a) ? a : a.p;
-      if (!Array.isArray(a) && a.lisa) {                                          // vertical lisa (cilindros): solo si es silueta
-        const f1 = a.n1[0] * haciaCam.x + a.n1[1] * haciaCam.y, f2 = a.n2[0] * haciaCam.x + a.n2[1] * haciaCam.y;
-        if ((f1 > 0) === (f2 > 0)) continue;
+  function solidosDe(lista, out) { for (const o of lista) { if (o.t === "extrusion" || o.t === "solido") out.push(o); if (o.t === "grupo") solidosDe(o.objetos, out); } return out; }
+
+  /* ---- aristas para dibujar. Las booleanas dejan caras trianguladas con vértices en T, así que no se mira la vecindad de
+     triángulos: se agrupan las caras planas por plano, y en cada recta se cuenta cuántas veces cubre cada plano cada tramo.
+     Un tramo cubierto una vez por un plano es su borde. Si en ese tramo se encuentran planos que forman más de 20°, es arista;
+     si son casi paralelos (facetas de un cilindro), solo se dibuja cuando es silueta para la vista. */
+  function aristas(geo, haciaCam) {
+    const g = geo.index ? geo.toNonIndexed() : geo, P = g.attributes.position.array, nt = P.length / 9;
+    const bb = new THREE.Box3().setFromBufferAttribute(g.attributes.position), tam = Math.max(...bb.getSize(new THREE.Vector3()).toArray()) || 1000;
+    const tolD = tam * 2e-6 + 1e-3, tolA = 2e-4;
+    const regiones = new Map(), rectas = new Map(), normR = [];
+    const rd = (x, t) => Math.round(x / t);
+    for (let f = 0; f < nt; f++) {
+      const A = [P[9 * f], P[9 * f + 1], P[9 * f + 2]], B = [P[9 * f + 3], P[9 * f + 4], P[9 * f + 5]], C = [P[9 * f + 6], P[9 * f + 7], P[9 * f + 8]];
+      const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+      let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const ln = Math.hypot(...n); if (ln < 1e-9) continue; n = n.map(x => x / ln);
+      const d = n[0] * A[0] + n[1] * A[1] + n[2] * A[2], kr = rd(n[0], tolA) + "," + rd(n[1], tolA) + "," + rd(n[2], tolA) + "," + rd(d, tolD * 50);
+      let r = regiones.get(kr); if (r === undefined) { r = normR.length; regiones.set(kr, r); normR.push(new THREE.Vector3(...n)); }
+      for (const [p, q] of [[A, B], [B, C], [C, A]]) {
+        let w = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; const lw = Math.hypot(...w); if (lw < 1e-6) continue; w = w.map(x => x / lw);
+        const sg = w[0] < -1e-9 || (Math.abs(w[0]) <= 1e-9 && (w[1] < -1e-9 || (Math.abs(w[1]) <= 1e-9 && w[2] < 0))) ? -1 : 1; w = w.map(x => x * sg);
+        const tp = p[0] * w[0] + p[1] * w[1] + p[2] * w[2], tq = q[0] * w[0] + q[1] * w[1] + q[2] * w[2];
+        const o = [p[0] - w[0] * tp, p[1] - w[1] * tp, p[2] - w[2] * tp];             // punto de la recta más cercano al origen
+        const kl = rd(w[0], tolA) + "," + rd(w[1], tolA) + "," + rd(w[2], tolA) + "|" + rd(o[0], tolD * 50) + "," + rd(o[1], tolD * 50) + "," + rd(o[2], tolD * 50);
+        let L = rectas.get(kl); if (!L) { L = {w, o, tr: []}; rectas.set(kl, L); }
+        L.tr.push([Math.min(tp, tq), Math.max(tp, tq), r]);
       }
-      const [A, B] = seg, L = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]); if (L < 1e-6) continue;
-      const P = t => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t];
-      const n = Math.max(6, Math.min(160, Math.ceil(L / (tam_ / 300))));
-      let ini = null, prevT = 0, prevV = !tapado(P(0)); if (prevV) ini = 0;
-      for (let i = 1; i <= n; i++) {
-        const t = i / n, vis = !tapado(P(t));
-        if (vis !== prevV) {                                                       // afinar el cambio
-          let lo = prevT, hi = t; for (let k = 0; k < 12; k++) { const m = (lo + hi) / 2; if (!tapado(P(m)) === prevV) lo = m; else hi = m; }
-          const tc = (lo + hi) / 2;
-          if (prevV) { lineas.push([proy(P(ini)), proy(P(tc))]); ini = null; } else ini = tc;
+    }
+    const cosP = Math.cos(20 * Math.PI / 180), out = [];
+    for (const {w, o, tr} of rectas.values()) {
+      const cortes = [...new Set(tr.flatMap(t => [t[0], t[1]]))].sort((a, b) => a - b);
+      let actual = null;
+      const cierra = () => { if (actual) { const A = [o[0] + w[0] * actual.t0, o[1] + w[1] * actual.t0, o[2] + w[2] * actual.t0], B = [o[0] + w[0] * actual.t1, o[1] + w[1] * actual.t1, o[2] + w[2] * actual.t1]; out.push([A, B, normR[actual.r1], actual.r2 != null ? normR[actual.r2] : null]); actual = null; } };
+      for (let i = 0; i < cortes.length - 1; i++) {
+        const t0 = cortes[i], t1 = cortes[i + 1], tm = (t0 + t1) / 2; if (t1 - t0 < 1e-6) continue;
+        const cuenta = new Map(); for (const t of tr) if (t[0] <= tm && t[1] >= tm) cuenta.set(t[2], (cuenta.get(t[2]) || 0) + 1);
+        const borde = [...cuenta].filter(([, c]) => c % 2 === 1).map(([r]) => r);
+        let dibuja = false, r1 = borde[0], r2 = borde.length > 1 ? borde[1] : null;
+        if (borde.length === 1) dibuja = true;
+        else if (borde.length >= 2) {
+          let minCos = 1; for (let a = 0; a < borde.length; a++) for (let b = a + 1; b < borde.length; b++) { const c = normR[borde[a]].dot(normR[borde[b]]); if (c < minCos) { minCos = c; r1 = borde[a]; r2 = borde[b]; } }
+          if (minCos < cosP) dibuja = true;
+          else if (haciaCam && (normR[r1].dot(haciaCam) > 0) !== (normR[r2].dot(haciaCam) > 0)) dibuja = true;
         }
+        if (dibuja) { if (actual && Math.abs(actual.t1 - t0) < 1e-6 && actual.r1 === r1) actual.t1 = t1; else { cierra(); actual = {t0, t1, r1, r2}; } }
+        else cierra();
+      }
+      cierra();
+    }
+    return out;
+  }
+  function unir(geos) {
+    let n = 0; const nn = geos.map(g => g.index ? g.toNonIndexed() : g); for (const g of nn) n += g.attributes.position.array.length;
+    const pos = new Float32Array(n); let k = 0; for (const g of nn) { pos.set(g.attributes.position.array, k); k += g.attributes.position.array.length; }
+    const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.BufferAttribute(pos, 3)); return out;
+  }
+  /* ---- líneas vistas de unos sólidos mirando en una dirección: [[x,y],[x,y]] en el plano de la vista (der, arr) */
+  function lineasVistas(sol, haciaCam, der, arr) {
+    const geos = sol.map(geoSolido);
+    const todo = unir(geos); todo.computeBoundsTree();
+    const malla = new THREE.Mesh(todo, new THREE.MeshBasicMaterial({side: THREE.DoubleSide}));
+    const bb = new THREE.Box3().setFromBufferAttribute(todo.attributes.position), s = bb.getSize(new THREE.Vector3()), tam = Math.max(s.x, s.y, s.z) || 1000, eps = tam * 1e-5;
+    const ray = new THREE.Raycaster(); ray.firstHitOnly = true; ray.far = tam * 10;
+    const tmp = new THREE.Vector3(), tmpN = new THREE.Vector3();
+    const proy = p => [p[0] * der.x + p[1] * der.y + p[2] * der.z, p[0] * arr.x + p[1] * arr.y + p[2] * arr.z];
+    const lineas = [];
+    for (const g of geos) for (const [A, B, n1, n2] of aristas(g, haciaCam)) {
+      tmpN.copy(n1); if (n2) tmpN.add(n2); if (tmpN.lengthSq() > 1e-12) tmpN.normalize();
+      const tapado = t => { tmp.set(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t).addScaledVector(haciaCam, eps * 30).addScaledVector(tmpN, eps * 10); ray.set(tmp, haciaCam); return ray.intersectObject(malla, false).length > 0; };
+      const L = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]); if (L < 1e-6) continue;
+      const pa = proy(A), pb = proy(B); if (dist(pa, pb) < tam * 1e-6) continue;          // arista de canto respecto a la vista
+      const n = Math.max(4, Math.min(200, Math.ceil(L / (tam / 400))));
+      const P = t => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t];
+      let prevV = !tapado(0), prevT = 0, ini = prevV ? 0 : null;
+      for (let i = 1; i <= n; i++) {
+        const t = i / n, vis = !tapado(t);
+        if (vis !== prevV) { let lo = prevT, hi = t; for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (!tapado(m) === prevV) lo = m; else hi = m; } const tc = (lo + hi) / 2; if (prevV) { lineas.push([proy(P(ini)), proy(P(tc))]); ini = null; } else ini = tc; }
         prevV = vis; prevT = t;
       }
       if (prevV && ini !== null) lineas.push([proy(P(ini)), proy(P(1))]);
     }
-    // a una capa nueva, al lado del modelo, como líneas 2D de la clase activa
-    const L2 = lineas.filter(l => dist(l[0], l[1]) > tam_ * 1e-5);
-    if (!L2.length) { toast("No sale ninguna línea"); return; }
-    const cajaL = cajaPts(L2.flat()), cajaM = (() => { let b = null; for (const o of capaAct().objetos) { escalaPintado = capaAct().escala; const q = cajaObj(o); b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])] : q; } return b || [0, 0, 0, 0]; })();
-    const dx = cajaM[2] + (cajaM[2] - cajaM[0]) * 0.2 + 1000 - cajaL[0], dy = cajaM[1] - cajaL[1];
-    marca();
-    const nombre = "Axo " + new Date().toLocaleDateString("es-ES", {day: "2-digit", month: "2-digit"}) + " " + new Date().toLocaleTimeString("es-ES", {hour: "2-digit", minute: "2-digit"});
-    const capa = {id: nid(), n: nombre, escala: capaAct().escala, vis: 0, objetos: L2.map(([a, b]) => ({id: nid(), t: "linea", clase: $("selClase").value || "l-0.05", a: [r3(a[0] + dx), r3(a[1] + dy)], b: [r3(b[0] + dx), r3(b[1] + dy)]}))};
-    D.capas.push(capa); cerrar(); irVista(capa.id); cambiado();
-    toast("Vista 2D: " + L2.length + " líneas en la capa «" + nombre + "»", 4000);
+    todo.disposeBoundsTree(); todo.dispose(); geos.forEach(g => g.dispose());
+    return fusiona(lineas.filter(l => dist(l[0], l[1]) > tam * 2e-5), tam * 1e-5).map(l => [[r3(l[0][0]), r3(l[0][1])], [r3(l[1][0]), r3(l[1][1])]]);
   }
-  return {abrir, cerrar, tam, vista2d, abierto: () => abiertoYa};
+  // une tramos colineales que se tocan o solapan (las caras trianguladas parten las aristas)
+  function fusiona(L, tol) {
+    const grupos = new Map();
+    for (const l of L) {
+      let ang = Math.atan2(l[1][1] - l[0][1], l[1][0] - l[0][0]); ang = ((ang % Math.PI) + Math.PI) % Math.PI; if (Math.PI - ang < 1e-6) ang = 0;
+      const n = [-Math.sin(ang), Math.cos(ang)], d = l[0][0] * n[0] + l[0][1] * n[1];
+      const k = Math.round(ang * 2e4) + "_" + Math.round(d / (tol * 100));
+      let g = grupos.get(k); if (!g) { g = {u: [Math.cos(ang), Math.sin(ang)], l: []}; grupos.set(k, g); } g.l.push(l);
+    }
+    const out = [];
+    for (const {u, l} of grupos.values()) {
+      const tr = l.map(x => { const t0 = x[0][0] * u[0] + x[0][1] * u[1], t1 = x[1][0] * u[0] + x[1][1] * u[1]; return t0 <= t1 ? [t0, t1, x[0], x[1]] : [t1, t0, x[1], x[0]]; }).sort((a, b) => a[0] - b[0]);
+      let cur = null;
+      for (const t of tr) { if (cur && t[0] <= cur[1] + tol * 20) { if (t[1] > cur[1]) { cur[1] = t[1]; cur[3] = t[3]; } } else { if (cur) out.push([cur[2], cur[3]]); cur = t.slice(); } }
+      if (cur) out.push([cur[2], cur[3]]);
+    }
+    return out;
+  }
+  /* ---- planta de un sólido (lo que se ve desde arriba): se guarda en o.plano para dibujarlo en 2D */
+  function planta(o) { try { o.plano = lineasVistas([o], new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)); } catch (e) { console.error(e); o.plano = null; } return o; }
+  function booleana(op, lista) {
+    // suma e intersección: todos con todos; resta: al primero se le restan los demás (como en Vectorworks)
+    let r = lista[0];
+    for (let i = 1; i < lista.length; i++) r = {id: nid(), t: "solido", op, clase: lista[0].clase, a: r, b: lista[i]};
+    return planta(r);
+  }
+
+  /* ---- vista axonométrica */
+  function prepara() {
+    if (ren) return;
+    ren = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
+    ren.setPixelRatio(window.devicePixelRatio || 1); ren.setClearColor(0xffffff, 1); div.appendChild(ren.domElement);
+    esc = new THREE.Scene(); cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7); cam.up.set(0, 0, 1);
+    ctl = new OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.screenSpacePanning = true; ctl.addEventListener("change", pinta);
+  }
+  function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); pinta(); }
+  function pinta() { if (ren && abiertoYa) ren.render(esc, cam); }
+  function solidosVisibles() { const out = []; for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) solidosDe(c.objetos, out); return out; }
+  function construye() {
+    if (grupo) { esc.remove(grupo); grupo.traverse(x => { if (x.geometry) x.geometry.dispose(); }); }
+    grupo = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({color: 0xffffff, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide});
+    const pos = [];
+    for (const o of solidosVisibles()) {
+      let g; try { g = geoSolido(o); } catch (e) { console.error(e); continue; }
+      grupo.add(new THREE.Mesh(g, mat));
+      for (const [A, B, n1, n2] of aristas(g, null)) pos.push(...A, ...B);
+    }
+    const gl = new THREE.BufferGeometry(); gl.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); grupo.add(new THREE.LineSegments(gl, new THREE.LineBasicMaterial({color: 0x000000})));
+    const g2 = []; for (const o of capaAct().objetos) if (!["extrusion", "solido", "texto", "cota", "cadena", "grupo"].includes(o.t)) { const p = poliAprox(o); for (let i = 0; i < p.length - 1; i++) g2.push(p[i][0], p[i][1], 0, p[i + 1][0], p[i + 1][1], 0); if (recorrido(o).cerrado && p.length > 2) g2.push(p[p.length - 1][0], p[p.length - 1][1], 0, p[0][0], p[0][1], 0); }
+    if (g2.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(g2, 3)); grupo.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({color: 0xbbbbbb}))); }
+    esc.add(grupo); caja = new THREE.Box3().setFromObject(grupo);
+  }
+  function abrir() {
+    if (!solidosVisibles().length) { toast("No hay sólidos: selecciona un contorno cerrado y Modelo › Extrusión"); return; }
+    prepara(); abiertoYa = true; div.hidden = false; cv.style.visibility = "hidden"; $("axoEd").hidden = false;
+    construye();
+    const c = caja.getCenter(new THREE.Vector3()), s = caja.getSize(new THREE.Vector3()), R = Math.max(s.x, s.y, s.z) || 1000;
+    ctl.target.copy(c); cam.position.set(c.x + R, c.y - R, c.z + R * 0.82); cam.userData.h = R * 1.8; ctl.update(); tam();
+  }
+  function cerrar() { if (!abiertoYa) return; abiertoYa = false; div.hidden = true; cv.style.visibility = ""; $("axoEd").hidden = true; pedir(); }
+  function vista2d() {
+    if (!abiertoYa) return;
+    const dir = new THREE.Vector3(); cam.getWorldDirection(dir); const haciaCam = dir.clone().negate();
+    const der = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), arr = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    toast("Calculando las líneas vistas…", 8000);
+    setTimeout(() => {
+      const L2 = lineasVistas(solidosVisibles(), haciaCam, der, arr);
+      if (!L2.length) { toast("No sale ninguna línea"); return; }
+      const cajaL = cajaPts(L2.flat()); let cajaM = null; for (const o of capaAct().objetos) { escalaPintado = capaAct().escala; const q = cajaObj(o); if (isFinite(q[0])) cajaM = cajaM ? [Math.min(cajaM[0], q[0]), Math.min(cajaM[1], q[1]), Math.max(cajaM[2], q[2]), Math.max(cajaM[3], q[3])] : q; } cajaM = cajaM || [0, 0, 0, 0];
+      const dx = cajaM[2] + (cajaM[2] - cajaM[0]) * 0.2 + 1000 - cajaL[0], dy = cajaM[1] - cajaL[1];
+      marca();
+      const nombre = "Axo " + new Date().toLocaleDateString("es-ES", {day: "2-digit", month: "2-digit"}) + " " + new Date().toLocaleTimeString("es-ES", {hour: "2-digit", minute: "2-digit"});
+      const capa = {id: nid(), n: nombre, escala: capaAct().escala, vis: 0, objetos: L2.map(([a, b]) => ({id: nid(), t: "linea", clase: $("selClase").value || "l-0.05", a: [r3(a[0] + dx), r3(a[1] + dy)], b: [r3(b[0] + dx), r3(b[1] + dy)]}))};
+      D.capas.push(capa); cerrar(); irVista(capa.id); cambiado();
+      toast("Vista 2D: " + L2.length + " líneas en la capa «" + nombre + "»", 4000);
+    }, 30);
+  }
+  return {abrir, cerrar, tam, vista2d, abierto: () => abiertoYa, booleana, planta, solidosDe};
 })();
+window.Tres = Tres;
 $("bSalirAxo").onclick = () => Tres.cerrar();
 $("bVista2d").onclick = () => Tres.vista2d();
-window.Tres = Tres;
