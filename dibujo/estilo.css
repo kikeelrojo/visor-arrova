@@ -104,3 +104,26 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .prop .vert{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0 2px;border-top:.5px dotted var(--ink);padding-top:6px}
 .prop .vert .btn{padding:1px 8px}
 .modal .posic{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start;margin-top:4px}
+
+/* papel de calco: capas y clases siempre a la vista */
+#vista{position:relative}
+#pila{position:absolute;left:10px;top:10px;z-index:5;background:rgba(255,255,255,.92);border:.5px solid var(--ink);font-size:11px;min-width:170px;max-width:260px;user-select:none;-webkit-user-select:none}
+#pila .tit{padding:4px 8px;font-weight:700;cursor:pointer;border-bottom:.5px dotted var(--ink)}
+#pila .c{display:flex;justify-content:space-between;gap:10px;padding:3px 8px;cursor:pointer}
+#pila .c small{font-size:10px;opacity:.7}
+#pila .c.act{background:var(--ink);color:var(--paper);font-weight:700}
+#pila .c.gr{color:#999}
+#pila .c.oc{color:#bbb;text-decoration:line-through}
+#pila .op{padding:2px 8px 4px;font-size:10px;opacity:.6;border-bottom:.5px dotted var(--ink)}
+#pila .cl{display:flex;justify-content:space-between;gap:10px;padding:4px 8px;cursor:pointer}
+.lista .cabcol{display:flex;gap:6px;font-size:10px;opacity:.6;margin:6px 0 2px}
+.lista .f .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lista .f.gr .n{color:#999}.lista .f.oc .n{color:#bbb;text-decoration:line-through}.lista .f.vac .n{opacity:.55}
+.vis3{display:inline-grid;grid-template-columns:repeat(3,12px);gap:3px;flex:none}
+.vis3 b{font-weight:400;text-align:center;font-size:9px}
+.vis3 i{width:10px;height:10px;border:.5px solid var(--ink);border-radius:50%;cursor:pointer;display:block;margin:auto}
+.vis3 i.on.v0{background:var(--ink)}.vis3 i.on.v1{background:#999}.vis3 i.on.v2{background:var(--paper);box-shadow:inset 0 0 0 2px var(--ink)}
+.lista .ord{display:flex;gap:2px;flex:none}.lista .ord i{font-style:normal;font-size:9px;cursor:pointer;padding:0 2px;opacity:.6}
+.prop .fila select.opc{font-size:11px}
+.lista .fila{display:grid;grid-template-columns:96px 1fr;gap:6px;align-items:center;margin:3px 0 6px}
+.lista .fila select{width:100%;border:.5px solid var(--ink);padding:2px 4px;background:var(--paper)}
