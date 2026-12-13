@@ -216,6 +216,7 @@ function pintaAsas() {
   if (selec.size !== 1) { for (const o of selec) if (!o.recorte) { const b = cajaObjVista(o); if (!b) continue; ctx.strokeStyle = "rgba(0,64,255,.5)"; ctx.setLineDash([2, 2]); ctx.lineWidth = 0.8; ctx.strokeRect(b[0], b[3], b[2] - b[0], b[1] - b[3]); ctx.setLineDash([]); } return; }
   const o = [...selec][0];
   for (const a of asasDe(o)) { const p = ptVista(a.p); ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.fillRect(p[0] - 4, p[1] - 4, 8, 8); ctx.strokeRect(p[0] - 4, p[1] - 4, 8, 8); }
+  if ((o.t === "polilinea" || o.t === "extrusion") && o.v[vSel] && vSelDe === o) { const p = ptVista(o.v[vSel]); ctx.fillStyle = "rgb(0,64,255)"; ctx.fillRect(p[0] - 5, p[1] - 5, 10, 10); }
   if (o.bloq) { const b = cajaObjVista(o); if (b) { ctx.fillStyle = "rgb(0,64,255)"; ctx.font = "10px Helvetica"; ctx.fillText("bloqueado", b[0], b[3] - 4); } }
 }
 function cajaObjVista(o) { escalaPintado = escalaAct(); const c = cajaObj(o); if (!isFinite(c[0])) return null; const a = ptVista([c[0], c[1]]), b = ptVista([c[2], c[3]]); return [a[0], a[1], b[0], b[1]]; }
@@ -250,7 +251,13 @@ const opt = Object.assign({lados: 6, radio: 100, desfase: 100, duplicar: false, 
 function guardaOpt() { ls("dib.opt", opt); }
 function pintaBasic() {
   $("basic").innerHTML = HERR.map(([h, t, svg], i) => (i === 2 || i === 12 || i === 15 || i === 20 ? '<span class="sep"></span>' : '') + '<button data-h="' + h + '" title="' + esc(t) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("");
-  $("basic").querySelectorAll("button").forEach(b => b.onclick = () => ponHerr(b.dataset.h));
+  $("basic").querySelectorAll("button").forEach(b => {
+    b.onclick = () => { if (b._largo) { b._largo = false; return; } ponHerr(b.dataset.h); };
+    if (!CREAR[b.dataset.h]) return;
+    b.ondblclick = ev => { ev.preventDefault(); dlgCrear(b.dataset.h); };
+    let t = null; b.onpointerdown = () => { t = setTimeout(() => { b._largo = true; dlgCrear(b.dataset.h); }, 550); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(t);
+    b.title += " · double-click: Create Object…";
+  });
 }
 function ponHerr(h) {
   if (h === "viewport" && vista.tipo !== "hoja") { toast("Viewports go on a sheet layer: pick one in «View» or create one in Navigation › Sheet Layers"); return; }
@@ -340,6 +347,7 @@ function cotaDe(a, b, p, alineada) {
 }
 function añade(o) { o.id = o.id || nid(); listaEdit().push(o); return o; }
 async function clic(p, ev) {
+  if (colocar) { const f = colocar; colocar = null; marca(); const o = añade(f(p)); selec.clear(); selec.add(o); ponHerr("sel"); cambiado(); return; }
   if (herr === "texto") { marca(); const o = añade(nuevoObj({t: "texto", clase: $("selClase").value || "l-text", p, txt: "", pt: 6, alin: "izq"})); selec.clear(); selec.add(o); editaTextoEnSitio(o, true); return; }
   if (herr === "cuentagotas") { const o = tocaObj(p, true); if (!o) return; const at = {clase: o.clase}; for (const k of ["lw", "linea", "pluma", "relleno"]) at[k] = o[k]; if (selec.size) { marca(); for (const s of selec) { if (s.recorte) continue; s.clase = at.clase; for (const k of ["lw", "linea", "pluma", "relleno"]) { if (at[k] === undefined) delete s[k]; else s[k] = clon(at[k]); } } cambiado(); toast("Attributes applied to the selection"); } else { defAtr = {}; for (const k of ["lw", "linea", "pluma", "relleno"]) if (at[k] !== undefined) defAtr[k] = clon(at[k]); $("selClase").value = at.clase; pintaPaletas(); toast("New objects will use that class and attributes"); } return; }
   if (herr === "recortar") { recortarEn(p); return; }
@@ -769,7 +777,7 @@ addEventListener("keydown", ev => {
   const cmd = ev.metaKey || ev.ctrlKey, k = ev.key.toLowerCase();
   if (ev.key === " " && ev.target.id !== "num") { espacio = true; ev.preventDefault(); }
   if (ev.key === "Shift") { orto = true; $("bOrto").classList.add("on"); }
-  if (ev.key === "Escape") { if (pts.length || cadena) { pts = []; tmp = null; cadena = null; } else if (herr !== "sel") ponHerr("sel"); else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear(); cierraMenus(); pintaPaletas(); ayuda(); pedir(); }
+  if (ev.key === "Escape") { if (colocar) { colocar = null; ponHerr("sel"); } else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; } else if (herr !== "sel") ponHerr("sel"); else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear(); cierraMenus(); pintaPaletas(); ayuda(); pedir(); }
   if (ev.key === "Enter" && ev.target.id !== "num") termina();
   if ((ev.key === "Backspace" || ev.key === "Delete") && ev.target.id !== "num") { ev.preventDefault(); borrarSel(); }
   if (cmd) {
@@ -863,61 +871,175 @@ function pintaAtr() {
 }
 const nfmt = x => (Math.round(x * 100) / 100).toString().replace(".", ",");
 const pnum = v => parseFloat(String(v).replace(",", "."));
+/* ---- Object Info: lo que se ve y se cambia del objeto sin redibujar (a la manera de la paleta de Vectorworks) */
+const TIPOS = {linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], grupo: ["Group", "Groups"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
+function resumenTipos(lista) { const n = {}; for (const o of lista) n[o.t] = (n[o.t] || 0) + 1; return Object.entries(n).map(([t, k]) => k + " " + (TIPOS[t] ? TIPOS[t][k > 1 ? 1 : 0] : t)).join(", "); }
+// longitud y área (mm, mm²) de lo que dibuja el objeto
+function longitudObj(o) {
+  let L = 0;
+  for (const t of recorrido(o).T) { if (t.l) L += dist(t.l[0], t.l[1]); else if (t.a) L += t.a.r * Math.abs(rad(t.a.ba)); else if (t.e) { const a = t.e.rx, b = t.e.ry, h = ((a - b) / (a + b)) ** 2; L += Math.PI * (a + b) * (1 + 3 * h / (10 + Math.sqrt(4 - 3 * h))); } }
+  return L;
+}
+function areaObj(o) {
+  if (o.t === "circulo") return Math.PI * o.r * o.r;
+  if (o.t === "ovalo") return Math.PI * o.rx * o.ry;
+  if (o.t === "rect") { const w = Math.abs(o.b[0] - o.a[0]), h = Math.abs(o.b[1] - o.a[1]), r = Math.min(o.r || 0, w / 2, h / 2); return w * h - (4 - Math.PI) * r * r; }
+  const {T, cerrado} = recorrido(o); if (!cerrado) return null;
+  const P = [];
+  for (const t of T) { if (t.l) { if (!P.length) P.push(t.l[0]); P.push(t.l[1]); } else if (t.a) { const q = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba, Math.max(8, Math.ceil(Math.abs(t.a.ba) * 2))); if (P.length) q.shift(); P.push(...q); } }
+  let A = 0; for (let i = 0; i < P.length; i++) { const p1 = P[i], p2 = P[(i + 1) % P.length]; A += p1[0] * p2[1] - p2[0] * p1[1]; }
+  return Math.abs(A) / 2;
+}
+const fmtL = mm => nfmt(mm), fmtA = mm2 => (mm2 / 1e6).toFixed(2).replace(".", ",") + " m²";
+// punto de referencia (las 9 casillas): 0 arriba-izquierda … 8 abajo-derecha
+function refDe(c) { const r = opt.ref === undefined ? 4 : opt.ref, col = r % 3, fil = Math.floor(r / 3); return [[c[0], (c[0] + c[2]) / 2, c[2]][col], [c[3], (c[1] + c[3]) / 2, c[1]][fil]]; }
+function cajaRef() { return '<div class="ref9" title="Reference point for X, Y and for changing size">' + [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => '<i data-ref="' + i + '"' + (i === (opt.ref === undefined ? 4 : opt.ref) ? ' class="on"' : '') + '></i>').join("") + '</div>'; }
+let vSel = 0, vSelDe = null;
+function fila(et, campos, ro) { return '<div class="fila' + (campos.length > 1 ? " dos" : "") + (ro ? " ro" : "") + '"><span>' + et + '</span>' + campos.join("") + '</div>'; }
+const inp = (k, v, extra) => '<input data-k="' + k + '" value="' + (typeof v === "number" ? nfmt(v) : esc(v)) + '" inputmode="decimal"' + (extra || "") + '>';
+const ro = v => '<span class="val">' + v + '</span>';
 function pintaInfo() {
   const p = $("pInfo"), s = [...selec];
   if (!s.length) { p.innerHTML = '<span class="gris">No selection</span>'; return; }
   const o = s[0];
   if (o.recorte) { infoViewport(p, o); return; }
   escalaPintado = escalaAct();
-  const c = cajaPts(s.map(cajaObj).flatMap(b => [[b[0], b[1]], [b[2], b[3]]])), W_ = c[2] - c[0], H_ = c[3] - c[1], X = (c[0] + c[2]) / 2, Y = (c[1] + c[3]) / 2;
-  const tipos = {linea: "Line", polilinea: "Polyline", rect: "Rectangle", circulo: "Circle", ovalo: "Oval", arco: "Arc", texto: "Text", cota: "Dimension", cadena: "Chain Dimension", grupo: "Group", extrusion: "Extrude", solido: "Solid"};
-  const una = s.length === 1;
-  let h = '<div style="margin-bottom:4px"><b>' + (una ? tipos[o.t] || o.t : s.length + " objects") + '</b>' + (una && o.bloq ? " · locked" : "") + '</div>';
-  h += '<div class="fila"><span>Class</span><select data-k="clase">' + (valorComun(s, x => x.clase) === "—" ? "<option>—</option>" : "") + clasesLista().map(cl => '<option' + (cl === valorComun(s, x => x.clase) ? " selected" : "") + '>' + esc(cl) + '</option>').join("") + '</select></div>';
-  if (vista.tipo === "capa" && !pilaGrupo.length) h += '<div class="fila"><span>Layer</span><select data-k="capa">' + D.capas.map(cc => '<option value="' + cc.id + '"' + (cc === capaAct() ? " selected" : "") + '>' + esc(cc.n) + '</option>').join("") + '</select></div>';
-  if (!(una && o.t === "texto")) h += '<div class="fila dos"><span>X · Y</span><input data-k="x" value="' + nfmt(X) + '"><input data-k="y" value="' + nfmt(Y) + '"></div><div class="fila dos"><span>ΔX · ΔY</span><input data-k="w" value="' + nfmt(W_) + '"><input data-k="h" value="' + nfmt(H_) + '"></div>';
-  if (una) {
-    if (o.t === "linea") h += '<div class="fila dos"><span>Long. · Áng.</span><input data-k="len" value="' + nfmt(dist(o.a, o.b)) + '"><input data-k="ang" value="' + nfmt(grad(Math.atan2(o.b[1] - o.a[1], o.b[0] - o.a[0]))) + '"></div>';
-    if (o.t === "rect") h += '<div class="fila dos"><span>Rotation · Corner</span><input data-k="giro" value="' + nfmt(o.giro || 0) + '"><input data-k="rr" value="' + nfmt(o.r || 0) + '"></div>';
-    if (o.t === "circulo") h += '<div class="fila"><span>Radius</span><input data-k="r" value="' + nfmt(o.r) + '"></div>';
-    if (o.t === "ovalo") h += '<div class="fila"><span>Rotation</span><input data-k="ogiro" value="' + nfmt(o.giro || 0) + '"></div>';
-    if (o.t === "arco") h += '<div class="fila"><span>Radius</span><input data-k="r" value="' + nfmt(o.r) + '"></div><div class="fila dos"><span>Start · Sweep</span><input data-k="ini" value="' + nfmt(o.ini) + '"><input data-k="bar" value="' + nfmt(o.barrido) + '"></div>';
-    if (o.t === "polilinea") h += '<div class="fila"><span>Vertices</span><span>' + o.v.length + '</span></div><div class="fila"><span>Closed</span><input type="checkbox" data-k="cerrada"' + (o.cerrada ? " checked" : "") + '></div>';
-    if (o.t === "extrusion") h += '<div class="fila dos"><span>Bottom · Height</span><input data-k="z0" value="' + nfmt(o.z0 || 0) + '"><input data-k="eh" value="' + nfmt(o.h) + '"></div>';
-    if (o.t === "texto") h += '<div class="fila dos"><span>X · Y</span><input data-k="tx" value="' + nfmt(o.p[0]) + '"><input data-k="ty" value="' + nfmt(o.p[1]) + '"></div><textarea data-k="txt">' + esc(o.txt) + '</textarea><div class="fila dos"><span>Size · Rotation</span><select data-k="pt">' + [4, 5, 6, 7, 8, 10, 12, 14, 18, 24].map(n => '<option' + (n === o.pt ? " selected" : "") + '>' + n + '</option>').join("") + (![4, 5, 6, 7, 8, 10, 12, 14, 18, 24].includes(o.pt) ? '<option selected>' + o.pt + '</option>' : "") + '</select><input data-k="tgiro" value="' + nfmt(o.giro || 0) + '"></div><div class="fila"><span>Style</span><span><label><input type="checkbox" data-k="negrita"' + (o.negrita ? " checked" : "") + '> Bold</label> <label><input type="checkbox" data-k="cursiva"' + (o.cursiva ? " checked" : "") + '> Italic</label></span></div><div class="fila"><span>Alignment</span><select data-k="alin">' + [["izq", "Left"], ["centro", "Center"], ["der", "Right"]].map(([v, t]) => '<option value="' + v + '"' + ((o.alin || "izq") === v ? " selected" : "") + '>' + t + '</option>').join("") + '</select></div>';
-    if (o.t === "cota" || o.t === "cadena") h += '<div class="fila"><span>Offset</span><input data-k="d" value="' + nfmt(o.d) + '"></div><div class="fila"><span>Dim Text</span><input data-k="ctexto" value="' + esc(o.texto || "") + '" placeholder="dimension value"></div>';
-    if (o.t === "grupo") h += '<div class="fila"><span>Contains</span><span>' + o.objetos.length + ' objects</span></div><div class="botones"><button class="btn" id="bEdGr">Edit Group</button></div>';
-    if (o.t === "solido") h += '<div class="fila"><span>Operation</span><span>' + ({suma: "Add", resta: "Subtract", interseccion: "Intersect"})[o.op] + ' · ' + componentes(o).length + ' extrudes</span></div><div class="botones"><button class="btn" id="bDescSol">Decompose</button></div>';
-    h += '<div class="fila"><span>Name</span><input data-k="nombre" value="' + esc(o.nombre || "") + '"></div>';
+  const una = s.length === 1, c = cajaPts(s.map(cajaObj).flatMap(b => [[b[0], b[1]], [b[2], b[3]]])), W_ = c[2] - c[0], H_ = c[3] - c[1], R = refDe(c);
+  if (vSelDe !== o) { vSel = 0; vSelDe = o; }
+  let h = '<div class="cab"><b>' + (una ? (TIPOS[o.t] || [o.t])[0] : s.length + " objects") + '</b>' + (una && o.bloq ? " · locked" : "") + (!una ? '<div class="gris">' + resumenTipos(s) + '</div>' : "") + '</div>';
+  h += fila("Class", ['<select data-k="clase">' + (valorComun(s, x => x.clase) === "—" ? "<option>—</option>" : "") + clasesLista().map(cl => '<option' + (cl === valorComun(s, x => x.clase) ? " selected" : "") + '>' + esc(cl) + '</option>').join("") + '</select>']);
+  if (vista.tipo === "capa" && !pilaGrupo.length) h += fila("Layer", ['<select data-k="capa">' + D.capas.map(cc => '<option value="' + cc.id + '"' + (cc === capaAct() ? " selected" : "") + '>' + esc(cc.n) + '</option>').join("") + '</select>']);
+  const caja = !(una && (o.t === "texto" || o.t === "cota" || o.t === "cadena"));
+  if (caja) h += '<div class="posic">' + cajaRef() + '<div>' + fila("X · Y", [inp("x", R[0]), inp("y", R[1])]) + fila("ΔX · ΔY", [inp("w", W_), inp("h", H_)]) + '</div></div>';
+  if (una) switch (o.t) {
+    case "linea": {
+      const dx = o.b[0] - o.a[0], dy = o.b[1] - o.a[1];
+      h += fila("Start X · Y", [inp("ax", o.a[0]), inp("ay", o.a[1])]) + fila("End X · Y", [inp("bx", o.b[0]), inp("by", o.b[1])]) + fila("Length · Angle", [inp("len", Math.hypot(dx, dy)), inp("ang", (grad(Math.atan2(dy, dx)) + 360) % 360)]);
+      break;
+    }
+    case "rect": {
+      const w = Math.abs(o.b[0] - o.a[0]), hh = Math.abs(o.b[1] - o.a[1]);
+      if (o.giro) h += fila("Width · Height", [inp("rw", w), inp("rh", hh)]);
+      h += fila("Rotation", [inp("giro", o.giro || 0)]) + fila("Corner Radius", [inp("rr", o.r || 0)]) + fila("Area · Perimeter", [ro(fmtA(areaObj(o))), ro(fmtL(longitudObj(o)))], true);
+      break;
+    }
+    case "circulo": h += fila("Radius · Diameter", [inp("r", o.r), inp("diam", 2 * o.r)]) + fila("Center X · Y", [inp("cx", o.c[0]), inp("cy", o.c[1])]) + fila("Area · Perimeter", [ro(fmtA(areaObj(o))), ro(fmtL(longitudObj(o)))], true); break;
+    case "ovalo": h += fila("Width · Height", [inp("ow", 2 * o.rx), inp("oh", 2 * o.ry)]) + fila("Rotation", [inp("ogiro", o.giro || 0)]) + fila("Area · Perimeter", [ro(fmtA(areaObj(o))), ro(fmtL(longitudObj(o)))], true); break;
+    case "arco": h += fila("Radius", [inp("r", o.r)]) + fila("Center X · Y", [inp("cx", o.c[0]), inp("cy", o.c[1])]) + fila("Start · Arc Angle", [inp("ini", o.ini), inp("bar", o.barrido)]) + fila("Arc Length", [ro(fmtL(longitudObj(o)))], true); break;
+    case "polilinea": case "extrusion": {
+      const n = o.v.length; vSel = Math.min(vSel, n - 1); const v = o.v[vSel], arco = v[2] === "arco";
+      if (o.t === "polilinea") h += fila("Closed", ['<label><input type="checkbox" data-k="cerrada"' + (o.cerrada ? " checked" : "") + '></label>']);
+      h += '<div class="vert"><button class="btn" data-v="-1">◀</button><span>Vertex ' + (vSel + 1) + ' / ' + n + '</span><button class="btn" data-v="1">▶</button></div>' +
+        fila("X · Y", [inp("vx", v[0]), inp("vy", v[1])]) +
+        (o.t === "polilinea" ? fila("Vertex Type", ['<select data-k="vtipo"><option value="esq"' + (arco ? "" : " selected") + '>Corner</option><option value="arco"' + (arco ? " selected" : "") + '>Arc</option></select>']) + (arco ? fila("Radius", [inp("vr", +v[3] || 0)]) : "") : "") +
+        '<div class="botones"><button class="btn" id="bVIns">Insert Vertex</button><button class="btn" id="bVDel"' + (n <= 2 ? " disabled" : "") + '>Delete Vertex</button></div>';
+      if (o.t === "extrusion") h += fila("Bottom · Height", [inp("z0", o.z0 || 0), inp("eh", o.h)]);
+      const A = o.t === "extrusion" || o.cerrada ? areaObj(Object.assign({}, o, {t: "polilinea", cerrada: true})) : null;
+      h += fila(A !== null ? "Area · Perimeter" : "Length", A !== null ? [ro(fmtA(A)), ro(fmtL(longitudObj(Object.assign({}, o, {t: "polilinea", cerrada: true}))))] : [ro(fmtL(longitudObj(o)))], true);
+      break;
+    }
+    case "texto": {
+      const P = [4, 5, 6, 7, 8, 10, 12, 14, 18, 24];
+      h += fila("X · Y", [inp("tx", o.p[0]), inp("ty", o.p[1])]) + '<textarea data-k="txt">' + esc(o.txt) + '</textarea>' +
+        fila("Size · Rotation", ['<select data-k="pt">' + P.map(n => '<option' + (n === o.pt ? " selected" : "") + '>' + n + '</option>').join("") + (!P.includes(o.pt) ? '<option selected>' + o.pt + '</option>' : "") + '</select>', inp("tgiro", o.giro || 0)]) +
+        fila("Style", ['<span><label><input type="checkbox" data-k="negrita"' + (o.negrita ? " checked" : "") + '> Bold</label> <label><input type="checkbox" data-k="cursiva"' + (o.cursiva ? " checked" : "") + '> Italic</label></span>']) +
+        fila("Alignment", ['<select data-k="alin">' + [["izq", "Left"], ["centro", "Center"], ["der", "Right"]].map(([v, t]) => '<option value="' + v + '"' + ((o.alin || "izq") === v ? " selected" : "") + '>' + t + '</option>').join("") + '</select>']);
+      break;
+    }
+    case "cota": {
+      const g = geoCota(o, o.a, o.b), m = textoMedida(g && g.med !== undefined ? g.med : dist(o.a, o.b));
+      h += fila("Value", [ro(m.base + (m.sup ? "<sup>" + m.sup + "</sup>" : ""))], true) + fila("Start X · Y", [inp("ax", o.a[0]), inp("ay", o.a[1])]) + fila("End X · Y", [inp("bx", o.b[0]), inp("by", o.b[1])]) +
+        fila("Offset", [inp("d", o.d)]) + fila("Dim Text", ['<input data-k="ctexto" value="' + esc(o.texto || "") + '" placeholder="dimension value">']) + fila("Text Size", [inp("cpt", o.pt || 6)]);
+      break;
+    }
+    case "cadena": h += fila("Segments", [ro(o.pts.length - 1)], true) + fila("Offset", [inp("d", o.d)]) + fila("Text Size", [inp("cpt", o.pt || 6)]); break;
+    case "grupo": h += fila("Contains", [ro(resumenTipos(o.objetos))], true) + '<div class="botones"><button class="btn" id="bEdGr">Edit Group</button><button class="btn" id="bDesag">Ungroup</button></div>'; break;
+    case "solido": h += fila("Operation", [ro(({suma: "Add", resta: "Subtract", interseccion: "Intersect"})[o.op] + ' · ' + componentes(o).length + ' extrudes')], true) + '<div class="botones"><button class="btn" id="bDescSol">Decompose</button></div>'; break;
   }
+  if (una) h += fila("Name", ['<input data-k="nombre" value="' + esc(o.nombre || "") + '">']);
   p.innerHTML = h;
-  p.querySelectorAll("[data-k]").forEach(i => i.onchange = () => cambiaInfo(i.dataset.k, i.type === "checkbox" ? i.checked : i.value, s, {X, Y, W_, H_, c}));
+  p.querySelectorAll("[data-k]").forEach(i => i.onchange = () => cambiaInfo(i.dataset.k, i.type === "checkbox" ? i.checked : i.value, s, {W_, H_, c, R}));
+  p.querySelectorAll("[data-ref]").forEach(i => i.onclick = () => { opt.ref = +i.dataset.ref; guardaOpt(); pintaInfo(); });
+  p.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { vSel = (vSel + (+b.dataset.v) + o.v.length) % o.v.length; pintaInfo(); pedir(); });
+  if ($("bVIns")) $("bVIns").onclick = () => { marca(); const n = o.v.length, a = o.v[vSel], b2 = o.v[(vSel + 1) % n], nx = vSel === n - 1 && !(o.cerrada || o.t === "extrusion") ? [a[0] + (a[0] - o.v[vSel - 1][0]) / 2, a[1] + (a[1] - o.v[vSel - 1][1]) / 2] : [(a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2]; o.v.splice(vSel + 1, 0, nx); vSel++; cambiado(); };
+  if ($("bVDel")) $("bVDel").onclick = () => { if (o.v.length <= 2) return; marca(); o.v.splice(vSel, 1); vSel = Math.max(0, vSel - 1); cambiado(); };
   if ($("bEdGr")) $("bEdGr").onclick = () => editarGrupo(o);
+  if ($("bDesag")) $("bDesag").onclick = desagrupar;
   if ($("bDescSol")) $("bDescSol").onclick = descomponerSolido;
 }
 function cambiaInfo(k, v, s, g) {
   const o = s[0], n = pnum(v);
   if (k === "capa") { if (!confirm("Move to layer «" + D.capas.find(c => c.id === v).n + "»?")) { pintaInfo(); return; } marca(); const dest = D.capas.find(c => c.id === v); for (const x of sel()) { const l = listaEdit(); l.splice(l.indexOf(x), 1); dest.objetos.push(x); } vista.capa = dest.id; selec.clear(); cambiado(); return; }
+  if (!["clase", "nombre", "ctexto", "txt", "negrita", "cursiva", "alin", "cerrada", "vtipo"].includes(k) && !isFinite(n)) { pintaInfo(); return; }
   marca();
-  const mov = s.filter(x => !x.bloq && !x.caj);
+  const mov = s.filter(x => !x.bloq && !x.caj), cen = o.c ? o.c : null;
   switch (k) {
     case "clase": if (v !== "—") for (const x of s) x.clase = v; break;
-    case "x": for (const x of mov) mueveObj(x, n - g.X, 0); break;
-    case "y": for (const x of mov) mueveObj(x, 0, n - g.Y); break;
-    case "w": if (g.W_ > 1e-9 && n > 0) aplicaTransfSel(M.escalar([g.c[0], g.c[1]], n / g.W_, 1)); break;
-    case "h": if (g.H_ > 1e-9 && n > 0) aplicaTransfSel(M.escalar([g.c[0], g.c[1]], 1, n / g.H_)); break;
+    case "x": for (const x of mov) mueveObj(x, n - g.R[0], 0); break;
+    case "y": for (const x of mov) mueveObj(x, 0, n - g.R[1]); break;
+    case "w": if (g.W_ > 1e-9 && n > 0) aplicaTransfSel(M.escalar(g.R, n / g.W_, 1)); break;
+    case "h": if (g.H_ > 1e-9 && n > 0) aplicaTransfSel(M.escalar(g.R, 1, n / g.H_)); break;
+    case "ax": o.a[0] = n; break; case "ay": o.a[1] = n; break; case "bx": o.b[0] = n; break; case "by": o.b[1] = n; break;
     case "len": { const L0 = dist(o.a, o.b) || 1, f = n / L0; o.b = [o.a[0] + (o.b[0] - o.a[0]) * f, o.a[1] + (o.b[1] - o.a[1]) * f]; break; }
     case "ang": { const L0 = dist(o.a, o.b); o.b = [o.a[0] + L0 * Math.cos(rad(n)), o.a[1] + L0 * Math.sin(rad(n))]; break; }
-    case "giro": o.giro = n % 360; break; case "rr": o.r = Math.max(0, n); break; case "r": o.r = Math.max(0.001, n); break; case "ogiro": o.giro = n % 360; break;
+    case "rw": case "rh": { const m = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2], w = (k === "rw" ? n : Math.abs(o.b[0] - o.a[0])) / 2, hh = (k === "rh" ? n : Math.abs(o.b[1] - o.a[1])) / 2; if (w > 0 && hh > 0) { o.a = [m[0] - w, m[1] - hh]; o.b = [m[0] + w, m[1] + hh]; } break; }
+    case "giro": o.giro = n % 360; break; case "rr": o.r = Math.max(0, n); break;
+    case "r": o.r = Math.max(0.001, n); break; case "diam": o.r = Math.max(0.001, n / 2); break;
+    case "cx": o.c[0] = n; break; case "cy": o.c[1] = n; break;
+    case "ow": if (n > 0) o.rx = n / 2; break; case "oh": if (n > 0) o.ry = n / 2; break; case "ogiro": o.giro = n % 360; break;
     case "ini": o.ini = n; break; case "bar": o.barrido = n; break; case "cerrada": o.cerrada = v; break;
+    case "vx": o.v[vSel][0] = n; break; case "vy": o.v[vSel][1] = n; break;
+    case "vtipo": { const q = o.v[vSel]; o.v[vSel] = v === "arco" ? [q[0], q[1], "arco", +q[3] || Math.max(1, Math.round(Math.min(dist(q, o.v[(vSel + o.v.length - 1) % o.v.length]), dist(q, o.v[(vSel + 1) % o.v.length])) / 4))] : [q[0], q[1]]; break; }
+    case "vr": if (o.v[vSel][2] === "arco") o.v[vSel][3] = Math.max(0, n); break;
     case "z0": o.z0 = n; break; case "eh": o.h = n; break;
     case "tx": o.p[0] = n; break; case "ty": o.p[1] = n; break; case "txt": o.txt = v; break; case "pt": o.pt = n; break; case "tgiro": o.giro = n; break;
     case "negrita": o.negrita = v; break; case "cursiva": o.cursiva = v; break; case "alin": o.alin = v; break;
-    case "d": o.d = n; break; case "ctexto": if (v) o.texto = v; else delete o.texto; break;
+    case "d": o.d = n; break; case "ctexto": if (v) o.texto = v; else delete o.texto; break; case "cpt": if (n > 0) o.pt = n; break;
     case "nombre": if (v) o.nombre = v; else delete o.nombre; break;
   }
   cambiado();
 }
+/* ---- Create Object: doble clic (o pulsación larga) en una herramienta → el objeto con medidas exactas, sin dibujarlo */
+const CREAR = {
+  linea: ["Create Line", [["len", "Length", 1000], ["ang", "Angle", 0]]],
+  rect: ["Create Rectangle", [["w", "Width", 1000], ["h", "Height", 1000], ["giro", "Rotation", 0]]],
+  rectr: ["Create Rounded Rectangle", [["w", "Width", 1000], ["h", "Height", 1000], ["r", "Corner Radius", 100]]],
+  circulo: ["Create Circle", [["r", "Radius", 500]]],
+  ovalo: ["Create Oval", [["w", "Width", 1000], ["h", "Height", 600]]],
+  arco: ["Create Arc", [["r", "Radius", 500], ["ini", "Start Angle", 0], ["bar", "Arc Angle", 90]]],
+  polreg: ["Create Regular Polygon", [["n", "Sides", 6], ["r", "Radius (to vertices)", 500]]],
+};
+let colocar = null;
+function objetoCreado(h, f) {
+  const cl = $("selClase").value || "l-0.05";
+  switch (h) {
+    case "linea": return nuevoObj({t: "linea", clase: cl, a: [0, 0], b: [f.len * Math.cos(rad(f.ang)), f.len * Math.sin(rad(f.ang))]});
+    case "rect": return nuevoObj({t: "rect", clase: cl, a: [-f.w / 2, -f.h / 2], b: [f.w / 2, f.h / 2], giro: f.giro || 0});
+    case "rectr": return nuevoObj({t: "rect", clase: cl, a: [-f.w / 2, -f.h / 2], b: [f.w / 2, f.h / 2], r: Math.max(0, f.r)});
+    case "circulo": return nuevoObj({t: "circulo", clase: cl, c: [0, 0], r: f.r});
+    case "ovalo": return nuevoObj({t: "ovalo", clase: cl, c: [0, 0], rx: f.w / 2, ry: f.h / 2});
+    case "arco": return nuevoObj({t: "arco", clase: cl, c: [0, 0], r: f.r, ini: f.ini, barrido: f.bar});
+    case "polreg": { const n = Math.max(3, Math.round(f.n)); return nuevoObj({t: "polilinea", clase: cl, cerrada: true, v: Array.from({length: n}, (_, i) => [f.r * Math.cos(rad(90 + 360 * i / n)), f.r * Math.sin(rad(90 + 360 * i / n))])}); }
+  }
+}
+// coloca el objeto con su punto de referencia (las 9 casillas) en q
+function situaEn(o, q) { escalaPintado = escalaAct(); const b = cajaObj(o), r = refDe(b); mueveObj(o, q[0] - r[0], q[1] - r[1]); return o; }
+async function dlgCrear(h) {
+  const d = CREAR[h]; if (!d) return;
+  if (vista.tipo === "hoja" && !anot && h !== "linea" && h !== "rect") { /* en la hoja también se puede: en mm de papel */ }
+  const ult = opt.crear && opt.crear[h] || {}, en = opt.crearClic !== false;
+  const cen = aEdit(W / 2, H / 2);
+  const html = d[1].map(([n, et, v]) => '<label>' + et + '<input name="' + n + '" value="' + nfmt(ult[n] !== undefined ? ult[n] : v) + '" inputmode="decimal"></label>').join("") +
+    '<div class="grupoDlg"><b>Position</b><div class="posic">' + cajaRef() + '<div><label><input type="checkbox" name="clic"' + (en ? " checked" : "") + '> Position at next click</label><label>X<input name="x" value="' + nfmt(cen[0]) + '" inputmode="decimal"></label><label>Y<input name="y" value="' + nfmt(cen[1]) + '" inputmode="decimal"></label></div></div></div>';
+  const r = await dialogo(d[0], html, [["Cancel", null], ["OK", 1]], m => m.querySelectorAll("[data-ref]").forEach(i => i.onclick = () => { opt.ref = +i.dataset.ref; guardaOpt(); m.querySelectorAll("[data-ref]").forEach(j => j.classList.toggle("on", j === i)); }));
+  if (!r) return;
+  const f = {}; for (const [n] of d[1]) f[n] = pnum(r.f[n]) || 0;
+  if (["len", "w", "h", "r"].some(k => k in f && !(f[k] > 0))) { toast("Sizes must be greater than 0"); return; }
+  opt.crear = Object.assign(opt.crear || {}, {[h]: f}); opt.crearClic = !!r.f.clic; guardaOpt();
+  if (r.f.clic) { colocar = q => situaEn(objetoCreado(h, f), q); ponHerr(h); $("ayuda").textContent = "Click to place the " + (TIPOS[objetoCreado(h, f).t] || [""])[0].toLowerCase() + " (Esc to cancel)"; return; }
+  marca(); const o = añade(situaEn(objetoCreado(h, f), [pnum(r.f.x) || 0, pnum(r.f.y) || 0])); selec.clear(); selec.add(o); cambiado();
+}
+
 function infoViewport(p, o) {
   const g = geoVP(o);
   p.innerHTML = '<div style="margin-bottom:4px"><b>Viewport</b></div><div class="fila"><span>Name</span><input data-k="n" value="' + esc(o.n || "") + '"></div><div class="fila"><span>Scale</span><select data-k="escala">' + [5, 10, 20, 25, 50, 100, 200, 250, 300, 400, 500, 1000].map(e => '<option value="' + e + '"' + (e === o.escala ? " selected" : "") + '>1:' + e + '</option>').join("") + '</select></div>' +

@@ -46,8 +46,8 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .paletas section{border-bottom:.5px dotted var(--ink);padding:8px 12px 10px}
 .paletas h4{font-size:11px;margin:0 0 6px}
 .prop{font-size:11px}
-.prop .fila{display:grid;grid-template-columns:78px 1fr;gap:6px;align-items:center;margin:3px 0}
-.prop .fila.dos{grid-template-columns:78px 1fr 1fr}
+.prop .fila{display:grid;grid-template-columns:96px 1fr;gap:6px;align-items:center;margin:3px 0}
+.prop .fila.dos{grid-template-columns:96px 1fr 1fr}
 .prop select,.prop input,.prop textarea{width:100%;border:.5px solid var(--ink);padding:2px 4px;background:var(--paper);min-width:0}
 .prop input[type=checkbox]{width:auto}
 .prop input[type=color]{padding:0;height:20px}
@@ -91,3 +91,16 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .modal .grupoDlg{border-top:.5px dotted var(--ink);padding:8px 0 6px;margin-top:6px}
 .modal .grupoDlg>b{display:block;font-size:12px;margin-bottom:2px}
 .modal input:disabled+*{opacity:.4}
+
+/* Object Info */
+.prop .cab{margin-bottom:6px}
+.prop .cab .gris{font-weight:normal;margin-top:2px}
+.prop .fila.ro .val{padding:2px 0;opacity:.8}
+.prop .posic{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:center;margin:6px 0}
+.prop .posic .fila{grid-template-columns:52px 1fr 1fr}
+.ref9{display:grid;grid-template-columns:repeat(3,10px);gap:4px;padding:4px;border:.5px solid var(--ink)}
+.ref9 i{width:10px;height:10px;border:.5px solid var(--ink);cursor:pointer;display:block}
+.ref9 i.on{background:var(--ink)}
+.prop .vert{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0 2px;border-top:.5px dotted var(--ink);padding-top:6px}
+.prop .vert .btn{padding:1px 8px}
+.modal .posic{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start;margin-top:4px}

@@ -111,7 +111,14 @@ function cajaObj(o) {
   if (o.t === "cota" || o.t === "cadena") return cajaPts(lineasCota(o).flat());
   if (o.t === "extrusion") return cajaPts(o.v);
   if (o.t === "solido") return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : cajaPts(componentes(o).flatMap(x => x.v));
-  return cajaPts(poliAprox(o));
+  // caja exacta: extremos de líneas, arcos (incluidos sus puntos a 0/90/180/270°) y elipses
+  const P = [];
+  for (const t of recorrido(o).T) {
+    if (t.l) P.push(t.l[0], t.l[1]);
+    else if (t.a) { const {c, r, a0, ba} = t.a, A = q => [c[0] + r * Math.cos(rad(q)), c[1] + r * Math.sin(rad(q))]; P.push(A(a0), A(a0 + ba)); const lo = Math.min(a0, a0 + ba), hi = Math.max(a0, a0 + ba); for (let q = Math.ceil(lo / 90) * 90; q <= hi; q += 90) P.push(A(q)); }
+    else if (t.e) { const e = t.e, g = rad(e.giro || 0), hx = Math.hypot(e.rx * Math.cos(g), e.ry * Math.sin(g)), hy = Math.hypot(e.rx * Math.sin(g), e.ry * Math.cos(g)); P.push([e.c[0] - hx, e.c[1] - hy], [e.c[0] + hx, e.c[1] + hy]); }
+  }
+  return P.length ? cajaPts(P) : cajaPts(poliAprox(o));
 }
 function distSeg(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); }
 function cruce(a, b, c, d, infinito) { const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]], den = r[0] * s[1] - r[1] * s[0]; if (Math.abs(den) < 1e-12) return null; const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den; if (!infinito && (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9)) return null; return [a[0] + t * r[0], a[1] + t * r[1], t, u]; }
