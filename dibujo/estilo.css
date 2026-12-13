@@ -75,7 +75,7 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .modal h2{font-size:14px;margin:0 0 12px}
 .modal .fila{display:flex;gap:8px;margin-top:14px;justify-content:flex-end;flex-wrap:wrap}
 .modal input,.modal select{width:100%;border:.5px solid var(--ink);padding:6px;margin:3px 0;font-size:13px}
-.modal input[type=checkbox]{width:auto}
+.modal input[type=checkbox],.modal input[type=radio]{width:auto;margin:0 6px 0 0;vertical-align:-2px}
 .modal label{font-size:12px;display:block;margin-top:4px}
 .doc{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:.5px dotted var(--ink);cursor:pointer}
 .doc small{white-space:nowrap}
