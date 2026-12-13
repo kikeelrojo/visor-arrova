@@ -80,3 +80,7 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - Web → .vwx: `a_vwx.py` abre la plantilla, crea capas/clases que falten (con los atributos de aquí), dibuja, crea hojas y
   viewports (duplicando el viewport modelo de la plantilla, que es lo que funciona), pone las anotaciones y guarda.
 - Comprobación: el puente exporta el PDF de cada hoja desde VW y se compara con el PDF de la web (grosores, guiones, tramas).
+
+## Propiedades avanzadas del viewport (Advanced Properties)
+
+`viewport.avanzado` (opcional; ausente = todo 1): `{grosor, tipo, trama, texto}` = Line Weight Scale, Line Type Scale, Hatch Line Scale y Text Scale de Vectorworks. Multiplican, solo dentro de ese viewport, los grosores, la longitud de guiones y huecos, la separación de las tramas en unidades de papel y el tamaño del texto. Las capas de diseño no cambian.

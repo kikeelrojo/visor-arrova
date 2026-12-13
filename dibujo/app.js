@@ -173,16 +173,19 @@ function dibujar() {
 function ptVista(p) { if (anot) { const g = geoVP(anot.vp); return aP(...g.S(p)); } return aP(p[0], p[1]); }
 function kVista() { return vista.tipo === "capa" && !anot ? z * escalaAct() : z; }
 function pintaHoja(L, h, T, k, op) {
+  FAC = facVP(null);
   for (const v of h.viewports || []) {
     const g = geoVP(v), Tm = p => T(g.S(p)), editando = anot && anot.vp === v;
     L.save(); const m0 = g.marco[0], m1 = g.marco[1];
     L.moveTo(T(m0)); L.lineTo(T([m1[0], m0[1]])); L.lineTo(T(m1)); L.lineTo(T([m0[0], m1[1]])); L.close(); L.clip();
-    for (const c of capasDeVP(v)) for (const o of c.objetos) { const vc = visCl(o, v); if (vc === 2) continue; pintaObj(L, o, Tm, k, v.escala, {color: op.pantalla && editando ? GRIS : (vc === 1 && op.pantalla ? GRIS : null)}); }
+    FAC = facVP(v);
+    for (const c of capasDeVP(v)) for (const o of c.objetos) { const vc = visCl(o, v); if (vc === 2) continue; pintaObj(L, o, Tm, k, v.escala, {color: op.pantalla && editando ? GRIS : (vc === 1 && (op.pantalla || op.gris) ? (op.gris || GRIS) : null)}); }
     L.restore();
     for (const o of v.anotaciones || []) if (visCl(o, v) !== 2) pintaObj(L, o, Tm, k, v.escala, {color: op.pantalla ? colorDe(o, false, v) : null});
+    FAC = facVP(null);
     if (op.pantalla) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); const a = T(m0), b = T(m1); ctx.strokeStyle = selec.has(v) || editando ? "rgb(0,64,255)" : "rgba(0,0,0,.35)"; ctx.setLineDash(editando ? [] : [2, 3]); ctx.lineWidth = selec.has(v) || editando ? 1.2 : 0.6; ctx.strokeRect(a[0], b[1], b[0] - a[0], a[1] - b[1]); ctx.restore(); }
   }
-  for (const o of h.objetos || []) pintaObj(L, o, T, k, 1, {color: op.pantalla ? colorDe(o) : null});
+  for (const o of h.objetos || []) pintaObj(L, o, T, k, 1, {color: op.pantalla ? colorDe(o) : (op.gris && visCl(o) === 1 ? op.gris : null)});
 }
 function encuadrar() {
   let caja = null; const suma = b => { if (!isFinite(b[0])) return; caja = caja ? [Math.min(caja[0], b[0]), Math.min(caja[1], b[1]), Math.max(caja[2], b[2]), Math.max(caja[3], b[3])] : b; };
@@ -668,24 +671,70 @@ function descomponerSolido() {
 function dedup(v) { const out = []; for (const q of v) if (!out.length || dist(q, out[out.length - 1]) > 1e-6) out.push(q); if (out.length > 2 && dist(out[0], out[out.length - 1]) < 1e-6) out.pop(); return out; }
 
 /* ---- PDF */
-function exportarPdf(todas) {
+/* ---- File › Export PDF… (opciones como el cuadro de Vectorworks) */
+const PAPEL_PDF = {"ISO A0": [1189, 841], "ISO A1": [841, 594], "ISO A2": [594, 420], "ISO A3": [420, 297], "ISO A4": [297, 210]};
+async function exportarPdf(todas) {
   if (!D.hojas.length) { toast("Create a sheet layer with viewports to export a PDF"); return; }
+  const o = Object.assign({rango: "actual", papel: "hoja", ajustar: true, mantenerGrosor: false, rasterizar: false, ppp: 300, gris: 50, abrir: false}, opt.pdf || {});
+  if (todas) o.rango = "todas"; if (vista.tipo !== "hoja" && o.rango === "actual") o.rango = "todas";
+  const act = vista.tipo === "hoja" ? hojaAct() : null, elegidas = new Set(o.elegidas || D.hojas.map(h => h.id));
+  const radio = (n, v, t, on) => '<label><input type="radio" name="' + n + '_' + v + '"' + (on ? " checked" : "") + (n === "r" && v === "actual" && !act ? " disabled" : "") + '> ' + t + '</label>';
+  const chk = (n, t, on) => '<label><input type="checkbox" name="' + n + '"' + (on ? " checked" : "") + '> ' + t + '</label>';
+  const html = '<div class="grupoDlg"><b>Export Range</b>' + radio("r", "actual", "Current sheet layer" + (act ? " (" + esc(act.n) + ")" : ""), o.rango === "actual") + radio("r", "todas", "All sheet layers", o.rango === "todas") + radio("r", "elegir", "Selected sheet layers:", o.rango === "elegir") +
+    '<div style="margin-left:22px">' + D.hojas.map(h => chk("h_" + h.id, esc(h.n), elegidas.has(h.id))).join("") + '</div></div>' +
+    '<div class="grupoDlg"><b>Page Size</b><label>Paper<select name="papel"><option value="hoja"' + (o.papel === "hoja" ? " selected" : "") + '>As sheet layer (Page Setup)</option>' + Object.keys(PAPEL_PDF).map(k => '<option' + (o.papel === k ? " selected" : "") + '>' + k + '</option>').join("") + '</select></label>' +
+    chk("ajustar", "Scale to fit (keeps proportions; otherwise 1:1, centred)", o.ajustar) + chk("mantenerGrosor", "Keep real line weights when scaled", o.mantenerGrosor) + '</div>' +
+    '<div class="grupoDlg"><b>PDF Conversion</b><label>Gray Level for Grayed Classes (%)<input name="gris" value="' + o.gris + '" inputmode="numeric"></label>' +
+    chk("rasterizar", "Rasterize PDF (text is no longer live)", o.rasterizar) + '<label>Resolution (dpi, 72–2500)<input name="ppp" value="' + o.ppp + '" inputmode="numeric"></label></div>' +
+    chk("abrir", "Open PDF in a new tab instead of downloading", o.abrir);
+  const r = await dialogo("Export PDF", html, [["Cancel", null], ["Export", 1]], m => {
+    const rs = [...m.querySelectorAll("input[type=radio]")]; rs.forEach(x => x.onchange = () => rs.forEach(y => y.checked = y === x));
+    m.querySelectorAll("input[name^=h_]").forEach(x => x.onchange = () => rs.forEach(y => y.checked = y.name === "r_elegir"));
+  });
+  if (!r) return;
+  const f = r.f;
+  o.rango = f.r_actual ? "actual" : f.r_elegir ? "elegir" : "todas"; o.papel = f.papel; o.ajustar = f.ajustar; o.mantenerGrosor = f.mantenerGrosor; o.rasterizar = f.rasterizar; o.abrir = f.abrir;
+  o.ppp = Math.min(2500, Math.max(72, Math.round(pnum(f.ppp)) || 300)); o.gris = Math.min(100, Math.max(0, Math.round(pnum(f.gris)) || 0));
+  o.elegidas = D.hojas.filter(h => f["h_" + h.id]).map(h => h.id);
+  opt.pdf = o; guardaOpt();
+  const hojas = o.rango === "actual" && act ? [act] : o.rango === "elegir" ? D.hojas.filter(h => o.elegidas.includes(h.id)) : D.hojas;
+  if (!hojas.length) { toast("No sheet layers selected"); return; }
+  toast("Exporting…", 20000);
+  await new Promise(res => setTimeout(res, 30));
   const {jsPDF} = window.jspdf; let pdf = null;
-  const hojas = !todas && vista.tipo === "hoja" ? [hojaAct()] : D.hojas;
-  for (const h of hojas) {
-    const P = papelDe(h);
-    if (!pdf) pdf = new jsPDF({unit: "mm", format: [P[0], P[1]], orientation: P[0] > P[1] ? "landscape" : "portrait", compress: true});
-    else pdf.addPage([P[0], P[1]], P[0] > P[1] ? "landscape" : "portrait");
-    const sv = selec.size ? new Set(selec) : null; selec.clear();
-    pintaHoja(lienzoPdf(pdf), h, p => [p[0], P[1] - p[1]], 1, {});
-    if (sv) sv.forEach(o => selec.add(o));
+  const g = Math.round(255 * o.gris / 100), gris = o.gris > 0 ? [g, g, g] : null;   // 0 % = negro (como las visibles), 100 % = blanco
+  const sv = selec.size ? new Set(selec) : null; selec.clear();
+  try {
+    for (const h of hojas) {
+      const P = papelDe(h), Q0 = o.papel === "hoja" ? P : PAPEL_PDF[o.papel], Q = (Q0[0] >= Q0[1]) === (P[0] >= P[1]) ? Q0 : [Q0[1], Q0[0]];
+      const e = o.papel === "hoja" ? 1 : o.ajustar ? Math.min(Q[0] / P[0], Q[1] / P[1]) : 1, ox = (Q[0] - P[0] * e) / 2, oy = (Q[1] - P[1] * e) / 2;
+      if (!pdf) pdf = new jsPDF({unit: "mm", format: [Q[0], Q[1]], orientation: Q[0] > Q[1] ? "landscape" : "portrait", compress: true});
+      else pdf.addPage([Q[0], Q[1]], Q[0] > Q[1] ? "landscape" : "portrait");
+      FACB.grosor = o.mantenerGrosor && e !== 1 ? 1 / e : 1;
+      const op = {gris};
+      if (!o.rasterizar) pintaHoja(lienzoPdf(pdf), h, p => [ox + p[0] * e, Q[1] - (oy + p[1] * e)], e, op);
+      else rasterizaHoja(pdf, h, Q, e, ox, oy, o.ppp, op);
+    }
+  } finally { FACB.grosor = 1; FAC = facVP(null); if (sv) sv.forEach(x => selec.add(x)); }
+  const nombre = (D.nombre || "dibujo") + (hojas.length === 1 ? " " + hojas[0].n : "") + ".pdf";
+  if (o.abrir) { const u = URL.createObjectURL(pdf.output("blob")); if (!window.open(u, "_blank")) pdf.save(nombre); } else pdf.save(nombre);
+  toast("PDF exported: " + hojas.length + " page" + (hojas.length > 1 ? "s" : "") + (o.rasterizar ? " · rasterized at " + o.ppp + " dpi" : " · vector, live text"));
+}
+// Rasterize PDF: la hoja se pinta por teselas (los navegadores limitan el tamaño de un canvas) y cada tesela va al PDF como imagen
+function rasterizaHoja(pdf, h, Q, e, ox, oy, ppp, op) {
+  const pxmm = ppp / 25.4, W2 = Math.ceil(Q[0] * pxmm), H2 = Math.ceil(Q[1] * pxmm), T = 2048;
+  const cv2 = document.createElement("canvas"), c2 = cv2.getContext("2d");
+  for (let y0 = 0; y0 < H2; y0 += T) for (let x0 = 0; x0 < W2; x0 += T) {
+    const w = Math.min(T, W2 - x0), hh = Math.min(T, H2 - y0); cv2.width = w; cv2.height = hh;
+    c2.setTransform(1, 0, 0, 1, 0, 0); c2.fillStyle = "#fff"; c2.fillRect(0, 0, w, hh);
+    pintaHoja(lienzoCanvas(c2), h, p => [(ox + p[0] * e) * pxmm - x0, (Q[1] - (oy + p[1] * e)) * pxmm - y0], e * pxmm, op);
+    pdf.addImage(cv2.toDataURL("image/png"), "PNG", x0 / pxmm, y0 / pxmm, w / pxmm, hh / pxmm, undefined, "FAST");
   }
-  pdf.save((D.nombre || "dibujo") + (hojas.length === 1 ? " " + hojas[0].n : "") + ".pdf");
 }
 
 /* ======================================================================== menús */
 const MENUS = {
-  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Export PDF (this sheet)…", () => exportarPdf(false), "", vista.tipo !== "hoja"], ["Export PDF (all sheets)…", () => exportarPdf(true)], ["Export to Vectorworks (.vwx)", aVectorworks], "-", ["Download Backup (.json)", descargarJson]],
+  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Export PDF…", () => exportarPdf(false)], ["Export to Vectorworks (.vwx)", aVectorworks], "-", ["Download Backup (.json)", descargarJson]],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
   vista: () => [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"], "-", ["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)])).concat(["-", ["Right Isometric (3D)", () => window.Tres && Tres.abrir()], ["Top/Plan", () => window.Tres && Tres.cerrar()], "-", ["Palettes", () => $("bPaletas").click()]]),
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
@@ -874,7 +923,7 @@ function infoViewport(p, o) {
   p.innerHTML = '<div style="margin-bottom:4px"><b>Viewport</b></div><div class="fila"><span>Name</span><input data-k="n" value="' + esc(o.n || "") + '"></div><div class="fila"><span>Scale</span><select data-k="escala">' + [5, 10, 20, 25, 50, 100, 200, 250, 300, 400, 500, 1000].map(e => '<option value="' + e + '"' + (e === o.escala ? " selected" : "") + '>1:' + e + '</option>').join("") + '</select></div>' +
     '<div class="fila dos"><span>ΔX · ΔY</span><input data-k="w" value="' + nfmt((g.FR[2] - g.FR[0]) / o.escala) + '"><input data-k="h" value="' + nfmt((g.FR[3] - g.FR[1]) / o.escala) + '"></div><div class="fila dos"><span>Center (sheet)</span><input data-k="cx" value="' + nfmt(o.centro[0]) + '"><input data-k="cy" value="' + nfmt(o.centro[1]) + '"></div>' +
     '<div style="margin:6px 0 2px">Design Layers</div>' + D.capas.map(c => '<div class="fila"><span></span><label><input type="checkbox" data-capa="' + esc(c.n) + '"' + ((o.capas || []).includes(c.n) ? " checked" : "") + '> ' + esc(c.n) + '</label></div>').join("") +
-    '<div class="botones"><button class="btn" id="bAnot">Annotations</button><button class="btn" id="bMoverDib">Pan Drawing…</button><button class="btn" id="bClasesVP">Classes…</button></div>';
+    '<div class="botones"><button class="btn" id="bAnot">Annotations</button><button class="btn" id="bMoverDib">Pan Drawing…</button><button class="btn" id="bClasesVP">Classes…</button><button class="btn" id="bAvanzVP">Advanced Properties…</button></div>';
   p.querySelectorAll("[data-k]").forEach(i => i.onchange = () => {
     marca(); const k = i.dataset.k, n = pnum(i.value);
     if (k === "n") o.n = i.value;
@@ -885,6 +934,13 @@ function infoViewport(p, o) {
   });
   p.querySelectorAll("[data-capa]").forEach(i => i.onchange = () => { marca(); const st = new Set(o.capas || []); i.checked ? st.add(i.dataset.capa) : st.delete(i.dataset.capa); o.capas = D.capas.map(c => c.n).filter(n => st.has(n)); cambiado(); });
   $("bAnot").onclick = () => entraAnot(o);
+  $("bAvanzVP").onclick = async () => {
+    const a = Object.assign({grosor: 1, tipo: 1, trama: 1, texto: 1}, o.avanzado || {});
+    const r = await dialogo("Advanced Viewport Properties", '<div style="margin-bottom:6px">Attribute Scaling</div>' + [["grosor", "Line Weight Scale"], ["tipo", "Line Type Scale"], ["trama", "Hatch Line Scale"], ["texto", "Text Scale"]].map(([n, et]) => '<label>' + et + '<input name="' + n + '" value="' + nfmt(a[n]) + '" inputmode="decimal"></label>').join("") + '<p style="font-size:11px;margin:8px 0 0">Values &gt; 1 increase, &lt; 1 decrease. Viewport display only: the design layers do not change.</p>', [["Cancel", null], ["OK", 1]]);
+    if (!r) return; marca(); const n = {};
+    for (const k of ["grosor", "tipo", "trama", "texto"]) { const x = pnum(r.f[k]); if (x > 0 && Math.abs(x - 1) > 1e-9) n[k] = x; }
+    if (Object.keys(n).length) o.avanzado = n; else delete o.avanzado; cambiado();
+  };
   $("bMoverDib").onclick = async () => { const r = await pideNum("Pan the drawing inside the viewport", [["x", "X Offset (model mm)", 0], ["y", "Y Offset (model mm)", 0]]); if (r) { marca(); o.recorte = o.recorte.map(q => [q[0] - r.x, q[1] - r.y]); cambiado(); } };
   $("bClasesVP").onclick = async () => { const cl = clasesLista(); const r = await dialogo("Class visibility in «" + (o.n || "viewport") + "»", cl.map(c => '<label><input type="checkbox" name="' + esc(c) + '"' + (!(o.clases && o.clases[c] === false) ? " checked" : "") + '> ' + esc(c) + '</label>').join(""), [["Cancel", null], ["OK", 1]]); if (!r) return; marca(); o.clases = {}; for (const c of cl) if (!r.f[c]) o.clases[c] = false; cambiado(); };
 }

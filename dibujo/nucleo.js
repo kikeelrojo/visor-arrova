@@ -193,7 +193,7 @@ function guionesDe(nombre) { if (!nombre) return null; if (nombre === "sin") ret
 function lineasTrama(nombre, caja, e) {
   const t = BIB.tramas[nombre] || ((D.recursos || {}).tramas || {})[nombre]; if (!t) return [];
   const C = [(caja[0] + caja[2]) / 2, (caja[1] + caja[3]) / 2];
-  const f = t.unidad === "mundo" ? 1 : e, out = [];
+  const f = t.unidad === "mundo" ? 1 : e * FAC.trama, out = [];
   for (const nv of t.niveles) {
     const a = rad(nv.ang), u = [Math.cos(a), Math.sin(a)], n = [-u[1], u[0]], esp = nv.esp * f; if (!(esp > 0)) continue;
     const o = [C[0] + nv.o[0] * f, C[1] + nv.o[1] * f], paso = [n[0] * esp + u[0] * (nv.desfase || 0) * f, n[1] * esp + u[1] * (nv.desfase || 0) * f];
@@ -215,6 +215,11 @@ function lineasTrama(nombre, caja, e) {
 
 /* ======================================================================== cotas (en mm de papel: e = escala con la que se ven) */
 let escalaPintado = 1;
+// Advanced Properties del viewport que se está pintando (Line Weight / Line Type / Hatch Line / Text Scale); 1 fuera de viewports
+let FAC = {grosor: 1, tipo: 1, trama: 1, texto: 1};
+// FACB: factor de grosor de toda la página (al exportar reducido manteniendo los grosores reales)
+let FACB = {grosor: 1};
+function facVP(v) { const a = (v && v.avanzado) || {}; return {grosor: (a.grosor || 1) * FACB.grosor, tipo: a.tipo || 1, trama: a.trama || 1, texto: a.texto || 1}; }
 function tramosCota(o) { return o.t === "cadena" ? o.pts.slice(1).map((p, i) => [o.pts[i], p]) : [[o.a, o.b]]; }
 function geoCota(o, a, b) {
   const or = o.orient || (Math.abs(a[0] - b[0]) < 1e-6 ? "v" : Math.abs(a[1] - b[1]) < 1e-6 ? "h" : "a");
@@ -280,16 +285,16 @@ function pintaObj(L, o, T, k, e, op) {
   if (o.t === "grupo") { for (const x of o.objetos) pintaObj(L, x, T, k, e, op); return; }
   const at = atrib(o), col = op.color || at.pluma;
   if (o.t === "texto") {
-    const ls = lineasTexto(o), h = (o.pt || 6) * PT, il = h * (o.interlineado || 1.2), g = rad(o.giro || 0);
+    const ls = lineasTexto(o), h = (o.pt || 6) * PT * FAC.texto, il = h * (o.interlineado || 1.2), g = rad(o.giro || 0);
     ls.forEach((l, i) => { const q = [o.p[0] + Math.sin(g) * il * i * e, o.p[1] - Math.cos(g) * il * i * e]; L.texto(T(q), l, h * k, !!o.negrita, o.alin || "izq", o.giro || 0, col, "", !!o.cursiva); });
     return;
   }
   if (o.t === "cota" || o.t === "cadena") {
-    for (const [a, b] of lineasCota(o, e)) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(at.lw, 0.05) * k, null, col); }
-    for (const t of textosCota(o, e)) L.texto(T(t.p), t.txt.base, t.pt * k * PT, false, "centro", t.ang, col, t.txt.sup);
+    for (const [a, b] of lineasCota(o, e)) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(at.lw, 0.05) * k * FAC.grosor, null, col); }
+    for (const t of textosCota(o, e)) L.texto(T(t.p), t.txt.base, t.pt * k * PT * FAC.texto, false, "centro", t.ang, col, t.txt.sup);
     return;
   }
-  if (o.t === "solido") { for (const [a, b] of (o.plano || [])) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(at.lw * k, null, col); } if (!o.plano) for (const x of componentes(o)) { caminoObj(L, x, T); L.stroke(at.lw * k, [1 * k, 1 * k], col); } return; }
+  if (o.t === "solido") { for (const [a, b] of (o.plano || [])) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(at.lw * k * FAC.grosor, null, col); } if (!o.plano) for (const x of componentes(o)) { caminoObj(L, x, T); L.stroke(at.lw * k, [1 * k, 1 * k], col); } return; }
   const cerrado = caminoObj(L, o, T);
   if (cerrado && at.relleno && !op.sinRelleno) {
     const r = at.relleno;
@@ -297,13 +302,13 @@ function pintaObj(L, o, T, k, e, op) {
       const lin = lineasTrama(r.trama, cajaObj(o), e);
       L.save(); L.clip();
       if (lin === null) L.fillSolid(op.color ? [150, 170, 255] : [205, 205, 205]);
-      else for (const [a, b, lw, c] of lin) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(lw || 0.05, 0.05) * k, null, op.color || (c && c.length ? c : [0, 0, 0]), true); }
+      else for (const [a, b, lw, c] of lin) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(lw || 0.05, 0.05) * k * FAC.grosor, null, op.color || (c && c.length ? c : [0, 0, 0]), true); }
       L.restore(); caminoObj(L, o, T);
     } else if (r.color) { L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); caminoObj(L, o, T); }
   }
   const g = guionesDe(at.linea);
   if (g === "sin") { L.discard(); return; }
-  L.stroke(at.lw * k, g ? g.map(x => x * k) : null, col);
+  L.stroke(at.lw * k * FAC.grosor, g ? g.map(x => x * k * FAC.tipo) : null, col);
 }
 
 /* ---- lienzo de pantalla (canvas 2D) */

@@ -87,3 +87,7 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
   .cuerpo:not(.conpal) .paletas{display:none}
   .pie #ayuda{display:none}.pie .info{display:none}
 }
+
+.modal .grupoDlg{border-top:.5px dotted var(--ink);padding:8px 0 6px;margin-top:6px}
+.modal .grupoDlg>b{display:block;font-size:12px;margin-bottom:2px}
+.modal input:disabled+*{opacity:.4}
