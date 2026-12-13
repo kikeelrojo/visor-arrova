@@ -163,7 +163,7 @@ const Tres = (() => {
     esc.add(grupo); caja = new THREE.Box3().setFromObject(grupo);
   }
   function abrir() {
-    if (!solidosVisibles().length) { toast("No hay sólidos: selecciona un contorno cerrado y Modelo › Extrusión"); return; }
+    if (!solidosVisibles().length) { toast("No solids: select a closed shape and Model › Extrude"); return; }
     prepara(); abiertoYa = true; div.hidden = false; cv.style.visibility = "hidden"; $("axoEd").hidden = false;
     construye();
     const c = caja.getCenter(new THREE.Vector3()), s = caja.getSize(new THREE.Vector3()), R = Math.max(s.x, s.y, s.z) || 1000;
@@ -174,17 +174,17 @@ const Tres = (() => {
     if (!abiertoYa) return;
     const dir = new THREE.Vector3(); cam.getWorldDirection(dir); const haciaCam = dir.clone().negate();
     const der = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), arr = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
-    toast("Calculando las líneas vistas…", 8000);
+    toast("Calculating visible lines…", 8000);
     setTimeout(() => {
       const L2 = lineasVistas(solidosVisibles(), haciaCam, der, arr);
-      if (!L2.length) { toast("No sale ninguna línea"); return; }
+      if (!L2.length) { toast("No lines"); return; }
       const cajaL = cajaPts(L2.flat()); let cajaM = null; for (const o of capaAct().objetos) { escalaPintado = capaAct().escala; const q = cajaObj(o); if (isFinite(q[0])) cajaM = cajaM ? [Math.min(cajaM[0], q[0]), Math.min(cajaM[1], q[1]), Math.max(cajaM[2], q[2]), Math.max(cajaM[3], q[3])] : q; } cajaM = cajaM || [0, 0, 0, 0];
       const dx = cajaM[2] + (cajaM[2] - cajaM[0]) * 0.2 + 1000 - cajaL[0], dy = cajaM[1] - cajaL[1];
       marca();
-      const nombre = "Axo " + new Date().toLocaleDateString("es-ES", {day: "2-digit", month: "2-digit"}) + " " + new Date().toLocaleTimeString("es-ES", {hour: "2-digit", minute: "2-digit"});
+      const nombre = "Iso " + new Date().toLocaleDateString("es-ES", {day: "2-digit", month: "2-digit"}) + " " + new Date().toLocaleTimeString("es-ES", {hour: "2-digit", minute: "2-digit"});
       const capa = {id: nid(), n: nombre, escala: capaAct().escala, vis: 0, objetos: L2.map(([a, b]) => ({id: nid(), t: "linea", clase: $("selClase").value || "l-0.05", a: [r3(a[0] + dx), r3(a[1] + dy)], b: [r3(b[0] + dx), r3(b[1] + dy)]}))};
       D.capas.push(capa); cerrar(); irVista(capa.id); cambiado();
-      toast("Vista 2D: " + L2.length + " líneas en la capa «" + nombre + "»", 4000);
+      toast("Converted: " + L2.length + " lines in layer «" + nombre + "»", 4000);
     }, 30);
   }
   return {abrir, cerrar, tam, vista2d, abierto: () => abiertoYa, booleana, planta, solidosDe};

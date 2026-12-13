@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -19,44 +19,44 @@
 <div class="app">
   <div class="menus" id="menus">
     <b class="marca">arrova · dibujo</b>
-    <div class="menu" data-m="archivo">Archivo</div>
-    <div class="menu" data-m="edicion">Edición</div>
-    <div class="menu" data-m="vista">Vista</div>
-    <div class="menu" data-m="texto">Texto</div>
-    <div class="menu" data-m="modificar">Modificar</div>
-    <div class="menu" data-m="modelo">Modelo</div>
-    <input class="nombre" id="nombre" value="Sin título" spellcheck="false">
+    <div class="menu" data-m="archivo">File</div>
+    <div class="menu" data-m="edicion">Edit</div>
+    <div class="menu" data-m="vista">View</div>
+    <div class="menu" data-m="texto">Text</div>
+    <div class="menu" data-m="modificar">Modify</div>
+    <div class="menu" data-m="modelo">Model</div>
+    <input class="nombre" id="nombre" value="Untitled" spellcheck="false">
     <span class="estado" id="estado"></span>
   </div>
   <div class="barra" id="barra">
-    <button class="btn ico" id="bPaletas" title="Paletas">☰</button>
-    <label>Vista <select id="selVista"></select></label>
-    <label>Capa <select id="selCapa"></select></label>
-    <label>Clase <select id="selClase"></select></label>
+    <button class="btn ico" id="bPaletas" title="Palettes">☰</button>
+    <label>View <select id="selVista"></select></label>
+    <label>Layer <select id="selCapa"></select></label>
+    <label>Class <select id="selClase"></select></label>
     <span class="sep"></span>
-    <button class="btn" id="bOrto" title="Ortogonal (o mayúsculas)">Orto</button>
-    <button class="btn on" id="bIman" title="Imán: extremos, medios, centros y cruces">Imán</button>
+    <button class="btn" id="bOrto" title="Constrain angle (or hold Shift)">Ortho</button>
+    <button class="btn on" id="bIman" title="Snap: endpoints, midpoints, centers, intersections">Snap</button>
     <span class="sep"></span>
-    <button class="btn ico" id="bDeshacer" title="Deshacer ⌘Z">↶</button>
-    <button class="btn ico" id="bRehacer" title="Rehacer ⇧⌘Z">↷</button>
-    <span class="grupoEd" id="grupoEd" hidden>Editando grupo · <button class="btn" id="bSalirGrupo">Salir del grupo</button></span>
-    <span class="grupoEd" id="anotEd" hidden>Anotaciones de <b id="anotNom"></b> · <button class="btn" id="bSalirAnot">Salir</button></span>
-    <span class="grupoEd" id="axoEd" hidden><button class="btn" id="bVista2d">Crear vista 2D</button> <button class="btn" id="bSalirAxo">Volver a planta</button></span>
+    <button class="btn ico" id="bDeshacer" title="Undo ⌘Z">↶</button>
+    <button class="btn ico" id="bRehacer" title="Redo ⇧⌘Z">↷</button>
+    <span class="grupoEd" id="grupoEd" hidden>Editing group · <button class="btn" id="bSalirGrupo">Exit Group</button></span>
+    <span class="grupoEd" id="anotEd" hidden>Annotations of <b id="anotNom"></b> · <button class="btn" id="bSalirAnot">Exit Viewport</button></span>
+    <span class="grupoEd" id="axoEd" hidden><button class="btn" id="bVista2d">Convert Copy to Lines</button> <button class="btn" id="bSalirAxo">Top/Plan</button></span>
   </div>
   <div class="cuerpo" id="cuerpo">
     <div class="basic" id="basic"></div>
     <div id="vista"><canvas id="cv"></canvas><div id="v3d" hidden></div><textarea id="edTexto" hidden spellcheck="false"></textarea></div>
     <div class="paletas" id="paletas">
-      <section><h4>Atributos</h4><div id="pAtr" class="prop"></div></section>
-      <section><h4>Info objeto</h4><div id="pInfo" class="prop"></div></section>
-      <section class="nav"><h4>Navegación</h4>
-        <div class="tabs"><button data-t="capas" class="on">Capas</button><button data-t="clases">Clases</button><button data-t="hojas">Hojas</button></div>
+      <section><h4>Attributes</h4><div id="pAtr" class="prop"></div></section>
+      <section><h4>Object Info</h4><div id="pInfo" class="prop"></div></section>
+      <section class="nav"><h4>Navigation</h4>
+        <div class="tabs"><button data-t="capas" class="on">Design Layers</button><button data-t="clases">Classes</button><button data-t="hojas">Sheet Layers</button></div>
         <div id="pNav" class="lista"></div>
       </section>
     </div>
   </div>
   <div class="pie">
-    <input id="num" placeholder="Longitud, ángulo" autocomplete="off" inputmode="decimal">
+    <input id="num" placeholder="Length, angle" autocomplete="off" inputmode="decimal">
     <span id="modo" class="modo"></span>
     <span id="ayuda"></span>
     <span class="info" id="info"></span>
