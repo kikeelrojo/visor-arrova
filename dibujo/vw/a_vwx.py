@@ -365,6 +365,11 @@ class Conv:
         vp = vs.HDuplicate(modelo, 0, 0)
         vs.SetParent(vp, S)
         vs.SetObjectVariableReal(vp, 1003, e)
+        # Advanced Properties (selectores de la cabecera del SDK: ovViewportLineWeightScale 1008, ovViewportDashedLineScale 1010,
+        # ovViewportHatchLineScale 1011, ovViewportDesignTextScale 1012); ausentes = 1
+        av = v.get("avanzado") or {}
+        for k, sel in (("grosor", 1008), ("tipo", 1010), ("trama", 1011), ("texto", 1012)):
+            vs.SetObjectVariableReal(vp, sel, float(av.get(k) or 1.0))
         if v.get("n"):
             try:
                 vs.SetName(vp, "arv_vp_" + str(v.get("id", v["n"])))
