@@ -146,12 +146,23 @@ class Conv:
         elif isinstance(r, dict) and r.get("trama"):
             if _trama(r["trama"], self.tramas.get(r["trama"])):
                 vs.SetVectorFill(h, r["trama"])
+        elif isinstance(r, dict) and r.get("color") and r.get("patron"):
+            vs.SetFPat(h, 4)
+            vs.SetFillFore(h, (65535, 65535, 65535))
+            vs.SetFillBack(h, _c16(r["color"]))
         elif isinstance(r, dict) and r.get("color"):
             vs.SetFPat(h, 1)
             vs.SetFillBack(h, _c16(r["color"]))
-        if o.get("id"):
+        nombre = o.get("nombre") or ("arv_" + str(o["id"]) if o.get("id") else None)
+        if nombre:
             try:
-                vs.SetName(h, "arv_" + str(o["id"]))
+                if not vs.GetObject(nombre):
+                    vs.SetName(h, nombre)
+            except Exception:
+                pass
+        if o.get("bloq"):
+            try:
+                vs.LockObject(h, True)
             except Exception:
                 pass
         return h
@@ -159,14 +170,19 @@ class Conv:
     def _texto(self, p, o, k):
         vs.TextFont(vs.GetFontID("Helvetica"))
         vs.TextSize(float(o.get("pt", 6)) * k)
-        vs.TextFace(1 if o.get("negrita") else 0)
+        vs.TextFace((1 if o.get("negrita") else 0) + (2 if o.get("cursiva") else 0))
+        try:
+            il = float(o.get("interlineado", 1.2))
+            vs.TextSpace(2 if il < 1.5 else 3 if il < 2.1 else 4)      # sencillo, 1,5 líneas, doble
+        except Exception:
+            pass
         vs.TextJust({"izq": 1, "centro": 2, "der": 3}.get(o.get("alin", "izq"), 1))
         try:
             vs.TextVerticalAlign(3)                  # línea base
         except Exception:
             pass
         vs.TextOrigin(p[0], p[1])
-        vs.CreateText(str(o.get("txt", "")))
+        vs.CreateText(str(o.get("txt", "")).replace("\n", "\r"))
         h = vs.LNewObj()
         if o.get("giro"):
             vs.HRotate(h, p[0], p[1], float(o["giro"]))
@@ -198,10 +214,33 @@ class Conv:
             vs.ClosePoly()
         elif t == "rect":
             a, b = T(o["a"]), T(o["b"])
-            vs.Rect(min(a[0], b[0]), max(a[1], b[1]), max(a[0], b[0]), min(a[1], b[1]))
+            x0, y0, x1, y1 = min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
+            if o.get("r"):
+                d = 2 * float(o["r"]) * k_long(T)
+                vs.RRect(x0, y1, x1, y0, d, d)
+            else:
+                vs.Rect(x0, y1, x1, y0)
             h = vs.LNewObj()
             if o.get("giro"):
-                vs.HRotate(h, a[0], a[1], float(o["giro"]))
+                vs.HRotate(h, (x0 + x1) / 2, (y0 + y1) / 2, float(o["giro"]))
+        elif t == "ovalo":
+            c = T(o["c"])
+            rx, ry = float(o["rx"]) * k_long(T), float(o["ry"]) * k_long(T)
+            vs.Oval(c[0] - rx, c[1] + ry, c[0] + rx, c[1] - ry)
+            h = vs.LNewObj()
+            if o.get("giro"):
+                vs.HRotate(h, c[0], c[1], float(o["giro"]))
+        elif t == "extrusion":
+            z0 = float(o.get("z0", 0))
+            vs.BeginXtrd(z0, z0 + float(o["h"]))
+            vs.ClosePoly()
+            vs.BeginPoly()
+            for v in o["v"]:
+                p = T(v)
+                vs.AddPoint(p[0], p[1])
+            vs.EndPoly()
+            vs.EndXtrd()
+            h = vs.LNewObj()
         elif t == "circulo":
             c = T(o["c"])
             r = float(o["r"]) * k_long(T)
@@ -232,6 +271,11 @@ class Conv:
         self.cuenta["objetos"] += 1
         if t == "texto":
             vs.SetClass(h, o.get("clase") or "l-0.05")
+            if o.get("bloq"):
+                try:
+                    vs.LockObject(h, True)
+                except Exception:
+                    pass
             return h
         return self._atributos(h, o)
 
@@ -242,13 +286,18 @@ class Conv:
         kk = k_long(T)
         d = float(o.get("d", 0)) * kk
         orient = o.get("orient") or ("v" if abs(a[0] - b[0]) < 1e-6 else ("h" if abs(a[1] - b[1]) < 1e-6 else "a"))
-        tipo = {"h": 0, "v": 1, "a": 2}[orient]
+        tipo = {"h": 0, "v": 1, "a": 4}[orient]          # 4: alineada (comprobado en VW 2025)
         vs.TextFont(vs.GetFontID("Helvetica"))
         vs.TextSize(float(o.get("pt", 6)) * k)
         vs.TextFace(0)
         vs.LinearDim(a, b, d, tipo, 0, 1, 0)
         h = vs.LNewObj()
         vs.SetClass(h, "Dimension")
+        if o.get("texto"):
+            try:
+                vs.SetDimText(h, str(o["texto"]))
+            except Exception:
+                _aviso("no se ha podido poner el texto «%s» a una cota" % o["texto"])
         self.cuenta["cotas"] += 1
         return h
 

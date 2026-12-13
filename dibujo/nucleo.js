@@ -1,0 +1,356 @@
+"use strict";
+/* nucleo.js · geometría, atributos y pintado (pantalla y PDF) de la app de dibujo arrova.
+   Todo en mm. Los atributos y recursos son los de Vectorworks (biblioteca.json). */
+
+/* ======================================================================== utilidades */
+const $ = id => document.getElementById(id);
+const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
+const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const clon = o => JSON.parse(JSON.stringify(o));
+const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+const PT = 25.4 / 72;                                   // mm por punto
+const rad = g => g * Math.PI / 180, grad = r => r * 180 / Math.PI;
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const r3 = x => Math.round(x * 1000) / 1000;
+
+/* ======================================================================== biblioteca y documento */
+let BIB = {lineas: {}, tramas: {}, clases: {}};
+let D = null;
+const ORDEN_CL = ["l-0.05", "l-0.13", "l-0.18", "l-dotted", "l-dashed", "l-text", "Dimension"];
+function defClase(n) { return (D && D.clases && D.clases[n]) || BIB.clases[n] || {lw: 0.05}; }
+const papelDe = h => (h && h.papel) || (D && D.papel) || [841, 594];
+
+/* ======================================================================== geometría de objetos */
+// Vértices de polilínea: [x, y] (esquina) o [x, y, "arco", r] (como ArcTo de Vectorworks: el vértice es el punto de control).
+function filete(A, P, B, r) {
+  const u1 = [A[0] - P[0], A[1] - P[1]], u2 = [B[0] - P[0], B[1] - P[1]], l1 = Math.hypot(...u1), l2 = Math.hypot(...u2);
+  if (l1 < 1e-9 || l2 < 1e-9 || !(r > 0)) return null;
+  u1[0] /= l1; u1[1] /= l1; u2[0] /= l2; u2[1] /= l2;
+  const cos = u1[0] * u2[0] + u1[1] * u2[1], th = Math.acos(Math.max(-1, Math.min(1, cos)));
+  if (th < 1e-6 || Math.PI - th < 1e-6) return null;
+  let d = r / Math.tan(th / 2); d = Math.min(d, l1, l2); const rr = d * Math.tan(th / 2);
+  const t1 = [P[0] + u1[0] * d, P[1] + u1[1] * d], t2 = [P[0] + u2[0] * d, P[1] + u2[1] * d];
+  const bis = [u1[0] + u2[0], u1[1] + u2[1]], lb = Math.hypot(...bis), h = rr / Math.sin(th / 2);
+  const c = [P[0] + bis[0] / lb * h, P[1] + bis[1] / lb * h];
+  const a0 = Math.atan2(t1[1] - c[1], t1[0] - c[0]), a1 = Math.atan2(t2[1] - c[1], t2[0] - c[0]);
+  let ba = a1 - a0; while (ba > Math.PI) ba -= 2 * Math.PI; while (ba < -Math.PI) ba += 2 * Math.PI;
+  return {t1, t2, c, r: rr, a0: grad(a0), ba: grad(ba)};
+}
+// Recorrido de un objeto: lista de tramos {l:[p,q]} o {a:{c,r,a0,ba}}; cerrado o no
+function recorrido(o) {
+  const T = [];
+  switch (o.t) {
+    case "linea": return {T: [{l: [o.a, o.b]}], cerrado: false};
+    case "rect": {
+      if (o.r > 0) return recorrido(rectAPoli(o));
+      const p = esquinasRect(o); for (let i = 0; i < 4; i++) T.push({l: [p[i], p[(i + 1) % 4]]}); return {T, cerrado: true};
+    }
+    case "circulo": return {T: [{a: {c: o.c, r: o.r, a0: 0, ba: 360}}], cerrado: true};
+    case "arco": return {T: [{a: {c: o.c, r: o.r, a0: o.ini, ba: o.barrido}}], cerrado: false};
+    case "ovalo": return {T: [{e: o}], cerrado: true};
+    case "polilinea": {
+      const v = o.v, n = v.length, cerr = !!o.cerrada; if (n < 2) return {T: [], cerrado: cerr};
+      // puntos de entrada/salida de cada vértice
+      const sal = [], ent = [], arcos = [];
+      for (let i = 0; i < n; i++) {
+        const P = v[i];
+        if (P[2] === "arco" && (cerr || (i > 0 && i < n - 1))) {
+          const A = v[(i - 1 + n) % n], B = v[(i + 1) % n], f = filete(A, P, B, +P[3]);
+          if (f) { ent[i] = f.t1; sal[i] = f.t2; arcos[i] = f; continue; }
+        }
+        ent[i] = sal[i] = [P[0], P[1]];
+      }
+      for (let i = 0; i < n; i++) {
+        if (arcos[i]) T.push({a: {c: arcos[i].c, r: arcos[i].r, a0: arcos[i].a0, ba: arcos[i].ba}});
+        if (i < n - 1 || cerr) { const j = (i + 1) % n; T.push({l: [sal[i], ent[j]]}); }
+      }
+      return {T, cerrado: cerr};
+    }
+  }
+  return {T, cerrado: false};
+}
+function esquinasRect(o) { const g = o.giro || 0; const c = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2], w = Math.abs(o.b[0] - o.a[0]) / 2, h = Math.abs(o.b[1] - o.a[1]) / 2; const R = q => rotP(q, c, g); return [R([c[0] - w, c[1] - h]), R([c[0] + w, c[1] - h]), R([c[0] + w, c[1] + h]), R([c[0] - w, c[1] + h])]; }
+function rectAPoli(o) { const p = esquinasRect(o); return {t: "polilinea", cerrada: true, v: p.map(q => o.r > 0 ? [q[0], q[1], "arco", o.r] : q)}; }
+function rotP(p, c, g) { if (!g) return [p[0], p[1]]; const r = rad(g), co = Math.cos(r), si = Math.sin(r), x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * co - y * si, c[1] + x * si + y * co]; }
+function ptsArco(c, r, a0, ba, n) { n = n || Math.max(6, Math.ceil(Math.abs(ba) / 8)); const out = []; for (let i = 0; i <= n; i++) { const a = rad(a0 + ba * i / n); out.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]); } return out; }
+function ptsOvalo(o, n) { n = n || 72; const out = []; for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; out.push(rotP([o.c[0] + o.rx * Math.cos(a), o.c[1] + o.ry * Math.sin(a)], o.c, o.giro || 0)); } return out; }
+// polígono aproximado (para caja, selección, imán)
+function poliAprox(o) {
+  const {T} = recorrido(o), out = [];
+  for (const t of T) { if (t.l) { if (!out.length) out.push(t.l[0]); out.push(t.l[1]); } else if (t.a) { const p = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba); if (out.length) p.shift(); out.push(...p); } else if (t.e) out.push(...ptsOvalo(t.e)); }
+  return out;
+}
+function puntosObj(o) {               // puntos característicos (imán)
+  switch (o.t) {
+    case "linea": return [o.a, o.b];
+    case "polilinea": return o.v.map(v => [v[0], v[1]]);
+    case "rect": return esquinasRect(o).concat([[(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]]);
+    case "circulo": return [o.c, [o.c[0] + o.r, o.c[1]], [o.c[0] - o.r, o.c[1]], [o.c[0], o.c[1] + o.r], [o.c[0], o.c[1] - o.r]];
+    case "ovalo": return [o.c].concat([0, 90, 180, 270].map(a => rotP([o.c[0] + o.rx * Math.cos(rad(a)), o.c[1] + o.ry * Math.sin(rad(a))], o.c, o.giro || 0)));
+    case "arco": return [o.c, [o.c[0] + o.r * Math.cos(rad(o.ini)), o.c[1] + o.r * Math.sin(rad(o.ini))], [o.c[0] + o.r * Math.cos(rad(o.ini + o.barrido)), o.c[1] + o.r * Math.sin(rad(o.ini + o.barrido))]];
+    case "texto": return [o.p];
+    case "cota": return [o.a, o.b];
+    case "cadena": return o.pts;
+    case "grupo": return o.objetos.flatMap(puntosObj);
+    case "extrusion": return o.v.map(v => [v[0], v[1]]);
+  }
+  return [];
+}
+function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; recortar)
+  if (o.t === "grupo") return o.objetos.flatMap(segmentosObj);
+  if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
+  if (o.t === "texto" || o.t === "cota" || o.t === "cadena") return [];
+  return recorrido(o).T.filter(t => t.l).map(t => t.l);
+}
+function cajaPts(p) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of p) { if (q[0] < x0) x0 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[0] > x1) x1 = q[0]; if (q[1] > y1) y1 = q[1]; } return [x0, y0, x1, y1]; }
+function cajaObj(o) {
+  if (o.t === "grupo") return cajaPts(o.objetos.map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
+  if (o.t === "texto") return cajaTexto(o);
+  if (o.t === "cota" || o.t === "cadena") return cajaPts(lineasCota(o).flat());
+  if (o.t === "extrusion") return cajaPts(o.v);
+  return cajaPts(poliAprox(o));
+}
+function distSeg(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); }
+function cruce(a, b, c, d, infinito) { const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]], den = r[0] * s[1] - r[1] * s[0]; if (Math.abs(den) < 1e-12) return null; const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den; if (!infinito && (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9)) return null; return [a[0] + t * r[0], a[1] + t * r[1], t, u]; }
+function dentro(p, pol) { let c = false; for (let i = 0, j = pol.length - 1; i < pol.length; j = i++) { const a = pol[i], b = pol[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+function distObj(p, o) {
+  if (o.t === "grupo") return Math.min(...o.objetos.map(x => distObj(p, x)));
+  if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
+  if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
+  const pol = o.t === "extrusion" ? o.v : poliAprox(o); let m = Infinity;
+  for (let i = 0; i < pol.length - 1; i++) m = Math.min(m, distSeg(p, pol[i], pol[i + 1]));
+  const cerr = o.t === "extrusion" || recorrido(o).cerrado;
+  if (cerr && pol.length > 2) { m = Math.min(m, distSeg(p, pol[pol.length - 1], pol[0])); if (dentro(p, pol) && atrib(o).relleno) m = Math.min(m, 1e-6); }
+  return m;
+}
+
+/* ---- transformaciones: matriz [a, b, c, d, e, f] → x' = a·x + c·y + e, y' = b·x + d·y + f */
+const M = {
+  mover: (dx, dy) => [1, 0, 0, 1, dx, dy],
+  girar: (c, g) => { const r = rad(g), co = Math.cos(r), si = Math.sin(r); return [co, si, -si, co, c[0] - co * c[0] + si * c[1], c[1] - si * c[0] - co * c[1]]; },
+  escalar: (c, fx, fy) => [fx, 0, 0, fy, c[0] * (1 - fx), c[1] * (1 - fy)],
+  simetria: (p1, p2) => { const dx = p2[0] - p1[0], dy = p2[1] - p1[1], L = dx * dx + dy * dy || 1, a = (dx * dx - dy * dy) / L, b = 2 * dx * dy / L; return [a, b, b, -a, p1[0] - a * p1[0] - b * p1[1], p1[1] - b * p1[0] + a * p1[1]]; },
+};
+const mAp = (m, p) => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
+function mInfo(m) { const det = m[0] * m[3] - m[1] * m[2], sx = Math.hypot(m[0], m[1]), sy = Math.abs(det) / (sx || 1), ang = grad(Math.atan2(m[1], m[0])); return {det, sx, sy, ang, espejo: det < 0, uniforme: Math.abs(sx - sy) < 1e-9 * Math.max(sx, 1)}; }
+// aplica la matriz al objeto (en su sitio); devuelve el objeto (puede cambiar de tipo: rect girado → polilínea, círculo deformado → óvalo)
+function transformar(o, m) {
+  const I = mInfo(m), P = p => { const q = mAp(m, p); p[0] = q[0]; p[1] = q[1]; };
+  switch (o.t) {
+    case "linea": P(o.a); P(o.b); return o;
+    case "polilinea": case "extrusion": for (const v of o.v) { P(v); if (v[2] === "arco") v[3] = v[3] * Math.sqrt(I.sx * I.sy); } return o;
+    case "rect": {
+      const g = ((o.giro || 0) + I.ang) % 360, angOk = I.uniforme && !I.espejo || Math.abs(I.ang % 90) < 1e-6;
+      if (angOk && !(o.giro) && Math.abs(I.ang % 90) < 1e-6) { const c = mAp(m, [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]); let w = Math.abs(o.b[0] - o.a[0]) * I.sx / 2, h = Math.abs(o.b[1] - o.a[1]) * I.sy / 2; if (Math.abs(Math.abs(I.ang) % 180 - 90) < 1e-6) [w, h] = [Math.abs(o.b[1] - o.a[1]) * I.sx / 2, Math.abs(o.b[0] - o.a[0]) * I.sy / 2]; o.a = [c[0] - w, c[1] - h]; o.b = [c[0] + w, c[1] + h]; if (o.r) o.r *= Math.sqrt(I.sx * I.sy); return o; }
+      const p = rectAPoli(o); Object.keys(o).forEach(k => { if (!["id", "clase", "lw", "linea", "pluma", "relleno", "bloq", "nombre"].includes(k)) delete o[k]; }); Object.assign(o, p); return transformar(o, m);
+    }
+    case "circulo": if (I.uniforme) { P(o.c); o.r *= I.sx; return o; } Object.assign(o, {t: "ovalo", rx: o.r, ry: o.r, giro: 0}); delete o.r; return transformar(o, m);
+    case "ovalo": { P(o.c); if (I.uniforme) { o.rx *= I.sx; o.ry *= I.sx; o.giro = ((I.espejo ? I.ang - (o.giro || 0) : (o.giro || 0) + I.ang) % 360 + 360) % 360; } else { o.rx *= I.sx; o.ry *= I.sy; } return o; }
+    case "arco": {
+      const p1 = [o.c[0] + o.r * Math.cos(rad(o.ini)), o.c[1] + o.r * Math.sin(rad(o.ini))]; P(o.c); const q1 = mAp(m, p1);
+      o.r *= Math.sqrt(I.sx * I.sy); let a = grad(Math.atan2(q1[1] - o.c[1], q1[0] - o.c[0]));
+      if (I.espejo) { o.ini = a - o.barrido; } else o.ini = a;
+      o.ini = (o.ini % 360 + 360) % 360; return o;
+    }
+    case "texto": P(o.p); if (!I.espejo) o.giro = ((o.giro || 0) + I.ang) % 360; if (!I.uniforme || I.sx !== 1) o.pt = r3((o.pt || 6) * Math.sqrt(I.sx * I.sy)); return o;
+    case "cota": { P(o.a); P(o.b); if (I.sx !== 1 || I.sy !== 1) o.d *= Math.sqrt(I.sx * I.sy); if (Math.abs(I.ang % 180) > 1e-6) { o.orient = "a"; } return o; }
+    case "cadena": o.pts.forEach(P); return o;
+    case "grupo": o.objetos = o.objetos.map(x => transformar(x, m)); return o;
+  }
+  return o;
+}
+function mueveObj(o, dx, dy) { return transformar(o, M.mover(dx, dy)); }
+// convertir a polilínea (Modificar › Convertir)
+function aPolilinea(o) {
+  switch (o.t) {
+    case "linea": return {t: "polilinea", cerrada: false, v: [o.a.slice(), o.b.slice()]};
+    case "rect": return rectAPoli(o);
+    case "circulo": { const c = o.c, r = o.r; return {t: "polilinea", cerrada: true, v: [[c[0] + r, c[1] - r, "arco", r], [c[0] + r, c[1] + r, "arco", r], [c[0] - r, c[1] + r, "arco", r], [c[0] - r, c[1] - r, "arco", r]]}; }
+    case "ovalo": return {t: "polilinea", cerrada: true, v: ptsOvalo(o, 96)};
+    case "arco": return {t: "polilinea", cerrada: false, v: ptsArco(o.c, o.r, o.ini, o.barrido)};
+    case "polilinea": return o;
+  }
+  return null;
+}
+
+/* ======================================================================== atributos (los de Vectorworks: por clase o propios) */
+function atrib(o) {
+  const c = defClase(o.clase || "l-0.05");
+  const linea = o.linea !== undefined ? o.linea : c.linea;
+  let relleno = o.relleno !== undefined ? o.relleno : (c.relleno || null);
+  // el relleno de la clase se pinta tal cual (p. ej. blanco en l-0.18): así se ve igual que en Vectorworks, que lo tapa todo igual
+  return {lw: o.lw != null ? o.lw : (c.lw || 0.05), linea, pluma: o.pluma || c.pluma || [0, 0, 0], relleno};
+}
+function guionesDe(nombre) { if (!nombre) return null; if (nombre === "sin") return "sin"; const l = BIB.lineas[nombre]; return l && l.guiones && l.guiones.length ? l.guiones : null; }
+// líneas de una trama en una caja; origen en el centro de la caja del objeto (como Vectorworks: GetFillOriginPoint = centro)
+function lineasTrama(nombre, caja, e) {
+  const t = BIB.tramas[nombre] || ((D.recursos || {}).tramas || {})[nombre]; if (!t) return [];
+  const C = [(caja[0] + caja[2]) / 2, (caja[1] + caja[3]) / 2];
+  const f = t.unidad === "mundo" ? 1 : e, out = [];
+  for (const nv of t.niveles) {
+    const a = rad(nv.ang), u = [Math.cos(a), Math.sin(a)], n = [-u[1], u[0]], esp = nv.esp * f; if (!(esp > 0)) continue;
+    const o = [C[0] + nv.o[0] * f, C[1] + nv.o[1] * f], paso = [n[0] * esp + u[0] * (nv.desfase || 0) * f, n[1] * esp + u[1] * (nv.desfase || 0) * f];
+    const esq = [[caja[0], caja[1]], [caja[2], caja[1]], [caja[0], caja[3]], [caja[2], caja[3]]];
+    const pn = esq.map(q => (q[0] - o[0]) * n[0] + (q[1] - o[1]) * n[1]), pu = esq.map(q => q[0] * u[0] + q[1] * u[1]);
+    const k0 = Math.floor(Math.min(...pn) / esp) - 1, k1 = Math.ceil(Math.max(...pn) / esp) + 1;
+    if (k1 - k0 > 4000) return null;
+    const tmin = Math.min(...pu), tmax = Math.max(...pu);
+    for (let k = k0; k <= k1; k++) {
+      const b = [o[0] + paso[0] * k, o[1] + paso[1] * k], tb = b[0] * u[0] + b[1] * u[1];
+      if (!nv.periodo) { out.push([[b[0] + u[0] * (tmin - tb), b[1] + u[1] * (tmin - tb)], [b[0] + u[0] * (tmax - tb), b[1] + u[1] * (tmax - tb)], nv.lw, nv.color]); continue; }
+      const P = nv.periodo * f, g = Math.max(nv.guion * f, 1e-4 * f), m0 = Math.floor((tmin - tb) / P) - 1, m1 = Math.ceil((tmax - tb) / P) + 1;
+      if (m1 - m0 > 3000) return null;
+      for (let m = m0; m <= m1; m++) { const s = m * P; out.push([[b[0] + u[0] * s, b[1] + u[1] * s], [b[0] + u[0] * (s + g), b[1] + u[1] * (s + g)], nv.lw, nv.color]); }
+    }
+  }
+  return out;
+}
+
+/* ======================================================================== cotas (en mm de papel: e = escala con la que se ven) */
+let escalaPintado = 1;
+function tramosCota(o) { return o.t === "cadena" ? o.pts.slice(1).map((p, i) => [o.pts[i], p]) : [[o.a, o.b]]; }
+function geoCota(o, a, b) {
+  const or = o.orient || (Math.abs(a[0] - b[0]) < 1e-6 ? "v" : Math.abs(a[1] - b[1]) < 1e-6 ? "h" : "a");
+  let p1, p2, ang, med;
+  if (or === "h") { p1 = [a[0], a[1] + o.d]; p2 = [b[0], a[1] + o.d]; ang = 0; med = Math.abs(b[0] - a[0]); }
+  else if (or === "v") { p1 = [a[0] + o.d, a[1]]; p2 = [a[0] + o.d, b[1]]; ang = 90; med = Math.abs(b[1] - a[1]); }
+  else { const L0 = dist(a, b) || 1, n = [-(b[1] - a[1]) / L0, (b[0] - a[0]) / L0]; p1 = [a[0] + n[0] * o.d, a[1] + n[1] * o.d]; p2 = [b[0] + n[0] * o.d, b[1] + n[1] * o.d]; ang = grad(Math.atan2(b[1] - a[1], b[0] - a[0])); if (ang > 90 || ang <= -90) ang += 180; med = L0; }
+  return {p1, p2, ang, med};
+}
+function lineasCota(o, e) {
+  e = e || escalaPintado; const L = [];
+  for (const [a, b] of tramosCota(o)) {
+    const {p1, p2} = geoCota(o, a, b), sob = 1.0 * e;
+    const ext = (pt, q) => { const L1 = dist(pt, q); if (L1 < 1e-6) return null; const u = [(q[0] - pt[0]) / L1, (q[1] - pt[1]) / L1]; return [[pt[0] + u[0] * Math.min(L1, 0.8 * e), pt[1] + u[1] * Math.min(L1, 0.8 * e)], [q[0] + u[0] * sob, q[1] + u[1] * sob]]; };
+    const e1 = ext(a, p1), e2 = ext(b, p2); if (e1) L.push(e1); if (e2) L.push(e2);
+    const Ld = dist(p1, p2) || 1, u = [(p2[0] - p1[0]) / Ld, (p2[1] - p1[1]) / Ld];
+    L.push([[p1[0] - u[0] * e, p1[1] - u[1] * e], [p2[0] + u[0] * e, p2[1] + u[1] * e]]);
+    const k = 0.9 * e, ob = [(u[0] - u[1]) * Math.SQRT1_2, (u[1] + u[0]) * Math.SQRT1_2];
+    for (const p of [p1, p2]) L.push([[p[0] - ob[0] * k, p[1] - ob[1] * k], [p[0] + ob[0] * k, p[1] + ob[1] * k]]);
+  }
+  return L;
+}
+function textosCota(o, e) {
+  e = e || escalaPintado;
+  return tramosCota(o).map(([a, b]) => { const {p1, p2, ang, med} = geoCota(o, a, b); const m = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], r = rad(ang), sep = 0.7 * e; return {p: [m[0] - Math.sin(r) * sep, m[1] + Math.cos(r) * sep], ang, txt: o.texto ? {base: o.texto, sup: ""} : textoMedida(med), pt: o.pt || 6}; });
+}
+function textoMedida(mm) { const r = Math.round(mm); const m = Math.floor(r / 1000), resto = r - m * 1000, cm = Math.floor(resto / 10), sub = resto % 10; return {base: m + "," + String(cm).padStart(2, "0"), sup: sub ? String(sub) : ""}; }
+// caja de texto aproximada (Helvetica): ancho medio 0,55 de la altura
+function lineasTexto(o) { return String(o.txt == null ? "" : o.txt).split("\n"); }
+function cajaTexto(o) {
+  const e = escalaPintado, h = (o.pt || 6) * PT * e, ls = lineasTexto(o), w = Math.max(...ls.map(l => l.length)) * h * 0.55, il = h * (o.interlineado || 1.2), H = h + il * (ls.length - 1);
+  const x = o.alin === "centro" ? -w / 2 : o.alin === "der" ? -w : 0;
+  const y0 = -(H - h) - h * 0.25;
+  const pts = [[x, y0], [x + w, y0], [x + w, h], [x, h]].map(q => rotP([o.p[0] + q[0], o.p[1] + q[1]], o.p, o.giro || 0));
+  return cajaPts(pts);
+}
+
+/* ======================================================================== pintor (el mismo para pantalla y PDF) */
+// L: lienzo; T: punto (unidades del objeto) → unidades del lienzo; k: mm de papel → lienzo; e: escala (mm del objeto por mm de papel)
+function caminoObj(L, o, T) {
+  const arcoBez = (c, r, a0, ba, primero) => {
+    const n = Math.max(1, Math.ceil(Math.abs(ba) / 90)), st = ba / n;
+    const P0 = [c[0] + r * Math.cos(rad(a0)), c[1] + r * Math.sin(rad(a0))];
+    if (primero) L.moveTo(T(P0)); else L.lineTo(T(P0));
+    for (let i = 0; i < n; i++) { const a1 = rad(a0 + st * i), a2 = rad(a0 + st * (i + 1)), k = 4 / 3 * Math.tan((a2 - a1) / 4); const A = [c[0] + r * Math.cos(a1), c[1] + r * Math.sin(a1)], B = [c[0] + r * Math.cos(a2), c[1] + r * Math.sin(a2)]; L.bez(T([A[0] - k * r * Math.sin(a1), A[1] + k * r * Math.cos(a1)]), T([B[0] + k * r * Math.sin(a2), B[1] - k * r * Math.cos(a2)]), T(B)); }
+  };
+  const {T: tr, cerrado} = recorrido(o.t === "extrusion" ? {t: "polilinea", v: o.v, cerrada: true} : o);
+  let primero = true;
+  for (const t of tr) {
+    if (t.l) { if (primero) L.moveTo(T(t.l[0])); else L.lineTo(T(t.l[0])); L.lineTo(T(t.l[1])); }
+    else if (t.a) arcoBez(t.a.c, t.a.r, t.a.a0, t.a.ba, primero);
+    else if (t.e) { const p = ptsOvalo(t.e, 96); L.moveTo(T(p[0])); for (let i = 1; i < p.length; i++) L.lineTo(T(p[i])); }
+    primero = false;
+  }
+  if (cerrado) L.close();
+  return cerrado;
+}
+function mezcla(c, k) { return c.map(x => Math.round(255 - (255 - x) * k)); }
+function pintaObj(L, o, T, k, e, op) {
+  op = op || {};
+  if (o._oculto) return;
+  escalaPintado = e;
+  if (o.t === "grupo") { for (const x of o.objetos) pintaObj(L, x, T, k, e, op); return; }
+  const at = atrib(o), col = op.color || at.pluma;
+  if (o.t === "texto") {
+    const ls = lineasTexto(o), h = (o.pt || 6) * PT, il = h * (o.interlineado || 1.2), g = rad(o.giro || 0);
+    ls.forEach((l, i) => { const q = [o.p[0] + Math.sin(g) * il * i * e, o.p[1] - Math.cos(g) * il * i * e]; L.texto(T(q), l, h * k, !!o.negrita, o.alin || "izq", o.giro || 0, col, "", !!o.cursiva); });
+    return;
+  }
+  if (o.t === "cota" || o.t === "cadena") {
+    for (const [a, b] of lineasCota(o, e)) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(at.lw, 0.05) * k, null, col); }
+    for (const t of textosCota(o, e)) L.texto(T(t.p), t.txt.base, t.pt * k * PT, false, "centro", t.ang, col, t.txt.sup);
+    return;
+  }
+  const cerrado = caminoObj(L, o, T);
+  if (cerrado && at.relleno && !op.sinRelleno) {
+    const r = at.relleno;
+    if (r.trama) {
+      const lin = lineasTrama(r.trama, cajaObj(o), e);
+      L.save(); L.clip();
+      if (lin === null) L.fillSolid(op.color ? [150, 170, 255] : [205, 205, 205]);
+      else for (const [a, b, lw, c] of lin) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(lw || 0.05, 0.05) * k, null, op.color || (c && c.length ? c : [0, 0, 0]), true); }
+      L.restore(); caminoObj(L, o, T);
+    } else if (r.color) { L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); caminoObj(L, o, T); }
+  }
+  const g = guionesDe(at.linea);
+  if (g === "sin") { L.discard(); return; }
+  L.stroke(at.lw * k, g ? g.map(x => x * k) : null, col);
+}
+
+/* ---- lienzo de pantalla (canvas 2D) */
+function lienzoCanvas(ctx) {
+  const css = c => "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
+  let abierto = false;
+  return {
+    moveTo(p) { if (!abierto) { ctx.beginPath(); abierto = true; } ctx.moveTo(p[0], p[1]); },
+    lineTo(p) { if (!abierto) { ctx.beginPath(); abierto = true; ctx.moveTo(p[0], p[1]); } ctx.lineTo(p[0], p[1]); },
+    bez(a, b, c) { ctx.bezierCurveTo(a[0], a[1], b[0], b[1], c[0], c[1]); },
+    close() { ctx.closePath(); },
+    stroke(w, dash, col, fina) { ctx.lineWidth = Math.max(w, fina ? 0.35 : 0.6); ctx.setLineDash(dash ? dash.map(x => Math.max(x, 0.01)) : []); ctx.lineCap = dash ? "butt" : "round"; ctx.lineJoin = "round"; ctx.strokeStyle = css(col); ctx.stroke(); abierto = false; },
+    fillSolid(col) { ctx.fillStyle = css(col); ctx.fill(); abierto = false; },
+    discard() { abierto = false; }, clip() { ctx.clip(); abierto = false; },
+    save() { ctx.save(); }, restore() { ctx.restore(); abierto = false; },
+    texto(p, txt, hpx, negrita, alin, giro, col, sup, cursiva) {
+      if (hpx < 1.0 || !txt) return;
+      const f = s => (cursiva ? "italic " : "") + (negrita ? "bold " : "") + s.toFixed(2) + "px Helvetica, Arial, sans-serif";
+      ctx.save(); ctx.translate(p[0], p[1]); if (giro) ctx.rotate(-rad(giro));
+      ctx.font = f(hpx); const w = ctx.measureText(txt).width; let ws = 0; if (sup) { ctx.font = f(hpx * 0.6); ws = ctx.measureText(sup).width; ctx.font = f(hpx); }
+      const x = alin === "centro" ? -(w + ws) / 2 : alin === "der" ? -(w + ws) : 0;
+      ctx.fillStyle = css(col); ctx.textBaseline = "alphabetic"; ctx.fillText(txt, x, 0);
+      if (sup) { ctx.font = f(hpx * 0.6); ctx.fillText(sup, x + w, -hpx * 0.4); }
+      ctx.restore();
+    }
+  };
+}
+/* ---- lienzo PDF (jsPDF): vectorial, texto vivo */
+function lienzoPdf(pdf) {
+  return {
+    moveTo(p) { pdf.moveTo(p[0], p[1]); }, lineTo(p) { pdf.lineTo(p[0], p[1]); },
+    bez(a, b, c) { pdf.curveTo(a[0], a[1], b[0], b[1], c[0], c[1]); }, close() { pdf.close(); },
+    stroke(w, dash, col) { pdf.setLineWidth(w); pdf.setLineDashPattern(dash || [], 0); pdf.setLineCap(dash ? 0 : 1); pdf.setLineJoin(1); pdf.setDrawColor(col[0], col[1], col[2]); pdf.stroke(); },
+    fillSolid(col) { pdf.setFillColor(col[0], col[1], col[2]); pdf.fill(); },
+    discard() { pdf.discardPath(); }, clip() { pdf.clip(); pdf.discardPath(); },
+    save() { pdf.saveGraphicsState(); }, restore() { pdf.restoreGraphicsState(); },
+    texto(p, txt, hmm, negrita, alin, giro, col, sup, cursiva) {
+      if (!txt) return;
+      pdf.setFont("helvetica", negrita ? (cursiva ? "bolditalic" : "bold") : (cursiva ? "italic" : "normal")); pdf.setTextColor(col[0], col[1], col[2]);
+      const pt = hmm / PT; pdf.setFontSize(pt);
+      const w = pdf.getTextWidth(txt); let ws = 0; if (sup) { pdf.setFontSize(pt * 0.6); ws = pdf.getTextWidth(sup); pdf.setFontSize(pt); }
+      const dx = alin === "centro" ? -(w + ws) / 2 : alin === "der" ? -(w + ws) : 0, r = rad(giro || 0);
+      const P = (x, y) => [p[0] + x * Math.cos(r) + y * Math.sin(r), p[1] - x * Math.sin(r) + y * Math.cos(r)];
+      const q = P(dx, 0); pdf.text(txt, q[0], q[1], {angle: giro || 0, baseline: "alphabetic"});
+      if (sup) { pdf.setFontSize(pt * 0.6); const s = P(dx + w, -hmm * 0.4); pdf.text(sup, s[0], s[1], {angle: giro || 0, baseline: "alphabetic"}); pdf.setFontSize(pt); }
+    }
+  };
+}
+
+/* ======================================================================== viewports */
+function geoVP(v) {
+  const xs = v.recorte.map(p => p[0]), ys = v.recorte.map(p => p[1]);
+  const FR = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], Mc = [(FR[0] + FR[2]) / 2, (FR[1] + FR[3]) / 2], e = v.escala;
+  const S = p => [v.centro[0] + (p[0] - Mc[0]) / e, v.centro[1] + (p[1] - Mc[1]) / e];
+  const Minv = s => [Mc[0] + (s[0] - v.centro[0]) * e, Mc[1] + (s[1] - v.centro[1]) * e];
+  return {FR, Mc, e, S, Minv, marco: [S([FR[0], FR[1]]), S([FR[2], FR[3]])]};
+}
+function capasDeVP(v) { const s = new Set(v.capas && v.capas.length ? v.capas : D.capas.map(c => c.n)); return D.capas.filter(c => s.has(c.n)); }
