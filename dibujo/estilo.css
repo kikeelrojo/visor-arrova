@@ -116,6 +116,7 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 #pila .c.oc{color:#bbb;text-decoration:line-through}
 #pila .op{padding:2px 8px 4px;font-size:10px;opacity:.6;border-bottom:.5px dotted var(--ink)}
 #pila .cl{display:flex;justify-content:space-between;gap:10px;padding:4px 8px;cursor:pointer}
+#pila .cl+.op{border-bottom:.5px dotted var(--ink)}
 .lista .cabcol{display:flex;gap:6px;font-size:10px;opacity:.6;margin:6px 0 2px}
 .lista .f .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lista .f.gr .n{color:#999}.lista .f.oc .n{color:#bbb;text-decoration:line-through}.lista .f.vac .n{opacity:.55}
