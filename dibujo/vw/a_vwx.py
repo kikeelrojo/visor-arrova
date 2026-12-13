@@ -1,0 +1,383 @@
+# -*- coding: utf-8 -*-
+"""
+a_vwx.py · app de dibujo arrova → Vectorworks (objetos nativos)
+
+Lo carga una orden del puente con el archivo ya abierto (una copia de plantilla_arrova.vwx):
+
+    import sys; sys.path.insert(0, "/Users/rojo/Claude/Vworks/dibujo"); import a_vwx, importlib; importlib.reload(a_vwx)
+    resultado = a_vwx.convertir("/Users/rojo/Claude/Vworks/dibujo/cola/<id>.json", guardar="/ruta/salida.vwx")
+
+Principios (FORMATO.md):
+- Tipos de línea, tramas y clases se usan POR SU NOMBRE: los de la plantilla mandan. Solo se crea lo que falte,
+  con la definición exacta de la biblioteca (tramas: los mismos niveles que leímos de Vectorworks).
+- La geometría va en capas de diseño; textos y cotas del dibujo, como anotaciones del viewport.
+- Las cotas son objetos cota reales (LinearDim) en la clase Dimension.
+- Los viewports se crean duplicando el viewport modelo de la plantilla («_vp_modelo»), que es lo que funciona.
+"""
+import json
+import math
+
+import vs
+
+IN = 25.4
+AVISOS = []
+
+
+def _mils(mm):
+    return int(round(float(mm) / 0.0254))
+
+
+def _c16(c):
+    return tuple(int(x) * 257 for x in c)
+
+
+def _aviso(t):
+    if len(AVISOS) < 200:
+        AVISOS.append(t)
+
+
+# ------------------------------------------------------------------ recursos
+def _trama(nombre, defi):
+    """La trama de la plantilla si existe; si no, se crea con los niveles de la biblioteca (mismos que en VW)."""
+    if not nombre:
+        return 0
+    i = vs.Name2Index(nombre)
+    if i:
+        return i
+    if not defi or not defi.get("niveles"):
+        _aviso("falta la trama «%s» y no está en la biblioteca" % nombre)
+        return 0
+    pagina = defi.get("unidad") != "mundo"
+    vs.BeginVectorFillN(nombre, pagina, False, 0)
+    for nv in defi["niveles"]:
+        a = math.radians(nv["ang"])
+        u = (math.cos(a), math.sin(a))
+        n = (-u[1], u[0])
+        per = nv.get("periodo")
+        rep = (u[0] * per, u[1] * per) if per else (u[0] * nv["esp"], u[1] * nv["esp"])
+        des = nv.get("desfase") or 0.0
+        off = (n[0] * nv["esp"] + u[0] * des, n[1] * nv["esp"] + u[1] * des)
+        dash = (nv["guion"] / per) if per else 1.0
+        vs.AddVectorFillLayer(nv["o"][0] / IN, nv["o"][1] / IN, rep[0] / IN, rep[1] / IN, off[0] / IN, off[1] / IN,
+                              dash, _mils(nv.get("lw") or 0), 255)
+    vs.EndVectorFill()
+    _aviso("trama «%s» creada desde la biblioteca" % nombre)
+    return vs.Name2Index(nombre)
+
+
+def _tipo_linea(nombre):
+    if not nombre:
+        return 2                      # continua
+    if nombre == "sin":
+        return 0
+    i = vs.Name2Index(nombre)
+    if i:
+        return -i
+    _aviso("falta el tipo de línea «%s»: se deja continua" % nombre)
+    return 2
+
+
+class Conv:
+    def __init__(self, doc, bib):
+        self.doc = doc
+        self.bib = bib or {}
+        self.tramas = dict((bib or {}).get("tramas", {}))
+        self.tramas.update((doc.get("recursos") or {}).get("tramas", {}))
+        self.cuenta = {"objetos": 0, "cotas": 0, "viewports": 0, "anotaciones": 0}
+
+    # ---------------------------------------------------------- clases
+    def clases(self):
+        defs = dict((self.bib.get("clases") or {}))
+        defs.update(self.doc.get("clases") or {})
+        usadas = set()
+
+        def recoge(lista):
+            for o in lista or []:
+                if o.get("clase"):
+                    usadas.add(o["clase"])
+                if o.get("t") == "grupo":
+                    recoge(o.get("objetos"))
+        for c in self.doc.get("capas", []):
+            recoge(c.get("objetos"))
+        for h in self.doc.get("hojas", []):
+            recoge(h.get("objetos"))
+            for v in h.get("viewports", []):
+                recoge(v.get("anotaciones"))
+        usadas.add("Dimension")
+        existentes = set(vs.ClassList(i) for i in range(1, vs.ClassNum() + 1))
+        for c in sorted(usadas | set((self.doc.get("clases") or {}).keys())):
+            if c in existentes:
+                continue                                  # la de la plantilla manda
+            d = defs.get(c) or {"lw": 0.05}
+            vs.NameClass(c)
+            vs.SetClLW(c, _mils(d.get("lw") or 0.05))
+            vs.SetClLSN(c, _tipo_linea(d.get("linea")))
+            vs.SetClPenFore(c, _c16(d.get("pluma") or [0, 0, 0]))
+            r = d.get("relleno")
+            if r and r.get("trama"):
+                _trama(r["trama"], self.tramas.get(r["trama"]))
+                vs.SetClVectorFill(c, r["trama"])
+            elif r and r.get("color"):
+                vs.SetClFPat(c, 1)
+                vs.SetClFillBack(c, _c16(r["color"]))
+            else:
+                vs.SetClFPat(c, 0)
+            vs.SetClUseGraphic(c, True)
+            _aviso("clase «%s» creada" % c)
+
+    # ---------------------------------------------------------- objetos
+    def _atributos(self, h, o):
+        clase = o.get("clase") or "l-0.05"
+        vs.SetClass(h, clase)
+        vs.SetLWByClass(h)
+        vs.SetLSByClass(h)
+        vs.SetPenColorByClass(h)
+        vs.SetFPatByClass(h)
+        vs.SetFillColorByClass(h)
+        if o.get("lw") is not None:
+            vs.SetLW(h, _mils(o["lw"]))
+        if o.get("linea") is not None:
+            vs.SetLSN(h, _tipo_linea(o["linea"]))
+        if o.get("pluma") is not None:
+            vs.SetPenFore(h, _c16(o["pluma"]))
+        r = o.get("relleno", "clase")
+        if r is None:
+            vs.SetFPat(h, 0)
+        elif isinstance(r, dict) and r.get("trama"):
+            if _trama(r["trama"], self.tramas.get(r["trama"])):
+                vs.SetVectorFill(h, r["trama"])
+        elif isinstance(r, dict) and r.get("color"):
+            vs.SetFPat(h, 1)
+            vs.SetFillBack(h, _c16(r["color"]))
+        if o.get("id"):
+            try:
+                vs.SetName(h, "arv_" + str(o["id"]))
+            except Exception:
+                pass
+        return h
+
+    def _texto(self, p, o, k):
+        vs.TextFont(vs.GetFontID("Helvetica"))
+        vs.TextSize(float(o.get("pt", 6)) * k)
+        vs.TextFace(1 if o.get("negrita") else 0)
+        vs.TextJust({"izq": 1, "centro": 2, "der": 3}.get(o.get("alin", "izq"), 1))
+        try:
+            vs.TextVerticalAlign(3)                  # línea base
+        except Exception:
+            pass
+        vs.TextOrigin(p[0], p[1])
+        vs.CreateText(str(o.get("txt", "")))
+        h = vs.LNewObj()
+        if o.get("giro"):
+            vs.HRotate(h, p[0], p[1], float(o["giro"]))
+        return h
+
+    def objeto(self, o, T, k=1.0):
+        """Crea el objeto. T: transformación de punto (modelo → espacio donde se crea). k: factor de tamaño de texto."""
+        t = o.get("t")
+        h = None
+        if t == "linea":
+            a, b = T(o["a"]), T(o["b"])
+            vs.MoveTo(a[0], a[1])
+            vs.LineTo(b[0], b[1])
+            h = vs.LNewObj()
+        elif t == "polilinea":
+            if not o.get("cerrada"):
+                vs.OpenPoly()
+            else:
+                vs.ClosePoly()
+            vs.BeginPoly()
+            for v in o["v"]:
+                p = T(v)
+                if len(v) >= 4 and v[2] == "arco":
+                    vs.ArcTo(p[0], p[1], float(v[3]) * k_long(T))
+                else:
+                    vs.AddPoint(p[0], p[1])
+            vs.EndPoly()
+            h = vs.LNewObj()
+            vs.ClosePoly()
+        elif t == "rect":
+            a, b = T(o["a"]), T(o["b"])
+            vs.Rect(min(a[0], b[0]), max(a[1], b[1]), max(a[0], b[0]), min(a[1], b[1]))
+            h = vs.LNewObj()
+            if o.get("giro"):
+                vs.HRotate(h, a[0], a[1], float(o["giro"]))
+        elif t == "circulo":
+            c = T(o["c"])
+            r = float(o["r"]) * k_long(T)
+            vs.ArcByCenter(c[0], c[1], r, 0, 360)
+            h = vs.LNewObj()
+        elif t == "arco":
+            c = T(o["c"])
+            vs.ArcByCenter(c[0], c[1], float(o["r"]) * k_long(T), float(o["ini"]), float(o["barrido"]))
+            h = vs.LNewObj()
+        elif t == "texto":
+            h = self._texto(T(o["p"]), o, k)
+        elif t == "cota":
+            return self.cota(o, T, k)
+        elif t == "cadena":
+            pts = o["pts"]
+            return [self.cota(dict(o, t="cota", a=pts[i], b=pts[i + 1]), T, k) for i in range(len(pts) - 1)]
+        elif t == "grupo":
+            vs.BeginGroup()
+            for s in o.get("objetos", []):
+                self.objeto(s, T, k)
+            vs.EndGroup()
+            h = vs.LNewObj()
+            vs.SetClass(h, o.get("clase") or "None")
+            return h
+        else:
+            _aviso("tipo de objeto no soportado: %s" % t)
+            return None
+        self.cuenta["objetos"] += 1
+        if t == "texto":
+            vs.SetClass(h, o.get("clase") or "l-0.05")
+            return h
+        return self._atributos(h, o)
+
+    def cota(self, o, T, k):
+        """Cota real de VW. a, b: puntos medidos; d: separación (con signo, en las mismas unidades que a y b);
+        orient: 'h' horizontal, 'v' vertical, 'a' alineada (por defecto la que corresponda)."""
+        a, b = T(o["a"]), T(o["b"])
+        kk = k_long(T)
+        d = float(o.get("d", 0)) * kk
+        orient = o.get("orient") or ("v" if abs(a[0] - b[0]) < 1e-6 else ("h" if abs(a[1] - b[1]) < 1e-6 else "a"))
+        tipo = {"h": 0, "v": 1, "a": 2}[orient]
+        vs.TextFont(vs.GetFontID("Helvetica"))
+        vs.TextSize(float(o.get("pt", 6)) * k)
+        vs.TextFace(0)
+        vs.LinearDim(a, b, d, tipo, 0, 1, 0)
+        h = vs.LNewObj()
+        vs.SetClass(h, "Dimension")
+        self.cuenta["cotas"] += 1
+        return h
+
+    # ---------------------------------------------------------- capas de diseño
+    def capas(self):
+        for c in self.doc.get("capas", []):
+            vs.Layer(c["n"])
+            L = vs.GetLayerByName(c["n"])
+            vs.SetLScale(L, float(c.get("escala", 100)))
+            for o in c.get("objetos", []):
+                if o.get("t") in ("cota", "cadena") or (o.get("t") == "texto" and not o.get("en_modelo")):
+                    _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
+                self.objeto(o, lambda p: (float(p[0]), float(p[1])))
+        if not self.doc.get("capas"):
+            vs.Layer("_base")
+
+    # ---------------------------------------------------------- hojas y viewports
+    def hojas(self):
+        modelo = vs.GetObject("_vp_modelo")
+        if not modelo:
+            _aviso("la plantilla no tiene «_vp_modelo»: no se crean viewports")
+        disenio = [c["n"] for c in self.doc.get("capas", [])]
+        todas_clases = [vs.ClassList(i) for i in range(1, vs.ClassNum() + 1)]
+        for hj in self.doc.get("hojas", []):
+            S = vs.GetLayerByName(hj["n"])
+            if not S:
+                S = vs.CreateLayer(hj["n"], 2)
+            if hj.get("titulo"):
+                try:
+                    vs.SetObjectVariableString(S, 159, hj["titulo"])
+                except Exception:
+                    pass
+            vs.Layer(hj["n"])
+            papel = hj.get("papel") or self.doc.get("papel") or [841.0, 594.0]
+            vs.SetDrawingRect(float(papel[0]), float(papel[1]))      # tamaño de papel de esta hoja (A1 apaisado por defecto)
+            (x0, y0), (x1, y1) = vs.GetDrawingSizeRect()
+            PC = ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
+            if abs(abs(x1 - x0) - papel[0]) > 0.5 or abs(abs(y0 - y1) - papel[1]) > 0.5:
+                _aviso("la hoja %s no ha tomado el papel %s × %s" % (hj["n"], papel[0], papel[1]))
+            # origen de la hoja: esquina inferior izquierda del papel (mm de papel → coordenadas de hoja)
+            O = (PC[0] - papel[0] / 2.0, PC[1] - papel[1] / 2.0)
+            HS = lambda p, O=O: (O[0] + float(p[0]), O[1] + float(p[1]))
+            for o in hj.get("objetos", []):
+                self.objeto(o, HS, 1.0)
+            for v in hj.get("viewports", []):
+                if modelo:
+                    self.viewport(v, S, PC, O, modelo, disenio, todas_clases)
+        if modelo:
+            hm = vs.GetParent(modelo)
+            vs.DelObject(modelo)
+            if hm and vs.GetLName(hm) == "_modelo":
+                vs.DelObject(hm)
+
+    def viewport(self, v, S, PC, O, modelo, disenio, todas_clases):
+        e = float(v.get("escala", 100))
+        vp = vs.HDuplicate(modelo, 0, 0)
+        vs.SetParent(vp, S)
+        vs.SetObjectVariableReal(vp, 1003, e)
+        if v.get("n"):
+            try:
+                vs.SetName(vp, "arv_vp_" + str(v.get("id", v["n"])))
+            except Exception:
+                pass
+        capas_v = set(v.get("capas") or disenio)
+        L = vs.FLayer()
+        while L:
+            if vs.GetObjectVariableInt(L, 154) == 1:
+                vs.SetVPLayerVisibility(vp, L, 0 if vs.GetLName(L) in capas_v else -1)
+            L = vs.NextLayer(L)
+        cv = v.get("clases") or {}
+        for c in todas_clases:
+            vs.SetVPClassVisibility(vp, c, 0 if cv.get(c, not c.startswith("3D")) else -1)
+        # recorte rectangular en mm de modelo y centro del marco en mm de papel
+        rec = v.get("recorte")
+        xs = [p[0] for p in rec]
+        ys = [p[1] for p in rec]
+        FR = (min(xs), min(ys), max(xs), max(ys))
+        Mc = ((FR[0] + FR[2]) / 2.0, (FR[1] + FR[3]) / 2.0)
+        W, H = (FR[2] - FR[0]), (FR[3] - FR[1])            # en el espacio ampliado el recorte mide lo mismo que el modelo
+        offx = vs.GetObjectVariableReal(vp, 1024) * e
+        offy = vs.GetObjectVariableReal(vp, 1025) * e
+        c = vs.GetVPCropObject(vp)
+        (a, b), (cc, dd) = vs.GetBBox(c)
+        vs.HScale2D(c, (a + cc) / 2, (b + dd) / 2, W / abs(cc - a), H / abs(b - dd), False)
+        (a, b), (cc, dd) = vs.GetBBox(c)
+        vs.HMove(c, Mc[0] + offx - (a + cc) / 2, Mc[1] + offy - (b + dd) / 2)
+        (a, b), (cc, dd) = vs.GetBBox(c)
+        s0 = (PC[0] + ((a + cc) / 2 - PC[0]) / e, PC[1] + ((b + dd) / 2 - PC[1]) / e)
+        sc = (O[0] + float(v["centro"][0]), O[1] + float(v["centro"][1]))
+        vs.HMove(vp, sc[0] - s0[0], sc[1] - s0[1])
+        vs.UpdateVP(vp)
+        vs.ResetBBox(vp)
+        self.cuenta["viewports"] += 1
+        # anotaciones: vienen en mm de MODELO; modelo → papel → espacio ampliado de anotación
+        def A(p, Mc=Mc, sc=sc, e=e, PC=PC):
+            sx = sc[0] + (float(p[0]) - Mc[0]) / e
+            sy = sc[1] + (float(p[1]) - Mc[1]) / e
+            return (PC[0] + (sx - PC[0]) * e, PC[1] + (sy - PC[1]) * e)
+        A.k_long = 1.0                                        # en el espacio ampliado las longitudes de modelo no cambian
+        for o in v.get("anotaciones", []):
+            hs = self.objeto(o, A, e)
+            for h in (hs if isinstance(hs, list) else [hs]):
+                if h:
+                    vs.AddVPAnnotationObject(vp, h)
+                    self.cuenta["anotaciones"] += 1
+
+
+def k_long(T):
+    """Factor de longitudes (radios, separaciones de cota) de la transformación T."""
+    return getattr(T, "k_long", 1.0)
+
+
+def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
+    del AVISOS[:]
+    with open(ruta_json, encoding="utf-8") as f:
+        doc = json.load(f)
+    bib = {}
+    rb = ruta_biblioteca or ruta_json.rsplit("/", 2)[0] + "/biblioteca.json"
+    try:
+        with open(rb, encoding="utf-8") as f:
+            bib = json.load(f)
+    except Exception:
+        _aviso("sin biblioteca en %s" % rb)
+    c = Conv(doc, bib)
+    c.clases()
+    c.capas()
+    c.hojas()
+    vs.ReDrawAll()
+    r = {"cuenta": c.cuenta, "avisos": list(AVISOS)}
+    if guardar:
+        r["guardado"] = vs.SaveActiveDocument(guardar)
+    return r

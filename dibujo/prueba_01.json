@@ -1,0 +1,314 @@
+{
+ "formato": "arrova-dibujo",
+ "version": 1,
+ "nombre": "Prueba 01",
+ "plantilla": "arrova-2025",
+ "capas": [
+  {
+   "id": "c1",
+   "n": "1.50 planos generales",
+   "escala": 50,
+   "vis": true,
+   "objetos": [
+    {
+     "id": "m0",
+     "t": "polilinea",
+     "cerrada": true,
+     "clase": "l-0.13",
+     "v": [
+      [
+       0,
+       0
+      ],
+      [
+       8000,
+       0
+      ],
+      [
+       8000,
+       300
+      ],
+      [
+       0,
+       300
+      ]
+     ],
+     "relleno": {
+      "trama": "arv-fab2"
+     }
+    },
+    {
+     "id": "m1",
+     "t": "polilinea",
+     "cerrada": true,
+     "clase": "l-0.13",
+     "v": [
+      [
+       0,
+       5700
+      ],
+      [
+       8000,
+       5700
+      ],
+      [
+       8000,
+       6000
+      ],
+      [
+       0,
+       6000
+      ]
+     ],
+     "relleno": {
+      "trama": "arv-fab2"
+     }
+    },
+    {
+     "id": "m2",
+     "t": "polilinea",
+     "cerrada": true,
+     "clase": "l-0.13",
+     "v": [
+      [
+       0,
+       300
+      ],
+      [
+       300,
+       300
+      ],
+      [
+       300,
+       5700
+      ],
+      [
+       0,
+       5700
+      ]
+     ],
+     "relleno": {
+      "trama": "arv-fab2"
+     }
+    },
+    {
+     "id": "m3",
+     "t": "polilinea",
+     "cerrada": true,
+     "clase": "l-0.13",
+     "v": [
+      [
+       7700,
+       300
+      ],
+      [
+       8000,
+       300
+      ],
+      [
+       8000,
+       5700
+      ],
+      [
+       7700,
+       5700
+      ]
+     ],
+     "relleno": {
+      "trama": "arv-fab2"
+     }
+    },
+    {
+     "id": "t1",
+     "t": "linea",
+     "clase": "l-dotted",
+     "a": [
+      3000,
+      300
+     ],
+     "b": [
+      3000,
+      5700
+     ]
+    },
+    {
+     "id": "t2",
+     "t": "linea",
+     "clase": "l-dashed",
+     "a": [
+      300,
+      3000
+     ],
+     "b": [
+      7700,
+      3000
+     ]
+    },
+    {
+     "id": "c1",
+     "t": "circulo",
+     "clase": "l-0.05",
+     "c": [
+      5500,
+      1500
+     ],
+     "r": 600
+    },
+    {
+     "id": "a1",
+     "t": "arco",
+     "clase": "l-0.05",
+     "c": [
+      3000,
+      4500
+     ],
+     "r": 900,
+     "ini": 0,
+     "barrido": 90
+    },
+    {
+     "id": "p1",
+     "t": "polilinea",
+     "cerrada": false,
+     "clase": "l-0.05",
+     "v": [
+      [
+       600,
+       600
+      ],
+      [
+       2400,
+       600
+      ],
+      [
+       2400,
+       2400
+      ]
+     ]
+    },
+    {
+     "id": "z1",
+     "t": "polilinea",
+     "cerrada": true,
+     "clase": "l-0.05",
+     "v": [
+      [
+       4000,
+       3400
+      ],
+      [
+       7400,
+       3400
+      ],
+      [
+       7400,
+       5400
+      ],
+      [
+       4000,
+       5400
+      ]
+     ],
+     "relleno": {
+      "trama": "arv-mort2"
+     }
+    }
+   ]
+  }
+ ],
+ "hojas": [
+  {
+   "id": "h1",
+   "n": "P-01",
+   "titulo": "Prueba de la app de dibujo",
+   "objetos": [
+    {
+     "id": "ht",
+     "t": "texto",
+     "p": [
+      40,
+      40
+     ],
+     "txt": "Planta de prueba",
+     "pt": 12,
+     "negrita": true
+    }
+   ],
+   "viewports": [
+    {
+     "id": "v1",
+     "n": "Planta",
+     "escala": 50,
+     "centro": [
+      300,
+      320
+     ],
+     "recorte": [
+      [
+       -1500,
+       -1500
+      ],
+      [
+       9500,
+       -1500
+      ],
+      [
+       9500,
+       7500
+      ],
+      [
+       -1500,
+       7500
+      ]
+     ],
+     "anotaciones": [
+      {
+       "id": "k1",
+       "t": "cadena",
+       "pts": [
+        [
+         0,
+         0
+        ],
+        [
+         3000,
+         0
+        ],
+        [
+         8000,
+         0
+        ]
+       ],
+       "d": -900,
+       "pt": 6
+      },
+      {
+       "id": "k2",
+       "t": "cota",
+       "a": [
+        8000,
+        0
+       ],
+       "b": [
+        8000,
+        6000
+       ],
+       "d": 900,
+       "pt": 6
+      },
+      {
+       "id": "x1",
+       "t": "texto",
+       "p": [
+        1500,
+        4500
+       ],
+       "txt": "Estar",
+       "pt": 6
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
