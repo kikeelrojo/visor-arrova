@@ -445,7 +445,7 @@ function puntosClave(o) {
 }
 function marcaPunto(q, tipo) {
   const p = ptVista(q); ctx.save(); ctx.strokeStyle = "rgb(0,64,255)"; ctx.fillStyle = "#fff"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.beginPath();
-  if (tipo === "medio") { ctx.moveTo(p[0], p[1] - 4.5); ctx.lineTo(p[0] + 4, p[1] + 3); ctx.lineTo(p[0] - 4, p[1] + 3); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  if (tipo === "medio") { ctx.arc(p[0], p[1], 3.5, 0, 7); ctx.fill(); ctx.stroke(); }
   else if (tipo === "cuadrante") { ctx.moveTo(p[0], p[1] - 4); ctx.lineTo(p[0] + 4, p[1]); ctx.lineTo(p[0], p[1] + 4); ctx.lineTo(p[0] - 4, p[1]); ctx.closePath(); ctx.fill(); ctx.stroke(); }
   else { ctx.arc(p[0], p[1], 4.5, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(p[0] - 7, p[1]); ctx.lineTo(p[0] + 7, p[1]); ctx.moveTo(p[0], p[1] - 7); ctx.lineTo(p[0], p[1] + 7); ctx.stroke(); if (tipo === "gravedad") { ctx.beginPath(); ctx.arc(p[0], p[1], 1.6, 0, 7); ctx.fillStyle = "rgb(0,64,255)"; ctx.fill(); } }
   ctx.restore();
