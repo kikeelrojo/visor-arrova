@@ -163,6 +163,9 @@ class Lector:
                     hijos.append(x)
                 c = vs.NextObj(c)
             o = {"t": "grupo", "objetos": hijos}
+        elif t == 17:
+            q = _f("GetLocPt", h) or vs.HCenter(h)
+            o = {"t": "locus", "p": T(q)}
         elif t == 15:
             n = vs.GetSymName(h)
             self.simbolos_usados.add(n)

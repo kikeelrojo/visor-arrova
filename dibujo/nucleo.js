@@ -88,7 +88,7 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "circulo": return [o.c, [o.c[0] + o.r, o.c[1]], [o.c[0] - o.r, o.c[1]], [o.c[0], o.c[1] + o.r], [o.c[0], o.c[1] - o.r]];
     case "ovalo": return [o.c].concat([0, 90, 180, 270].map(a => rotP([o.c[0] + o.rx * Math.cos(rad(a)), o.c[1] + o.ry * Math.sin(rad(a))], o.c, o.giro || 0)));
     case "arco": return [o.c, [o.c[0] + o.r * Math.cos(rad(o.ini)), o.c[1] + o.r * Math.sin(rad(o.ini))], [o.c[0] + o.r * Math.cos(rad(o.ini + o.barrido)), o.c[1] + o.r * Math.sin(rad(o.ini + o.barrido))]];
-    case "texto": case "tabla": case "imagen": return [o.p];
+    case "texto": case "tabla": case "imagen": case "locus": return [o.p];
     case "simbolo": return [o.p].concat(expandeSimbolo(o, escalaPintado).flatMap(puntosObj));
     case "cota": return [o.a, o.b];
     case "cadena": return o.pts;
@@ -115,6 +115,7 @@ function cajaObj(o) {
   if (o.t === "simbolo") return cajaPts(expandeSimbolo(o, escalaPintado).map(cajaObj).flatMap(c => isFinite(c[0]) ? [[c[0], c[1]], [c[2], c[3]]] : []));
   if (o.t === "tabla") return cajaPts(expandeTabla(o, escalaPintado).map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "imagen") return [o.p[0], o.p[1], o.p[0] + o.w, o.p[1] + o.h];
+  if (o.t === "locus") { const d = 1.5 * (escalaPintado || 1); return [o.p[0] - d, o.p[1] - d, o.p[0] + d, o.p[1] + d]; }
   if (o.t === "cota" || o.t === "cadena") return cajaPts(lineasCota(o).flat());
   if (o.t === "extrusion") return cajaPts(o.v);
   if (o.t === "solido") return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : cajaPts(componentes(o).flatMap(x => x.v));
@@ -133,6 +134,7 @@ function dentro(p, pol) { let c = false; for (let i = 0, j = pol.length - 1; i <
 function distObj(p, o) {
   if (o.t === "grupo") return Math.min(...o.objetos.map(x => distObj(p, x)));
   if (o.t === "simbolo") return Math.min(...expandeSimbolo(o, escalaPintado).map(x => distObj(p, x)));
+  if (o.t === "locus") return dist(p, o.p);
   if (o.t === "tabla" || o.t === "imagen") { const b = cajaObj(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
@@ -173,7 +175,7 @@ function transformar(o, m) {
       if (I.espejo) { o.ini = a - o.barrido; } else o.ini = a;
       o.ini = (o.ini % 360 + 360) % 360; return o;
     }
-    case "tabla": case "imagen": P(o.p); return o;
+    case "tabla": case "imagen": case "locus": P(o.p); return o;
     case "simbolo": P(o.p); o.giro = ((o.giro || 0) + (I.espejo ? -I.ang : I.ang)) % 360; if (I.espejo) o.espejo = !o.espejo; if (I.uniforme) o.escala = r3((o.escala || 1) * I.sx); return o;
     case "texto": P(o.p); if (!I.espejo) o.giro = ((o.giro || 0) + I.ang) % 360; if (!I.uniforme || I.sx !== 1) o.pt = r3((o.pt || 6) * Math.sqrt(I.sx * I.sy)); return o;
     case "cota": { P(o.a); P(o.b); if (I.sx !== 1 || I.sy !== 1) o.d *= Math.sqrt(I.sx * I.sy); if (Math.abs(I.ang % 180) > 1e-6) { o.orient = "a"; } return o; }
@@ -306,6 +308,8 @@ function pintaObj(L, o, T, k, e, op) {
   if (o.t === "simbolo") { for (const x of expandeSimbolo(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "tabla") { for (const x of expandeTabla(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "imagen") { if (L.imagen) L.imagen(o, T, op); return; }
+  // locus: cruz de referencia (como en Vectorworks, no se imprime)
+  if (o.t === "locus") { if (!L.imagen) return; const q = T(o.p), d = 4; L.moveTo([q[0] - d, q[1] - d]); L.lineTo([q[0] + d, q[1] + d]); L.moveTo([q[0] - d, q[1] + d]); L.lineTo([q[0] + d, q[1] - d]); L.stroke(0.8, null, (op && op.color) || [0, 64, 255]); return; }
   const at = atrib(o), col = op.color || at.pluma;
   if (o.t === "texto") {
     const ls = lineasTexto(o), h = (o.pt || 6) * PT * FAC.texto, il = h * (o.interlineado || 1.2), g = rad(o.giro || 0);

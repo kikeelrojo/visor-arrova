@@ -365,6 +365,12 @@ class Conv:
             return h
         elif t == "imagen":
             return self.imagen(o, T)
+        elif t == "locus":
+            vs.Locus(T(o["p"]))
+            h = vs.LNewObj()
+            vs.SetClass(h, o.get("clase") or "None")
+            self.cuenta["objetos"] += 1
+            return h
         elif t == "grupo":
             vs.BeginGroup()
             for s in o.get("objetos", []):

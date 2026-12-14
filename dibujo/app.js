@@ -249,6 +249,31 @@ window.importaVwx = async function () {
   };
   setTimeout(mira, 6000);
 };
+/* ---- Divide…: marcar con loci o partir en partes iguales una línea, polilínea, arco o círculo */
+async function dividir() {
+  const s = sel().filter(o => ["linea", "polilinea", "arco", "circulo", "rect"].includes(o.t));
+  if (!s.length) { toast("Select a line, polyline, arc, circle or rectangle"); return; }
+  const r = await dialogo("Divide", '<label>Number of equal parts<input name="n" value="' + (opt.divN || 4) + '" inputmode="numeric"></label><label><input type="radio" name="m_loci" checked> Place loci at the divisions</label><label><input type="radio" name="m_partir"> Split into separate pieces</label><p style="font-size:11px;margin:8px 0 0">Polylines are divided along their whole length.</p>', [["Cancel", null], ["OK", 1]], m => { const rs = [...m.querySelectorAll("input[type=radio]")]; rs.forEach(x => x.onchange = () => rs.forEach(y => y.checked = y === x)); });
+  if (!r) return; const n = Math.max(2, Math.round(pnum(r.f.n) || 0)); if (!(n >= 2)) return; opt.divN = n; guardaOpt();
+  marca(); const l = listaEdit(); let cuenta = 0;
+  for (const o of s) {
+    const P = puntosLongitud(o, n);
+    if (r.f.m_loci) { for (const q of P.pts) { l.push(nuevoObj({id: nid(), t: "locus", clase: o.clase, p: [r3(q[0]), r3(q[1])]})); cuenta++; } }
+    else if (o.t === "linea") { const i = l.indexOf(o), v = [o.a].concat(P.pts, [o.b]); const piezas = v.slice(0, -1).map((a, k) => Object.assign(clon(o), {id: nid(), a: [r3(a[0]), r3(a[1])], b: [r3(v[k + 1][0]), r3(v[k + 1][1])]})); l.splice(i, 1, ...piezas); cuenta += piezas.length; }
+    else if (o.t === "arco" || o.t === "circulo") { const i = l.indexOf(o), a0 = o.t === "arco" ? o.ini : 0, ba = o.t === "arco" ? o.barrido : 360; const piezas = Array.from({length: n}, (_, k) => Object.assign(clon(o), {id: nid(), t: "arco", c: o.c, r: o.r, ini: r3(a0 + ba * k / n), barrido: r3(ba / n)})); l.splice(i, 1, ...piezas); cuenta += piezas.length; }
+    else { for (const q of P.pts) { l.push(nuevoObj({id: nid(), t: "locus", clase: o.clase, p: [r3(q[0]), r3(q[1])]})); cuenta++; } if (!r.f.m_loci) toast("Polylines and rectangles: loci placed (split works on lines, arcs and circles)"); }
+  }
+  cambiado(); toast("Divided into " + n + " parts" + (r.f.m_loci ? ": " + cuenta + " loci" : ": " + cuenta + " pieces"));
+}
+// puntos que dividen el recorrido completo de un objeto en n partes iguales
+function puntosLongitud(o, n) {
+  const T = recorrido(o).T, tramos = T.map(t => t.l ? dist(t.l[0], t.l[1]) : t.a ? t.a.r * Math.abs(rad(t.a.ba)) : 0), L = tramos.reduce((a, b) => a + b, 0), pts = [];
+  for (let k = recorrido(o).cerrado ? 0 : 1; k < n; k++) {
+    let d = L * k / n;
+    for (let i = 0; i < T.length; i++) { if (d <= tramos[i] + 1e-9) { const t = T[i], f = tramos[i] ? d / tramos[i] : 0; pts.push(t.l ? [t.l[0][0] + (t.l[1][0] - t.l[0][0]) * f, t.l[0][1] + (t.l[1][1] - t.l[0][1]) * f] : (g => [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)])(rad(t.a.a0 + t.a.ba * f))); break; } d -= tramos[i]; }
+  }
+  return {pts, L};
+}
 async function dlgCuadroSup() {
   const esp = espaciosDoc();
   if (!esp.length) { toast("No spaces yet: select a closed object and give it a «Space Name» in Object Info"); return; }
@@ -321,7 +346,7 @@ function dibujar() {
   if (tmp) for (const o of tmp) pintaObj(L, o, ptVista, kVista(), escalaAct(), {color: AZUL, sinRelleno: false});
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   pintaAsas();
-  if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(({extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
+  if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(snapPt.tipo === "angulo" ? snapPt.ang + "°" : snapPt.tipo === "division" ? "1/" + snapOpt().divisiones : ({rejilla: "Grid", extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
   if (cajaSel) { ctx.strokeStyle = "rgb(0,64,255)"; ctx.setLineDash([4, 3]); ctx.lineWidth = 1; const [p, q] = cajaSel; ctx.strokeRect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1])); ctx.setLineDash([]); }
   info();
 }
@@ -454,39 +479,79 @@ function objetosVisiblesEdit() {
   if (vista.tipo === "hoja") return (hojaAct().objetos || []).filter(o => !o.caj);
   const out = []; for (const c of D.capas) if (estadoCapa(c).iman) out.push(...c.objetos.filter(o => estadoClase(o).iman)); return out;
 }
+/* ---- Snapping (como el «Snapping set» de Vectorworks): cada tipo se enciende o apaga; doble clic o pulsación larga: sus ajustes */
+const SNAPS = [["rejilla", "Snap to Grid", "#"], ["objeto", "Snap to Object", "◻"], ["angulo", "Snap to Angle", "∠"], ["interseccion", "Snap to Intersection", "✕"], ["inteligente", "Smart Points", "⊥"], ["distancia", "Snap to Distance", "÷"], ["tangente", "Snap to Tangent", "◠"]];
+function snapOpt() { return Object.assign({rejilla: false, paso: 100, objeto: true, angulo: true, anguloPaso: 45, interseccion: true, inteligente: true, distancia: true, divisiones: 2, tangente: true}, opt.snap || {}); }
+function pintaSnaps() {
+  const el = $("snaps"); if (!el) return; const o = snapOpt();
+  el.innerHTML = '<button class="sn' + (iman ? "" : " off") + '" data-s="_" title="Suspend Snapping">' + (iman ? "Snap" : "Snap off") + '</button>' + SNAPS.map(([k, t, ic]) => '<button class="sn' + (o[k] && iman ? " on" : "") + '" data-s="' + k + '" title="' + t + (k === "distancia" ? " (1/" + o.divisiones + ")" : k === "rejilla" ? " (" + nfmt(o.paso) + " mm)" : k === "angulo" ? " (" + o.anguloPaso + "°)" : "") + ' · double-click: settings">' + ic + (k === "distancia" ? "<small>" + o.divisiones + "</small>" : "") + '</button>').join("");
+  el.querySelectorAll(".sn").forEach(b => {
+    const k = b.dataset.s;
+    b.onclick = () => { if (b._largo) { b._largo = false; return; } if (k === "_") iman = !iman; else { const o = snapOpt(); o[k] = !o[k]; opt.snap = o; guardaOpt(); } $("bIman").classList.toggle("on", iman); pintaSnaps(); };
+    if (["rejilla", "angulo", "distancia"].includes(k)) { b.ondblclick = () => ajusteSnap(k); let t; b.onpointerdown = () => { t = setTimeout(() => { b._largo = true; ajusteSnap(k); }, 550); }; b.onpointerup = b.onpointerleave = () => clearTimeout(t); b.oncontextmenu = ev => { ev.preventDefault(); ajusteSnap(k); }; }
+  });
+}
+async function ajusteSnap(k) {
+  const o = snapOpt();
+  const def = {distancia: ["Snap to Distance", [["divisiones", "Divide each segment into (parts; 2 = midpoint)", o.divisiones]]], rejilla: ["Snap to Grid", [["paso", "Grid spacing (mm)", o.paso]]], angulo: ["Snap to Angle", [["anguloPaso", "Angle increment (°): 0/90 always", o.anguloPaso]]]}[k];
+  const r = await pideNum(def[0], def[1]); if (!r) return;
+  const v = r[def[1][0][0]]; if (!(v > 0)) return;
+  o[def[1][0][0]] = k === "distancia" ? Math.max(2, Math.round(v)) : v; o[k] = true; opt.snap = o; guardaOpt(); pintaSnaps();
+}
 function imanar(p) {
   if (!iman) return null;
+  const S = snapOpt();
   const tol = 12 / escPx(); let mejor = null, md = tol;
   const prueba = (q, tipo) => { const d = dist(p, q); if (d < md) { md = d; mejor = {p: [q[0], q[1]], tipo}; } };
   const segs = [];
   for (const o of objetosVisiblesEdit()) {
     if (arrastre && arrastre.mover && selec.has(o)) continue;
     const c = cajaObj(o); if (p[0] < c[0] - tol * 4 || p[0] > c[2] + tol * 4 || p[1] < c[1] - tol * 4 || p[1] > c[3] + tol * 4) continue;
-    for (const q of puntosObj(o)) prueba(q, "extremo");
-    if (o.t === "circulo" || o.t === "arco") prueba(o.c, "centro");
-    for (const [a, b] of segmentosObj(o)) { prueba([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], "medio"); if (distSeg(p, a, b) < tol * 3) segs.push([a, b]); }
+    if (S.objeto) { for (const q of puntosObj(o)) prueba(q, "extremo"); if (o.t === "circulo" || o.t === "arco") prueba(o.c, "centro"); }
+    if (S.distancia) for (const q of divisionesObj(o, S.divisiones)) prueba(q.p, S.divisiones === 2 ? "medio" : "division");
+    for (const [a, b] of segmentosObj(o)) if (distSeg(p, a, b) < tol * 3) segs.push([a, b]);
   }
-  for (let i = 0; i < segs.length && i < 200; i++) for (let j = i + 1; j < segs.length && j < 200; j++) { const c = cruce(...segs[i], ...segs[j]); if (c) prueba(c, "cruce"); }
+  if (S.interseccion) for (let i = 0; i < segs.length && i < 200; i++) for (let j = i + 1; j < segs.length && j < 200; j++) { const c = cruce(...segs[i], ...segs[j]); if (c) prueba(c, "cruce"); }
   // con un punto ya puesto: perpendicular y tangente desde él (como los «smart points» de Vectorworks)
   if (pts.length) {
     const u = pts[pts.length - 1];
-    for (const [a, b] of segs) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; if (!L) continue; const t = ((u[0] - a[0]) * dx + (u[1] - a[1]) * dy) / L; if (t < -1e-9 || t > 1 + 1e-9) continue; const F = [a[0] + t * dx, a[1] + t * dy]; if (dist(F, u) > 1e-6) prueba(F, "perpendicular"); }
-    for (const o of objetosVisiblesEdit()) {
+    if (S.inteligente) for (const [a, b] of segs) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; if (!L) continue; const t = ((u[0] - a[0]) * dx + (u[1] - a[1]) * dy) / L; if (t < -1e-9 || t > 1 + 1e-9) continue; const F = [a[0] + t * dx, a[1] + t * dy]; if (dist(F, u) > 1e-6) prueba(F, "perpendicular"); }
+    if (S.tangente) for (const o of objetosVisiblesEdit()) {
       if (o.t !== "circulo" && o.t !== "arco") continue; const d = dist(u, o.c); if (d <= o.r + 1e-9 || Math.abs(d - o.r) > d) continue;
       const base = Math.atan2(u[1] - o.c[1], u[0] - o.c[0]), al = Math.acos(o.r / d);
       for (const g of [base + al, base - al]) { const T2 = [o.c[0] + o.r * Math.cos(g), o.c[1] + o.r * Math.sin(g)]; if (o.t === "arco") { const ang = ((grad(g) - o.ini) % 360 + 360) % 360; if (ang > o.barrido + 1e-6) continue; } prueba(T2, "tangente"); }
     }
   }
-  if (!mejor && segs.length) { let md2 = tol * 0.7; for (const [a, b] of segs) { const d = distSeg(p, a, b); if (d < md2) { md2 = d; const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); mejor = {p: [a[0] + t * dx, a[1] + t * dy], tipo: "sobre"}; } } }
-  if (!mejor) {
+  if (!mejor && segs.length && S.objeto) { let md2 = tol * 0.7; for (const [a, b] of segs) { const d = distSeg(p, a, b); if (d < md2) { md2 = d; const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); mejor = {p: [a[0] + t * dx, a[1] + t * dy], tipo: "sobre"}; } } }
+  if (!mejor && S.inteligente) {
     const lejos = 160 / escPx(); let md3 = tol * 0.6;
     for (const o of objetosVisiblesEdit()) {
       const c = cajaObj(o); if (p[0] < c[0] - lejos || p[0] > c[2] + lejos || p[1] < c[1] - lejos || p[1] > c[3] + lejos) continue;
       for (const [a, b] of segmentosObj(o)) { const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < 1e-9) continue; const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (L * L); if (t >= 0 && t <= 1) continue; const F = [a[0] + t * dx, a[1] + t * dy], d = dist(p, F), fuera = t < 0 ? -t * L : (t - 1) * L; if (d < md3 && fuera < lejos) { md3 = d; mejor = {p: F, tipo: "prolongacion"}; } }
     }
   }
-  if ((!mejor || mejor.tipo === "sobre") && pts.length) { const u = pts[pts.length - 1]; if (Math.abs(p[0] - u[0]) < tol * 0.6) mejor = {p: [u[0], p[1]], tipo: "vertical"}; else if (Math.abs(p[1] - u[1]) < tol * 0.6) mejor = {p: [p[0], u[1]], tipo: "horizontal"}; }
+  if ((!mejor || mejor.tipo === "sobre") && pts.length && S.angulo) {
+    const u = pts[pts.length - 1];
+    if (Math.abs(p[0] - u[0]) < tol * 0.6) mejor = {p: [u[0], p[1]], tipo: "vertical"};
+    else if (Math.abs(p[1] - u[1]) < tol * 0.6) mejor = {p: [p[0], u[1]], tipo: "horizontal"};
+    else if (S.anguloPaso && S.anguloPaso < 90) {
+      // ángulos alternativos (p. ej. 45°): si el cursor va casi en esa dirección, se ajusta conservando la distancia
+      const a = Math.atan2(p[1] - u[1], p[0] - u[0]), L = dist(p, u), g = rad(S.anguloPaso), aa = Math.round(a / g) * g, q = [u[0] + L * Math.cos(aa), u[1] + L * Math.sin(aa)];
+      if (dist(p, q) < tol * 0.6) mejor = {p: q, tipo: "angulo", ang: Math.round(grad(aa))};
+    }
+  }
+  if (!mejor && S.rejilla && S.paso > 0) mejor = {p: [Math.round(p[0] / S.paso) * S.paso, Math.round(p[1] / S.paso) * S.paso], tipo: "rejilla"};
   return mejor;
+}
+function divisionesObj(o, n) {
+  const out = []; if (!(n >= 2)) return out;
+  if (o.t === "simbolo" || o.t === "tabla" || o.t === "texto" || o.t === "imagen") return out;
+  if (o.t === "grupo") { for (const x of o.objetos) out.push(...divisionesObj(x, n)); return out; }
+  for (const t of recorrido(o).T) {
+    if (t.l) for (let k = 1; k < n; k++) out.push({p: [t.l[0][0] + (t.l[1][0] - t.l[0][0]) * k / n, t.l[0][1] + (t.l[1][1] - t.l[0][1]) * k / n]});
+    else if (t.a) for (let k = 1; k < n; k++) { const g = rad(t.a.a0 + t.a.ba * k / n); out.push({p: [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)]}); }
+  }
+  return out;
 }
 function conOrto(p) { if (!orto || !pts.length) return p; const u = pts[pts.length - 1], dx = p[0] - u[0], dy = p[1] - u[1]; return Math.abs(dx) > Math.abs(dy) ? [p[0], u[1]] : [u[0], p[1]]; }
 function puntoCursor(px, py) { let p = aEdit(px, py); snapPt = imanar(p); if (snapPt && (snapPt.tipo !== "sobre" || !orto)) p = snapPt.p; else p = conOrto(p); return p; }
@@ -1072,7 +1137,7 @@ const MENUS = {
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
   vista: () => [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"], "-", ["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)])).concat(["-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Palettes", () => $("bPaletas").click()]]),
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
-  modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⇧⌘M"], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], "-", ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
+  modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⇧⌘M"], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], "-", ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], "-", ["Divide…", dividir], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
   modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
 };
 MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
@@ -1156,7 +1221,9 @@ $("selVista").onchange = () => irVista($("selVista").value);
 $("selCapa").onchange = () => { const id = $("selCapa").value; if (sel().length && vista.tipo === "capa" && confirm("Move the selection to this layer?")) { marca(); const dest = D.capas.find(c => c.id === id); for (const o of sel()) { const l = listaEdit(); l.splice(l.indexOf(o), 1); dest.objetos.push(o); } cambiado(); } irVista(id); };
 $("selClase").onchange = () => { if (sel().length) { marca(); for (const o of sel()) o.clase = $("selClase").value; cambiado(); } else { pintaPila(); pintaNav(); pedir(); } };
 $("bOrto").onclick = () => { orto = !orto; $("bOrto").dataset.fijo = orto ? "1" : ""; $("bOrto").classList.toggle("on", orto); };
-$("bIman").onclick = () => { iman = !iman; $("bIman").classList.toggle("on", iman); };
+setTimeout(pintaSnaps, 0);
+$("bIman").onclick = () => { iman = !iman; $("bIman").classList.toggle("on", iman); pintaSnaps(); };
+$("bIman").oncontextmenu = ev => { ev.preventDefault(); $("snaps").scrollIntoView(); };
 $("bDeshacer").onclick = deshacer; $("bRehacer").onclick = rehacer;
 $("bSalirGrupo").onclick = salirGrupo; $("bSalirAnot").onclick = salirAnot;
 $("bPaletas").onclick = () => { const c = $("cuerpo"); if (innerWidth <= 820) c.classList.toggle("conpal"); else c.classList.toggle("sinpal"); setTimeout(tam, 30); };
@@ -1246,7 +1313,7 @@ function abrePopTramas(ancla, tr, actual) {
 const nfmt = x => (Math.round(x * 100) / 100).toString().replace(".", ",");
 const pnum = v => parseFloat(String(v).replace(",", "."));
 /* ---- Object Info: lo que se ve y se cambia del objeto sin redibujar (a la manera de la paleta de Vectorworks) */
-const TIPOS = {tabla: ["Area Schedule", "Area Schedules"], imagen: ["Image", "Images"], simbolo: ["Symbol", "Symbols"], linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], grupo: ["Group", "Groups"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
+const TIPOS = {locus: ["Locus", "Loci"], tabla: ["Area Schedule", "Area Schedules"], imagen: ["Image", "Images"], simbolo: ["Symbol", "Symbols"], linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], grupo: ["Group", "Groups"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
 function resumenTipos(lista) { const n = {}; for (const o of lista) n[o.t] = (n[o.t] || 0) + 1; return Object.entries(n).map(([t, k]) => k + " " + (TIPOS[t] ? TIPOS[t][k > 1 ? 1 : 0] : t)).join(", "); }
 // longitud y área (mm, mm²) de lo que dibuja el objeto
 function longitudObj(o) {
