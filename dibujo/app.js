@@ -689,7 +689,7 @@ function pintaSnaps() {
   el.innerHTML = '<button class="sn' + (iman ? "" : " off") + '" data-s="_" title="Suspend Snapping">' + (iman ? "Snap" : "Snap off") + '</button>' + SNAPS.map(([k, t, ic]) => '<button class="sn' + (o[k] && iman ? " on" : "") + '" data-s="' + k + '" title="' + t + (k === "distancia" ? " (1/" + o.divisiones + ")" : k === "rejilla" ? " (" + nfmt(o.paso) + " mm)" : k === "angulo" ? " (" + o.anguloPaso + "°)" : "") + ' · double-click: settings">' + ic + (k === "distancia" ? "<small>" + o.divisiones + "</small>" : "") + '</button>').join("");
   el.querySelectorAll(".sn").forEach(b => {
     const k = b.dataset.s;
-    b.onclick = () => { if (b._largo) { b._largo = false; return; } if (k === "_") iman = !iman; else { const o = snapOpt(); o[k] = !o[k]; opt.snap = o; guardaOpt(); } $("bIman").classList.toggle("on", iman); pintaSnaps(); };
+    b.onclick = () => { if (b._largo) { b._largo = false; return; } if (k === "_") iman = !iman; else { const o = snapOpt(); o[k] = !o[k]; opt.snap = o; guardaOpt(); } pintaSnaps(); };
     if (["rejilla", "angulo", "distancia"].includes(k)) { b.ondblclick = () => ajusteSnap(k); let t; b.onpointerdown = () => { t = setTimeout(() => { b._largo = true; ajusteSnap(k); }, 550); }; b.onpointerup = b.onpointerleave = () => clearTimeout(t); b.oncontextmenu = ev => { ev.preventDefault(); ajusteSnap(k); }; }
   });
 }
@@ -1444,8 +1444,6 @@ $("selCapa").onchange = () => { const id = $("selCapa").value; if (sel().length 
 $("selClase").onchange = () => { if (sel().length) { marca(); for (const o of sel()) o.clase = $("selClase").value; cambiado(); } else { pintaPila(); pintaNav(); pedir(); } };
 $("bOrto").onclick = () => { orto = !orto; $("bOrto").dataset.fijo = orto ? "1" : ""; $("bOrto").classList.toggle("on", orto); };
 setTimeout(pintaSnaps, 0);
-$("bIman").onclick = () => { iman = !iman; $("bIman").classList.toggle("on", iman); pintaSnaps(); };
-$("bIman").oncontextmenu = ev => { ev.preventDefault(); $("snaps").scrollIntoView(); };
 $("bDeshacer").onclick = deshacer; $("bRehacer").onclick = rehacer;
 $("bSalirGrupo").onclick = salirGrupo; $("bSalirAnot").onclick = salirAnot;
 $("bPaletas").onclick = () => { const c = $("cuerpo"); if (innerWidth <= 820) c.classList.toggle("conpal"); else c.classList.toggle("sinpal"); setTimeout(tam, 30); };
