@@ -514,6 +514,7 @@ const HERR = [
   ["espejo", "Mirror", '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7L4 17h5zM15 7l5 10h-5z"/>'],
   ["rotar", "Rotate", '<path d="M18 12a6 6 0 11-2-4.5"/><path d="M17 4v4h-4"/>'],
   ["cuentagotas", "Eyedropper", '<path d="M14 4l6 6-2 2-6-6zM12 8l-7 7v4h4l7-7"/>'],
+  ["similar", "Select Similar Tool: selects all objects which are similar with the clicked object", '<path d="M13 11l8 8"/><path d="M7 2l1.2 3.3L11.5 6l-3.3 1.2L7 10.5 5.8 7.2 2.5 6l3.3-.7z"/><path d="M15 3v2M14 4h2M3 14v2M2 15h2"/>'],
   ["viewport", "Create Viewport (on a sheet layer)", '<rect x="3" y="5" width="18" height="14"/><path d="M7 15l3-4 3 3 2-2 3 3"/>'],
   ["extrusion", "Extrude", '<path d="M5 9l7-4 7 4v8l-7 4-7-4z"/><path d="M5 9l7 4 7-4M12 13v8"/>'],
 ];
@@ -521,7 +522,7 @@ let herr = "sel", orto = false, iman = true, tmp = null, pts = [], snapPt = null
 const opt = Object.assign({lados: 6, radio: 100, desfase: 100, duplicar: false, altura: 3000}, ls("dib.opt") || {});
 function guardaOpt() { ls("dib.opt", opt); }
 function pintaBasic() {
-  $("basic").innerHTML = HERR.map(([h, t, svg], i) => (i === 2 || i === 12 || i === 15 || i === 20 ? '<span class="sep"></span>' : '') + '<button data-h="' + h + '" title="' + esc(t) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("");
+  $("basic").innerHTML = HERR.map(([h, t, svg], i) => (i === 2 || i === 12 || i === 15 || i === 21 ? '<span class="sep"></span>' : '') + '<button data-h="' + h + '" title="' + esc(t) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("");
   $("basic").querySelectorAll("button").forEach(b => {
     b.onclick = () => { if (b._largo) { b._largo = false; return; } ponHerr(b.dataset.h); };
     if (!CREAR[b.dataset.h]) return;
@@ -539,7 +540,7 @@ function ponHerr(h) {
 }
 /* cursor como en Vectorworks: flecha para seleccionar, mano para desplazar y una cruz pequeña y fina para dibujar con precisión */
 const CRUZ = "url(\"data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17"><path d="M8.5 0v17M0 8.5h17" stroke="#fff" stroke-width="3"/><path d="M8.5 0v17M0 8.5h17" stroke="#000" stroke-width="1"/></svg>') + "\") 8 8, crosshair";
-function ponCursor() { const cv = $("cv"); if (cv) cv.style.cursor = herr === "sel" ? "default" : herr === "mano" ? "grab" : CRUZ; }
+function ponCursor() { const cv = $("cv"); if (cv) cv.style.cursor = herr === "sel" || herr === "similar" ? "default" : herr === "mano" ? "grab" : CRUZ; }
 /* modos de la herramienta Polyline, como en Vectorworks (la U pasa al siguiente) */
 const MODOS_POLI = [
   ["esquina", "Corner Vertex Mode", '<path d="M3 18L9 6l6 12 6-12"/><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="18" r="1.4"/>'],
@@ -591,9 +592,17 @@ function pintaModo() {
   if (herr === "rectr") h = 'Radius <input id="oRadio" value="' + opt.radio + '">';
   if (herr === "desfase") h = 'Offset <input id="oDesfase" value="' + opt.desfase + '">';
   if (herr === "espejo" || herr === "rotar") h = '<label><input type="checkbox" id="oDup"' + (opt.duplicar ? " checked" : "") + '> Duplicate</label>';
+  if (herr === "similar") {
+    const sets = opt.simSets || {};
+    h = '<span class="mbs">' + [["todo", "Select any Object", '<rect x="3" y="5" width="7" height="6"/><circle cx="17" cy="8" r="3"/><rect x="3" y="14" width="7" height="6"/><circle cx="17" cy="17" r="3"/>'], ["sel", "Current Selection", '<rect x="2" y="3" width="20" height="18" stroke-dasharray="2 2"/><rect x="5" y="7" width="5" height="4"/><rect x="5" y="14" width="5" height="4"/><circle cx="16" cy="12" r="2.5"/>']].map(([k, t, svg]) => '<button class="mb" data-ms="' + k + '" title="' + t + '" aria-pressed="' + (modoSim() === k) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("") + '</span>' +
+      ' <button class="btn" id="bSimPref">Preferences…</button> <select id="selSimSet" title="Settings"><option value="">Active Settings</option>' + Object.keys(sets).map(n => '<option>' + esc(n) + '</option>').join("") + '</select>';
+  }
   if (herr === "polilinea") h = '<span class="mbs">' + MODOS_POLI.map(([k, t, svg]) => '<button class="mb" data-mp="' + k + '" title="' + t + ' (U: next mode)" aria-pressed="' + (modoPoli() === k) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("") + '</span>' +
     (modoPoli() === "arcov" ? ' Radius <input id="oRadioPoli" value="' + nfmt(opt.radioPoli || 0) + '" title="0 = as large as possible">' : "");
   m.innerHTML = h;
+  m.querySelectorAll("[data-ms]").forEach(b => b.onclick = () => { opt.modoSim = b.dataset.ms; guardaOpt(); pintaModo(); ayuda(); });
+  if ($("bSimPref")) $("bSimPref").onclick = prefSimilar;
+  if ($("selSimSet")) $("selSimSet").onchange = () => { const n = $("selSimSet").value; if (n && (opt.simSets || {})[n]) { opt.sim = Object.assign({}, opt.simSets[n]); guardaOpt(); toast("Settings «" + n + "» active"); } };
   m.querySelectorAll("[data-mp]").forEach(b => b.onclick = () => { opt.modoPoli = b.dataset.mp; guardaOpt(); arcoM = null; pintaModo(); actualizaTmp(); });
   if ($("oRadioPoli")) $("oRadioPoli").onchange = () => { const v = pnum($("oRadioPoli").value); if (isFinite(v) && v >= 0) { opt.radioPoli = v; guardaOpt(); } };
   const ata = (id, k) => { const i = $(id); if (i) i.onchange = () => { opt[k] = i.type === "checkbox" ? i.checked : parseFloat(i.value.replace(",", ".")) || opt[k]; guardaOpt(); }; };
@@ -606,7 +615,7 @@ function ayuda() {
     arco: ["Center", "Start (radius)", "End"][pts.length] || "", texto: "Click where the text goes", cota: ["First point", "Second point", "Place the dimension line"][pts.length] || "", cotaal: ["First point", "Second point", "Place the dimension line"][pts.length] || "",
     cadena: !cadena ? (pts.length ? "Second point" : "First point") : cadena._situar ? "Place the dimension line" : "More points · double tap or Enter to finish",
     recortar: "Click the segment to trim", desfase: pts.length ? "Click the side for the offset" : "Click the line or shape to offset", espejo: pts.length ? "Second point of the mirror axis" : "First point of the mirror axis (with the objects selected)",
-    rotar: ["Rotation center (with the objects selected)", "Reference point", "Rotation (or type the angle)"][pts.length] || "", cuentagotas: "Click the object to pick up class and attributes", viewport: pts.length ? "Opposite corner of the viewport" : "First corner of the viewport on the sheet"}[herr] || "";
+    rotar: ["Rotation center (with the objects selected)", "Reference point", "Rotation (or type the angle)"][pts.length] || "", cuentagotas: "Click the object to pick up class and attributes", similar: (modoSim() === "sel" ? "Current Selection: click an object to keep only the similar ones" : "Click an object to select all the similar ones") + " · Shift: add to the selection", viewport: pts.length ? "Opposite corner of the viewport" : "First corner of the viewport on the sheet"}[herr] || "";
   $("ayuda").textContent = t;
 }
 function info() {
@@ -621,6 +630,56 @@ function objetosVisiblesEdit() {
   if (anot) { const out = []; for (const c of capasDeVP(anot.vp)) out.push(...c.objetos); out.push(...(anot.vp.anotaciones || [])); return out; }
   if (vista.tipo === "hoja") return (hojaAct().objetos || []).filter(o => !o.caj);
   const out = []; for (const c of D.capas) if (estadoCapa(c).iman) out.push(...c.objetos.filter(o => estadoClase(o).iman)); return out;
+}
+/* ---- Select Similar (como en Vectorworks): clic en un objeto → se seleccionan todos los que coinciden en lo marcado en Preferences.
+   Modos: Select any Object / Current Selection (solo entre lo ya seleccionado). Mayúsculas: añade a la selección. Ajustes guardables. */
+const SIM_GRUPOS = [
+  ["Other Attributes", [["tipo", "Object Type"], ["clase", "Class"], ["simbolo", "Symbol Definition"], ["nombre", "Name"], ["espacio", "Space Name"]]],
+  ["Fill Attributes", [["relleno", "Fill Style"], ["rellenoColor", "Fill Fore Color"]]],
+  ["Pen Attributes", [["pluma", "Pen Fore Color"], ["linea", "Line Type"], ["grosor", "Line Thickness"]]],
+  ["Text Attributes", [["tamano", "Size"], ["estilo", "Style (bold, italic)"], ["alin", "Alignment"]]],
+];
+const modoSim = () => opt.modoSim || "todo";
+const simOpt = () => opt.sim || {tipo: true, clase: true};
+function rasgoSim(o, k) {
+  const a = atrib(o), r = a.relleno;
+  switch (k) {
+    case "tipo": return o.t === "polilinea" ? "polilinea" + (o.cerrada ? "c" : "") : o.t;
+    case "clase": return o.clase || "l-0.05";
+    case "simbolo": return o.t === "simbolo" ? o.nombre || "" : "";
+    case "nombre": return o.t === "simbolo" ? "" : o.nombre || "";
+    case "espacio": return o.espacio || "";
+    case "relleno": return !r ? "none" : r.trama ? "hatch:" + r.trama : r.patron ? "pattern" : "solid";
+    case "rellenoColor": return r && r.color ? r.color.join() : "";
+    case "pluma": return (a.pluma || [0, 0, 0]).join();
+    case "linea": return a.linea || "solid";
+    case "grosor": return String(a.lw);
+    case "tamano": return o.t === "texto" || o.t === "cota" ? String(o.pt || 6) : "";
+    case "estilo": return o.t === "texto" ? (o.negrita ? "b" : "") + (o.cursiva ? "i" : "") : "";
+    case "alin": return o.t === "texto" ? o.alin || "izq" : "";
+  }
+  return "";
+}
+function seleccionaSimilares(p, ev) {
+  const o = tocaObj(p); if (!o) { toast("Click an object"); return; }
+  const S = simOpt(), claves = Object.keys(S).filter(k => S[k] && SIM_GRUPOS.some(g => g[1].some(x => x[0] === k)));
+  const ref = claves.map(k => rasgoSim(o, k));
+  const base = modoSim() === "sel" && selec.size ? [...selec] : listaEdit().filter(x => !x.caj && estadoClase(x, anot && anot.vp).mod);
+  const iguales = base.filter(x => claves.every((k, i) => rasgoSim(x, k) === ref[i]));
+  if (!(ev && ev.shiftKey)) selec.clear();
+  for (const x of iguales) selec.add(x); selec.add(o);
+  pintaPaletas(); pedir(); toast(iguales.length + " similar object" + (iguales.length === 1 ? "" : "s") + " selected");
+}
+async function prefSimilar() {
+  const S = simOpt();
+  const html = SIM_GRUPOS.map(([g, l]) => '<div style="margin-top:6px"><b>' + g + '</b></div>' + l.map(([k, t]) => '<label><input type="checkbox" name="' + k + '"' + (S[k] ? " checked" : "") + '> ' + t + '</label>').join("")).join("") +
+    '<label>Save these settings as<input name="_nom" placeholder="(optional name)"></label>' + (Object.keys(opt.simSets || {}).length ? '<label>Delete saved settings<select name="_borra"><option value=""></option>' + Object.keys(opt.simSets).map(n => '<option>' + esc(n) + '</option>').join("") + '</select></label>' : "");
+  const r = await dialogo("Select Similar Preferences", html, [["Cancel", null], ["OK", 1]]); if (!r) return;
+  const n = {}; for (const [, l] of SIM_GRUPOS) for (const [k] of l) n[k] = !!r.f[k];
+  opt.sim = n; opt.simSets = opt.simSets || {};
+  if (r.f._nom && r.f._nom.trim()) opt.simSets[r.f._nom.trim()] = Object.assign({}, n);
+  if (r.f._borra) delete opt.simSets[r.f._borra];
+  guardaOpt(); pintaModo();
 }
 /* ---- Snapping (como el «Snapping set» de Vectorworks): cada tipo se enciende o apaga; doble clic o pulsación larga: sus ajustes */
 const SNAPS = [["rejilla", "Snap to Grid", "#"], ["objeto", "Snap to Object", "◻"], ["angulo", "Snap to Angle", "∠"], ["interseccion", "Snap to Intersection", "✕"], ["inteligente", "Smart Points", "⊥"], ["distancia", "Snap to Distance", "÷"], ["tangente", "Snap to Tangent", "◠"]];
@@ -837,6 +896,7 @@ function añade(o) { o.id = o.id || nid(); listaEdit().push(o); return o; }
 async function clic(p, ev) {
   if (colocar) { const f = colocar; colocar = null; marca(); const o = añade(f(p)); selec.clear(); selec.add(o); ponHerr("sel"); cambiado(); return; }
   if (herr === "texto") { marca(); const o = añade(nuevoObj({t: "texto", clase: $("selClase").value || "l-text", p, txt: "", pt: 6, alin: "izq"})); selec.clear(); selec.add(o); editaTextoEnSitio(o, true); return; }
+  if (herr === "similar") { seleccionaSimilares(p, ev); return; }
   if (herr === "cuentagotas") { const o = tocaObj(p, true); if (!o) return; const at = {clase: o.clase}; for (const k of ["lw", "linea", "pluma", "relleno"]) at[k] = o[k]; if (selec.size) { marca(); for (const s of selec) { if (s.recorte) continue; s.clase = at.clase; for (const k of ["lw", "linea", "pluma", "relleno"]) { if (at[k] === undefined) delete s[k]; else s[k] = clon(at[k]); } } cambiado(); toast("Attributes applied to the selection"); } else { defAtr = {}; for (const k of ["lw", "linea", "pluma", "relleno"]) if (at[k] !== undefined) defAtr[k] = clon(at[k]); $("selClase").value = at.clase; pintaPaletas(); toast("New objects will use that class and attributes"); } return; }
   if (herr === "recortar") { recortarEn(p); return; }
   if (herr === "desfase") { if (!pts.length) { const o = tocaObj(p, true); if (!o || !["linea", "polilinea", "rect"].includes(o.t)) { toast("Click a line, polyline or rectangle"); return; } desfObj = o; pts.push(p); ayuda(); return; } desfaseHacia(desfObj, p); pts = []; ayuda(); return; }
