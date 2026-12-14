@@ -319,6 +319,7 @@ function dibujar() {
     pintaHoja(L, h, T, z, {pantalla: true});
   }
   if (tmp) for (const o of tmp) pintaObj(L, o, ptVista, kVista(), escalaAct(), {color: AZUL, sinRelleno: false});
+  if (tmp && pts.length && DIBUJO.includes(herr)) cotaViva();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   pintaAsas();
   if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(({extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
@@ -417,7 +418,7 @@ function pintaBasic() {
 function ponHerr(h) {
   if (h === "viewport" && vista.tipo !== "hoja") { toast("Viewports go on a sheet layer: pick one in «View» or create one in Navigation › Sheet Layers"); return; }
   if (h === "extrusion") { extruirSeleccion(); return; }
-  herr = h; pts = []; tmp = null; cadena = null; snapPt = null;
+  herr = h; pts = []; tmp = null; cadena = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; if ($("datos")) $("datos").hidden = true;
   document.querySelectorAll("[data-h]").forEach(b => b.setAttribute("aria-pressed", b.dataset.h === h));
   pintaModo(); ayuda(); pedir();
 }
@@ -511,6 +512,105 @@ function objTemporal(p) {
   }
   return null;
 }
+/* ---- barra de datos flotante (como la «Floating Data Bar» de Vectorworks): medidas en directo junto al cursor o al lápiz;
+   se escribe una medida (teclado o tocando el campo), Tab pasa al siguiente, Enter/✓ pone el punto, Esc/×/X cancela */
+const DIBUJO = ["linea", "polilinea", "poligono", "rect", "rectr", "ovalo", "circulo", "polreg", "arco", "cota", "cotaal", "cadena", "viewport", "espejo", "rotar"];
+let datos = {campos: [], fijos: {}, pos: null, foco: false};
+function camposDatos() {
+  if (!DIBUJO.includes(herr)) return [];
+  if (!pts.length && !(herr === "cadena" && cadena)) return [["X", "X"], ["Y", "Y"]];
+  if (["rect", "rectr", "ovalo", "viewport"].includes(herr)) return [["DX", "ΔX"], ["DY", "ΔY"]];
+  if (herr === "circulo" || herr === "polreg") return [["R", "R"]];
+  if (herr === "arco" && pts.length >= 2) return [["B", "Arc"]];
+  if (herr === "rotar" && pts.length >= 2) return [["A", "A"]];
+  return [["L", "L"], ["A", "A"]];
+}
+// valores en directo a partir del cursor
+function valoresDatos(p) {
+  const v = {}; if (!p) return v;
+  if (!pts.length) { v.X = p[0]; v.Y = p[1]; return v; }
+  const u = herr === "cadena" && cadena ? cadena.pts[cadena.pts.length - 1] : pts[pts.length - 1], dx = p[0] - u[0], dy = p[1] - u[1];
+  v.L = Math.hypot(dx, dy); v.A = ((grad(Math.atan2(dy, dx)) % 360) + 360) % 360; v.DX = dx; v.DY = dy; v.R = dist(pts[0], p);
+  if (herr === "arco" && pts.length >= 2) { const a0 = grad(Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0])), a1 = grad(Math.atan2(p[1] - pts[0][1], p[0] - pts[0][0])); v.B = ((a1 - a0) % 360 + 360) % 360; }
+  if (herr === "rotar" && pts.length >= 2) v.A = grad(Math.atan2(p[1] - pts[0][1], p[0] - pts[0][0]) - Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]));
+  return v;
+}
+// el punto que resulta de lo escrito (lo que no se ha escrito lo pone el cursor)
+function puntoDatos(p) {
+  const f = datos.fijos, v = valoresDatos(p || (pts.length ? pts[pts.length - 1] : [0, 0]));
+  if (!pts.length) return [f.X !== undefined ? f.X : v.X, f.Y !== undefined ? f.Y : v.Y];
+  const u = herr === "cadena" && cadena ? cadena.pts[cadena.pts.length - 1] : pts[pts.length - 1];
+  if (f.DX !== undefined || f.DY !== undefined) { const dx = f.DX !== undefined ? (v.DX < 0 && f.DX > 0 ? -f.DX : f.DX) : v.DX, dy = f.DY !== undefined ? (v.DY < 0 && f.DY > 0 ? -f.DY : f.DY) : v.DY; return [u[0] + dx, u[1] + dy]; }
+  if (f.R !== undefined) { const a = rad(v.A || 0); return [pts[0][0] + f.R * Math.cos(a), pts[0][1] + f.R * Math.sin(a)]; }
+  if (f.B !== undefined) { const r = dist(pts[0], pts[1]), a0 = Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) + rad(f.B); return [pts[0][0] + r * Math.cos(a0), pts[0][1] + r * Math.sin(a0)]; }
+  if (herr === "rotar" && f.A !== undefined) { const a = Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]) + rad(f.A); return [pts[0][0] + 1000 * Math.cos(a), pts[0][1] + 1000 * Math.sin(a)]; }
+  const L = f.L !== undefined ? f.L : v.L, A = f.A !== undefined ? f.A : v.A;
+  return [u[0] + L * Math.cos(rad(A)), u[1] + L * Math.sin(rad(A))];
+}
+function cotaViva() {
+  const o = tmp[0]; if (!o) return; let a, b, txt;
+  if (o.t === "linea") { a = o.a; b = o.b; txt = nfmt(dist(a, b)); }
+  else if (o.t === "polilinea" && !o.cerrada) { a = o.v[o.v.length - 2]; b = o.v[o.v.length - 1]; txt = nfmt(dist(a, b)); }
+  else if (o.t === "rect") { a = o.a; b = o.b; txt = nfmt(o.b[0] - o.a[0]) + " × " + nfmt(o.b[1] - o.a[1]); }
+  else if (o.t === "circulo") { a = o.c; b = [o.c[0] + o.r, o.c[1]]; txt = "R " + nfmt(o.r); }
+  else return;
+  const p = ptVista([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+  ctx.save(); ctx.font = "600 12px Helvetica, Arial"; const w = ctx.measureText(txt).width + 8;
+  ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.fillRect(p[0] + 6, p[1] - 22, w, 17); ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(txt, p[0] + 10, p[1] - 9); ctx.restore();
+}
+function pintaDatos(px, py) {
+  const el = $("datos"), cs = camposDatos();
+  if (!cs.length) { el.hidden = true; datos.campos = []; return; }
+  const clave = cs.map(c => c[0]).join();
+  if (clave !== datos.campos.map(c => c[0]).join()) {
+    datos.campos = cs; datos.fijos = {};
+    el.innerHTML = cs.map(([k, et]) => '<label><span>' + et + '</span><input data-d="' + k + '" inputmode="decimal" autocomplete="off" enterkeyhint="done"></label>').join("") + '<button class="dOk" title="Enter: place / finish">✓</button><button class="dX" title="Esc / X: cancel">×</button>';
+    el.querySelectorAll("input").forEach(i => {
+      i.onfocus = () => { datos.foco = true; i.select(); };
+      i.onblur = () => { datos.foco = false; };
+      i.oninput = () => { const n = pnum(i.value); if (i.value.trim() !== "" && isFinite(n)) { datos.fijos[i.dataset.d] = n; i.classList.add("fijo"); } else { delete datos.fijos[i.dataset.d]; i.classList.remove("fijo"); } actualizaTmp(); };
+      i.onkeydown = ev => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") { ev.preventDefault(); aplicaDatos(); }
+        else if (ev.key === "Escape") { ev.preventDefault(); i.blur(); cancelaAccion(); }
+        else if (ev.key === "Tab") { ev.preventDefault(); const l = [...el.querySelectorAll("input")], k = (l.indexOf(i) + (ev.shiftKey ? -1 : 1) + l.length) % l.length; l[k].focus(); }
+      };
+    });
+    el.querySelector(".dOk").onclick = () => aplicaDatos(true);
+    el.querySelector(".dX").onclick = () => cancelaAccion();
+  }
+  el.hidden = false;
+  const v = valoresDatos(cursorUlt ? (snapPt ? snapPt.p : conOrto(aEdit(...cursorUlt))) : null);
+  el.querySelectorAll("input").forEach(i => { if (datos.fijos[i.dataset.d] === undefined && document.activeElement !== i && v[i.dataset.d] !== undefined) i.value = nfmt(v[i.dataset.d]); });
+  if (!datos.foco) {
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (tipoPuntero === "mouse" && px !== undefined) {   // ratón: sigue al cursor, abajo a la derecha (como en Vectorworks)
+      el.style.left = Math.min(Math.max(4, px + 18), W - w - 4) + "px"; el.style.top = Math.min(Math.max(4, py + 18), H - h - 4) + "px";
+    } else {                                              // lápiz o dedo: fija arriba en el centro, para no tocarla sin querer
+      el.style.left = Math.max(4, (W - w) / 2) + "px"; el.style.top = "8px";
+    }
+  }
+}
+function actualizaTmp() { if (!pts.length || herr === "cadena") return pedir(); tmp = objTemporal(puntoDatos(cursorUlt ? (snapPt ? snapPt.p : conOrto(aEdit(...cursorUlt))) : null)); pedir(); }
+function aplicaDatos(boton) {
+  const hay = Object.keys(datos.fijos).length;
+  if (!hay) { if (boton || ["polilinea", "poligono", "cadena"].includes(herr)) termina(); return; }
+  const p = puntoDatos(cursorUlt ? (snapPt ? snapPt.p : conOrto(aEdit(...cursorUlt))) : null);
+  datos.fijos = {}; datos.campos = [];
+  if (herr === "rotar" && pts.length >= 2) { const a = pnum($("datos").querySelector("[data-d=A]").value); if (isFinite(a)) { marca(); aplicaTransfSel(M.girar(pts[0], a), opt.duplicar); pts = []; tmp = null; cambiado(); } }
+  else if (herr === "cadena") clicCadena(p); else clic(p);
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  pintaDatos(); ayuda(); pedir();
+}
+// cancelar la acción en curso (Esc, × o X): primero los puntos puestos; si no hay, vuelve a la herramienta de selección
+function cancelaAccion(aSeleccion) {
+  if (calib) { calib = null; }
+  else if (colocar) { colocar = null; ponHerr("sel"); }
+  else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; trazo = null; if (aSeleccion) ponHerr("sel"); }
+  else if (herr !== "sel") ponHerr("sel");
+  else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear();
+  datos.fijos = {}; datos.campos = []; cierraMenus(); pintaPaletas(); pintaDatos(); ayuda(); pedir();
+}
 function cotaDe(a, b, p, alineada) {
   if (alineada) { const L0 = dist(a, b) || 1, n = [-(b[1] - a[1]) / L0, (b[0] - a[0]) / L0]; return nuevoObj({t: "cota", clase: "Dimension", a, b, d: (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1], orient: "a", pt: 6}); }
   const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]);
@@ -531,8 +631,7 @@ async function clic(p, ev) {
     if (herr === "viewport") await nuevoViewport(pts[0], pts[1]);
     else if (herr === "espejo" || herr === "rotar") { if (selec.size) { marca(); const nuevos = objs.filter(o => o.t !== "linea" || o.clase !== "l-dashed" || herr === "rotar"); aplicaTransfSel(herr === "espejo" ? M.simetria(pts[0], pts[1]) : M.girar(pts[0], grad(Math.atan2(p[1] - pts[0][1], p[0] - pts[0][0]) - Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]))), opt.duplicar); cambiado(); } else toast("First select the objects to " + (herr === "espejo" ? "mirror" : "rotate")); }
     else if (objs && objs[0]) { marca(); const o = añade(objs[0]); if (o.t === "linea" && dist(o.a, o.b) < 1e-9) listaEdit().pop(); cambiado(); }
-    pts = []; tmp = null;
-    if (herr === "linea") pts = [p];
+    pts = []; tmp = null;          // como en Vectorworks: cada línea es independiente (para encadenar, Polyline)
   }
   ayuda();
 }
@@ -540,7 +639,7 @@ let desfObj = null;
 function termina() {
   if ((herr === "polilinea" && pts.length >= 2) || (herr === "poligono" && pts.length >= 3)) { marca(); añade(nuevoObj({t: "polilinea", v: pts.slice(), cerrada: herr === "poligono"})); cambiado(); }
   if (herr === "cadena" && cadena && cadena.pts.length >= 2) { marca(); delete cadena._situar; añade(cadena); cambiado(); }
-  pts = []; tmp = null; cadena = null; ayuda(); pedir();
+  pts = []; tmp = null; cadena = null; datos.fijos = {}; datos.campos = []; pintaDatos(); ayuda(); pedir();
 }
 function clicCadena(p) {
   if (!cadena) { pts.push(p); if (pts.length < 2) return; cadena = nuevoObj({t: "cadena", clase: "Dimension", pts: pts.slice(), d: 0, orient: Math.abs(pts[1][0] - pts[0][0]) >= Math.abs(pts[1][1] - pts[0][1]) ? "h" : "v", pt: 6, _situar: true}); tmp = [cadena]; return; }
@@ -650,6 +749,7 @@ function desfaseHacia(o, p) {
 }
 
 /* ======================================================================== punteros */
+let trazo = null, tipoPuntero = "mouse";
 const ptrs = new Map(); let gesto = null, cursorUlt = null, tapUlt = 0, tapPt = null, espacio = false;
 function tocaObj(p, cualquiera) {
   const tol = 8 / escPx(); let mejor = null, md = tol;
@@ -665,6 +765,7 @@ function tocaObj(p, cualquiera) {
 }
 function asaEn(px, py) { if (selec.size !== 1) return null; const o = [...selec][0]; for (const a of asasDe(o)) { const q = ptVista(a.p); if (Math.abs(q[0] - px) < 9 && Math.abs(q[1] - py) < 9) return {o, a}; } return null; }
 cv.addEventListener("pointerdown", ev => {
+  tipoPuntero = ev.pointerType || "mouse";
   cierraMenus(); if (document.activeElement && document.activeElement.blur && document.activeElement !== document.body) document.activeElement.blur();
   cv.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
   if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gesto = {d: dist(a, b), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], z, cx, cy}; arrastre = null; cajaSel = null; return; }
@@ -685,9 +786,15 @@ cv.addEventListener("pointerdown", ev => {
   const p = puntoCursor(ev.offsetX, ev.offsetY);
   if (doble && (herr === "polilinea" || herr === "poligono" || herr === "cadena")) { termina(); return; }
   if (herr === "cadena") { clicCadena(p); pedir(); ayuda(); return; }
+  const antes = pts.length;
+  if (Object.keys(datos.fijos).length && pts.length) { aplicaDatos(); return; }
   clic(p, ev); pedir();
+  // si se arrastra y se suelta (lápiz o dedo), el punto de soltar es el siguiente: líneas, rectángulos, círculos… de un trazo
+  trazo = pts.length > antes ? {id: ev.pointerId, p0: [ev.offsetX, ev.offsetY], movido: false} : null;
+  pintaDatos(ev.offsetX, ev.offsetY);
 });
 cv.addEventListener("pointermove", ev => {
+  if (ev.pointerType) tipoPuntero = ev.pointerType;
   if (ptrs.has(ev.pointerId)) ptrs.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
   cursorUlt = [ev.offsetX, ev.offsetY];
   if (gesto && ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = dist(a, b), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; z = gesto.z * d / gesto.d; const M0 = [gesto.cx + (gesto.m[0] - W / 2) / gesto.z, gesto.cy - (gesto.m[1] - H / 2) / gesto.z]; cx = M0[0] - (m[0] - W / 2) / z; cy = M0[1] + (m[1] - H / 2) / z; pedir(); return; }
@@ -701,15 +808,19 @@ cv.addEventListener("pointermove", ev => {
     pedir(); return;
   }
   if (cajaSel) { cajaSel[1] = [ev.offsetX, ev.offsetY]; pedir(); return; }
+  if (trazo && trazo.id === ev.pointerId && dist(trazo.p0, [ev.offsetX, ev.offsetY]) > 10) trazo.movido = true;
   if (herr !== "sel" && herr !== "mano") {
-    const p = puntoCursor(ev.offsetX, ev.offsetY);
+    let p = puntoCursor(ev.offsetX, ev.offsetY);
+    if (Object.keys(datos.fijos).length && pts.length) p = puntoDatos(p);
     if (herr === "cadena") { if (cadena && cadena._situar) { cadena.d = cadena.orient === "h" ? p[1] - cadena.pts[0][1] : p[0] - cadena.pts[0][0]; tmp = [cadena]; } else if (cadena) tmp = [Object.assign({}, cadena, {pts: cadena.pts.concat([p])})]; }
     else tmp = objTemporal(p);
+    pintaDatos(ev.offsetX, ev.offsetY);
   } else snapPt = null;
   pedir();
 });
 function finPuntero(ev) {
   ptrs.delete(ev.pointerId); if (ptrs.size < 2) gesto = null;
+  if (trazo && trazo.id === ev.pointerId) { const t = trazo; trazo = null; if (t.movido && ev.type === "pointerup" && pts.length && DIBUJO.includes(herr)) { let p = puntoCursor(ev.offsetX, ev.offsetY); if (Object.keys(datos.fijos).length) p = puntoDatos(p); if (herr === "cadena") clicCadena(p); else clic(p, ev); pintaDatos(ev.offsetX, ev.offsetY); ayuda(); pedir(); return; } }
   if (arrastre && (arrastre.mover || arrastre.asa) && arrastre.hecho) { if (arrastre.asa) { const o = arrastre.asa.o; if (o.recorte) {} } cambiado(); }
   else if (arrastre && arrastre.asa) hist.pop();
   if (cajaSel) {
@@ -988,12 +1099,19 @@ document.addEventListener("pointerdown", ev => { if (!ev.target.closest(".desple
 
 /* ---- teclado */
 addEventListener("keydown", ev => {
+  const enModal = ev.target.closest && (ev.target.closest(".modal") || ev.target.id === "edTexto");
+  if (ev.key === "Escape" && !enModal) { ev.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); cancelaAccion(); return; }
   const enInput = ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName) && ev.target.id !== "num";
   if (enInput) return;
+  // como en Vectorworks: X cancela y vuelve a la flecha
+  if (ev.key.toLowerCase() === "x" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) { ev.preventDefault(); cancelaAccion(true); if (herr !== "sel") ponHerr("sel"); return; }
+  // empezar a escribir una medida: va al primer campo de la barra de datos
+  if (!ev.metaKey && !ev.ctrlKey && /^[0-9.,\-]$/.test(ev.key) && DIBUJO.includes(herr) && !$("datos").hidden) { const i = $("datos").querySelector("input"); if (i) { ev.preventDefault(); i.focus(); i.value = ev.key; i.oninput(); return; } }
+  if (ev.key === "Tab" && DIBUJO.includes(herr) && !$("datos").hidden) { ev.preventDefault(); const i = $("datos").querySelector("input"); if (i) i.focus(); return; }
   const cmd = ev.metaKey || ev.ctrlKey, k = ev.key.toLowerCase();
   if (ev.key === " " && ev.target.id !== "num") { espacio = true; ev.preventDefault(); }
   if (ev.key === "Shift") { orto = true; $("bOrto").classList.add("on"); }
-  if (ev.key === "Escape") { if (calib) { calib = null; ayuda(); } else if (colocar) { colocar = null; ponHerr("sel"); } else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; } else if (herr !== "sel") ponHerr("sel"); else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear(); cierraMenus(); pintaPaletas(); ayuda(); pedir(); }
+  if (false) { if (calib) { calib = null; ayuda(); } else if (colocar) { colocar = null; ponHerr("sel"); } else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; } else if (herr !== "sel") ponHerr("sel"); else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear(); cierraMenus(); pintaPaletas(); ayuda(); pedir(); }
   if (ev.key === "Enter" && ev.target.id !== "num") termina();
   if ((ev.key === "Backspace" || ev.key === "Delete") && ev.target.id !== "num") { ev.preventDefault(); borrarSel(); }
   if (cmd) {
