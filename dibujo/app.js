@@ -467,7 +467,7 @@ function marcaPunto(q, tipo) {
   ctx.restore();
 }
 /* selección como en Vectorworks 2025: el objeto conserva su línea, con un halo naranja suave encima, y tiradores azul claro con borde oscuro */
-const HALO = [245, 170, 80], HALO_A = 0.5, HALO_W = 5;
+const HALO = [245, 170, 80], HALO_A = 0.28, HALO_W = 4;
 function halo(o) {
   if (o.recorte) return;
   if (o.t === "grupo") { o.objetos.forEach(halo); return; }
