@@ -274,6 +274,34 @@ function puntosLongitud(o, n) {
   }
   return {pts, L};
 }
+/* ---- Export STL a escala (como el comando «STL a escala» del Vectorworks de Enrique): modelo a tamaño real, STL ya a tamaño de impresión */
+const IMPRESORAS = [["CORE One", [250, 220, 270]], ["CORE One L", [300, 300, 330]]];
+function leeEscala(t, mayor) {
+  t = String(t || "").trim().toLowerCase().replace(/\s+/g, "");
+  let m = t.match(/^([\d.,]+)mm$/); if (m) { const L = pnum(m[1]); return L > 0 && mayor > 0 ? L / mayor : null; }   // «150mm»: lado mayor impreso
+  m = t.match(/^1[:/_\-]([\d.,]+)$/) || t.match(/^([\d.,]+)$/); if (m) { const e = pnum(m[1]); return e > 0 ? 1 / e : null; }   // «100», «1:200», «1/200», «1-200»
+  return null;
+}
+async function exportaStl() {
+  if (!window.Tres) return;
+  const lista = (() => { const s = []; for (const o of sel()) Tres.solidosDe([o], s); return s.length ? s : Tres.solidosVisibles(); })();
+  if (!lista.length) { toast("No solids: select a closed shape and Model › Extrude"); return; }
+  const T = Tres.triangulos(lista); if (!T.length) { toast("Nothing to export"); return; }
+  const {tam} = Tres.cajaTri(T), mayor = Math.max(...tam), real = tam.map(x => nfmt(x)).join(" × ");
+  const ult = opt.stlEscala || "100";
+  const html = '<p style="margin:0 0 8px">' + (sel().length ? "Selected solids" : "All visible solids") + ': <b>' + lista.length + '</b> · real size <b>' + real + ' mm</b></p>' +
+    '<label>Scale («100», «1:200») or printed longest side («150mm»)<input name="e" value="' + esc(ult) + '"></label><p id="stlInfo" style="margin:8px 0 0;font-size:12px"></p>';
+  const r = await dialogo("Export STL at Scale", html, [["Cancel", null], ["Export", 1]], m => {
+    const i = m.querySelector("input[name=e]"), info = m.querySelector("#stlInfo");
+    const upd = () => { const f = leeEscala(i.value, mayor); if (!f) { info.textContent = "Type 100, 1:200 or 150mm"; return; } const imp = tam.map(x => x * f); const cabe = IMPRESORAS.filter(([, v]) => { const a = imp.slice(0, 2).sort((p, q) => p - q), b = v.slice(0, 2).sort((p, q) => p - q); return a[0] <= b[0] && a[1] <= b[1] && imp[2] <= v[2]; }).map(x => x[0]); info.innerHTML = "Print size: <b>" + imp.map(x => x.toFixed(1).replace(".", ",")).join(" × ") + " mm</b> (1:" + nfmt(1 / f) + ")<br>" + (cabe.length ? "Fits: " + cabe.join(", ") : "<b>Does not fit</b> the CORE One L (300 × 300 × 330 mm)"); };
+    i.oninput = upd; upd(); setTimeout(() => i.select(), 0);
+  });
+  if (!r) return; const f = leeEscala(r.f.e, mayor); if (!f) { toast("Scale not understood: " + r.f.e); return; }
+  opt.stlEscala = r.f.e; guardaOpt();
+  const et = f < 1 ? "1-" + Math.round(1 / f) : "x" + nfmt(f), nombre = (($("nombre") && $("nombre").value) || D.nombre || "maqueta") + " " + et + ".stl";
+  const b = new Blob([Tres.stl(T, f, nombre)], {type: "model/stl"}), a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = nombre; a.click();
+  toast("STL exported: " + nombre + " · " + T.length + " triangles");
+}
 async function dlgCuadroSup() {
   const esp = espaciosDoc();
   if (!esp.length) { toast("No spaces yet: select a closed object and give it a «Space Name» in Object Info"); return; }
@@ -1164,7 +1192,7 @@ function superficie(op) {
 
 /* ======================================================================== menús */
 const MENUS = {
-  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Export PDF…", () => exportarPdf(false)], ["Export to Vectorworks (.vwx)", aVectorworks], "-", ["Download Backup (.json)", descargarJson], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
+  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Export PDF…", () => exportarPdf(false)], ["Export to Vectorworks (.vwx)", aVectorworks], "-", ["Download Backup (.json)", descargarJson], ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
   vista: () => [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"], "-", ["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)])).concat(["-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Palettes", () => $("bPaletas").click()]]),
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],

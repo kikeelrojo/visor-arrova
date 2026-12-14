@@ -226,7 +226,28 @@ const Tres = (() => {
       toast("Converted: " + vis.length + " visible" + (ocu.length ? " + " + ocu.length + " hidden (" + r.f.cl + ")" : "") + " lines in layer «" + nombre + "»", 5000);
     }, 30);
   }
-  return {abrir, cerrar, tam, vista2d, abierto: () => abiertoYa, booleana, planta, solidosDe};
+  /* ---- STL binario a escala: triángulos de los sólidos (mm), ×f, apoyado en z = 0 y en la esquina 0,0 */
+  function triangulos(lista) {
+    const T = [];
+    for (const o of lista) { let g; try { g = geoSolido(o); } catch (e) { console.error(e); continue; } const gg = g.index ? g.toNonIndexed() : g, P = gg.getAttribute("position"); for (let i = 0; i < P.count; i += 3) T.push([[P.getX(i), P.getY(i), P.getZ(i)], [P.getX(i + 1), P.getY(i + 1), P.getZ(i + 1)], [P.getX(i + 2), P.getY(i + 2), P.getZ(i + 2)]]); }
+    return T;
+  }
+  function cajaTri(T) { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const t of T) for (const v of t) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], v[k]); hi[k] = Math.max(hi[k], v[k]); } return {lo, hi, tam: hi.map((h, k) => h - lo[k])}; }
+  function stl(T, f, nombre) {
+    const {lo} = cajaTri(T), buf = new ArrayBuffer(84 + 50 * T.length), dv = new DataView(buf);
+    const cab = ("arrova dibujo · " + nombre).slice(0, 79); for (let i = 0; i < cab.length; i++) dv.setUint8(i, cab.charCodeAt(i) & 127);
+    dv.setUint32(80, T.length, true); let o = 84;
+    for (const t of T) {
+      const q = t.map(v => [(v[0] - lo[0]) * f, (v[1] - lo[1]) * f, (v[2] - lo[2]) * f]);
+      const u = [q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], w = [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]];
+      let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; const L = Math.hypot(...n) || 1; n = n.map(x => x / L);
+      for (const x of n) { dv.setFloat32(o, x, true); o += 4; }
+      for (const v of q) for (const x of v) { dv.setFloat32(o, x, true); o += 4; }
+      dv.setUint16(o, 0, true); o += 2;
+    }
+    return buf;
+  }
+  return {triangulos, cajaTri, stl, solidosVisibles: () => solidosVisibles(), abrir, cerrar, tam, vista2d, abierto: () => abiertoYa, booleana, planta, solidosDe};
 })();
 window.Tres = Tres;
 $("bSalirAxo").onclick = () => Tres.cerrar();
