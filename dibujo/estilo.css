@@ -1,5 +1,13 @@
 /* Mismo lenguaje que el visor: Helvetica, blanco y negro, rótulos en bold, líneas finas y punteado para separar. */
-:root{--paper:#fff;--ink:#000;--accent:#0040ff;--accent-soft:#e6ecff;--f:"Helvetica Neue",Helvetica,Arial,sans-serif;--pal:290px}
+:root{--paper:#fff;--ink:#000;--accent:#0040ff;--accent-soft:#e6ecff;--f:"Helvetica Neue",Helvetica,Arial,sans-serif;--pal:290px;color-scheme:light}
+/* modo oscuro (View › Dark Mode, o automático con el del Mac/iPad): interfaz y dibujo en negativo; el PDF y los archivos no cambian */
+html.oscuro{--paper:#1b1b1d;--ink:#e4e4e4;--accent:#6d97ff;--accent-soft:#25304d;color-scheme:dark}
+html.oscuro #cv,html.oscuro .filaAt .mu,html.oscuro .rejilla .mu,html.oscuro #v3d{filter:invert(.9) hue-rotate(180deg)}
+html.oscuro .desplegable{box-shadow:0 1px 0 #000}
+html.oscuro #edTexto,html.oscuro #pila{background:rgba(27,27,29,.92);color:#e4e4e4}
+html.oscuro .modal{background:rgba(0,0,0,.6)}
+html.oscuro #pila .c.gr,html.oscuro .lista .f.gr .n{color:#888}html.oscuro #pila .c.oc,html.oscuro .lista .f.oc .n{color:#666}
+html.oscuro .popAtr .it:hover,html.oscuro .popAtr .it.on{background:#333}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--paper);color:var(--ink);font:12px var(--f);overflow:hidden;-webkit-user-select:none;user-select:none;touch-action:none;-webkit-touch-callout:none}
