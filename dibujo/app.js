@@ -1771,3 +1771,13 @@ async function editaCajetin(h) {
   // compatibilidad: visibilidad de capas antigua (true/false)
   for (const c of D.capas) if (c.vis === true) c.vis = 0; else if (c.vis === false) c.vis = 2;
 })();
+
+/* al abrir: si index.html publicado trae otra versión que la cargada (caché del navegador), recargar una vez */
+(async () => {
+  try {
+    const mia = ((document.querySelector('script[src*="app.js"]') || {}).src || "").split("v=")[1];
+    const r = await fetch(location.pathname + "?nc=" + Date.now(), {cache: "no-store"}); const t = await r.text();
+    const pub = (t.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (mia && pub && pub !== mia && sessionStorage.getItem("dib.recarga") !== pub) { sessionStorage.setItem("dib.recarga", pub); const u = new URLSearchParams(location.search); u.set("v", pub); location.replace(location.pathname + "?" + u + location.hash); }
+  } catch (e) {}
+})();
