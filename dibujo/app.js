@@ -410,8 +410,9 @@ function asasDe(o) {
   const A = [];
   switch (o.t) {
     case "linea": A.push({p: o.a, set: q => o.a = q}, {p: o.b, set: q => o.b = q}); break;
-    case "polilinea": case "extrusion": o.v.forEach((v, i) => A.push({p: v, set: q => { o.v[i][0] = q[0]; o.v[i][1] = q[1]; }})); break;
-    case "rect": if (!o.giro) { const fija = i => { const c = esquinasRect(o); return c[(i + 2) % 4]; }; esquinasRect(o).forEach((c, i) => A.push({p: c, set: q => { const f = fija(i); o.a = [Math.min(f[0], q[0]), Math.min(f[1], q[1])]; o.b = [Math.max(f[0], q[0]), Math.max(f[1], q[1])]; }})); } break;
+    case "polilinea": case "extrusion": asasCaja(o, A); if (vSelDe === o && o.v[vSel]) { const i = vSel; A.push({p: o.v[i], vert: true, set: q => { o.v[i][0] = q[0]; o.v[i][1] = q[1]; }}); } break;
+    case "grupo": asasCaja(o, A); break;
+    case "rect": if (!o.giro) asasCaja(o, A); break;
     case "circulo": A.push({p: [o.c[0] + o.r, o.c[1]], set: q => o.r = dist(o.c, q)}); break;
     case "ovalo": A.push({p: rotP([o.c[0] + o.rx, o.c[1]], o.c, o.giro || 0), set: q => o.rx = dist(o.c, q)}, {p: rotP([o.c[0], o.c[1] + o.ry], o.c, o.giro || 0), set: q => o.ry = dist(o.c, q)}); break;
     case "arco": { const pt = puntosObj(o); A.push({p: pt[1], set: q => { const a = grad(Math.atan2(q[1] - o.c[1], q[0] - o.c[0])), fin = o.ini + o.barrido; o.ini = a; o.barrido = ((fin - a) % 360 + 360) % 360; }}, {p: pt[2], set: q => { const a = grad(Math.atan2(q[1] - o.c[1], q[0] - o.c[0])); o.barrido = ((a - o.ini) % 360 + 360) % 360 || 360; }}); break; }
@@ -419,6 +420,21 @@ function asasDe(o) {
     case "cadena": o.pts.forEach((p, i) => A.push({p, set: q => o.pts[i] = q})); break;
   }
   return A;
+}
+/* como en Vectorworks: 8 tiradores en la caja del objeto (esquinas y medios de lado); arrastrarlos escala desde el opuesto */
+function asasCaja(o, A) {
+  escalaPintado = escalaAct(); const c = cajaObj(o); if (!isFinite(c[0])) return;
+  const x0 = Math.min(c[0], c[2]), x1 = Math.max(c[0], c[2]), y0 = Math.min(c[1], c[3]), y1 = Math.max(c[1], c[3]), xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
+  let o0 = null;                                   // copia del objeto al empezar a arrastrar
+  for (const [hx, hy] of [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]) {
+    const p = [hx < 0 ? x0 : hx > 0 ? x1 : xm, hy < 0 ? y0 : hy > 0 ? y1 : ym], F = [hx < 0 ? x1 : hx > 0 ? x0 : xm, hy < 0 ? y1 : hy > 0 ? y0 : ym];
+    A.push({p, set: q => {
+      const sx = hx && Math.abs(p[0] - F[0]) > 1e-9 ? (q[0] - F[0]) / (p[0] - F[0]) : 1, sy = hy && Math.abs(p[1] - F[1]) > 1e-9 ? (q[1] - F[1]) / (p[1] - F[1]) : 1;
+      if (Math.abs(sx) < 1e-6 || Math.abs(sy) < 1e-6) return;
+      if (!o0) o0 = clon(o); Object.keys(o).forEach(k => delete o[k]); Object.assign(o, clon(o0));
+      transformar(o, [sx, 0, 0, sy, F[0] * (1 - sx), F[1] * (1 - sy)]);
+    }});
+  }
 }
 /* ---- puntos clave de la selección: medios de cada tramo, centro, cuadrantes y centro de gravedad (también enganchan) */
 function centroide(o) {
@@ -450,21 +466,27 @@ function marcaPunto(q, tipo) {
   else { ctx.arc(p[0], p[1], 4.5, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(p[0] - 7, p[1]); ctx.lineTo(p[0] + 7, p[1]); ctx.moveTo(p[0], p[1] - 7); ctx.lineTo(p[0], p[1] + 7); ctx.stroke(); if (tipo === "gravedad") { ctx.beginPath(); ctx.arc(p[0], p[1], 1.6, 0, 7); ctx.fillStyle = "rgb(0,64,255)"; ctx.fill(); } }
   ctx.restore();
 }
+/* selección como en Vectorworks 2025: el objeto conserva su línea, con un halo naranja suave encima, y tiradores azul claro con borde oscuro */
+const HALO = [245, 170, 80], HALO_A = 0.5, HALO_W = 5;
 function halo(o) {
   if (o.recorte) return;
   if (o.t === "grupo") { o.objetos.forEach(halo); return; }
-  const L = lienzoCanvas(ctx); ctx.save(); ctx.globalAlpha = 0.28;
-  if (["texto", "tabla", "simbolo", "imagen", "cota", "cadena", "locus"].includes(o.t)) { const b = cajaObjVista(o); if (b) { ctx.fillStyle = "rgb(0,110,255)"; ctx.fillRect(b[0] - 2, b[3] - 2, b[2] - b[0] + 4, b[1] - b[3] + 4); } }
-  else { escalaPintado = escalaAct(); caminoObj(L, o, ptVista); L.stroke(6, null, [0, 110, 255]); }
+  const L = lienzoCanvas(ctx); ctx.save(); ctx.globalAlpha = HALO_A;
+  if (["texto", "tabla", "simbolo", "imagen", "cota", "cadena", "locus"].includes(o.t)) { const b = cajaObjVista(o); if (b) { ctx.strokeStyle = "rgb(" + HALO + ")"; ctx.lineWidth = HALO_W - 1; ctx.strokeRect(b[0] - 2, b[3] - 2, b[2] - b[0] + 4, b[1] - b[3] + 4); } }
+  else { escalaPintado = escalaAct(); caminoObj(L, o, ptVista); L.stroke(HALO_W, null, HALO); }
   ctx.restore();
+}
+function tirador(q, vert) {
+  const p = ptVista(q), x = Math.round(p[0]) - 4.5, y = Math.round(p[1]) - 4.5;
+  ctx.fillStyle = vert ? "rgb(20,90,220)" : "rgb(128,188,250)"; ctx.strokeStyle = "rgb(15,15,25)"; ctx.lineWidth = 1; ctx.setLineDash([]);
+  ctx.fillRect(x, y, 9, 9); ctx.strokeRect(x, y, 9, 9);
 }
 function pintaAsas() {
   if (selec.size <= 300) for (const o of selec) halo(o);
   if (selec.size <= 20) for (const o of selec) if (!o.recorte) for (const k of puntosClave(o)) marcaPunto(k.p, k.tipo);
+  if (selec.size <= 50) for (const o of selec) for (const a of asasDe(o)) tirador(a.p, a.vert);
   if (selec.size !== 1) return;
   const o = [...selec][0];
-  for (const a of asasDe(o)) { const p = ptVista(a.p); ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.fillRect(p[0] - 4, p[1] - 4, 8, 8); ctx.strokeRect(p[0] - 4, p[1] - 4, 8, 8); }
-  if ((o.t === "polilinea" || o.t === "extrusion") && o.v[vSel] && vSelDe === o) { const p = ptVista(o.v[vSel]); ctx.fillStyle = "rgb(0,64,255)"; ctx.fillRect(p[0] - 5, p[1] - 5, 10, 10); }
   if (o.bloq) { const b = cajaObjVista(o); if (b) { ctx.fillStyle = "rgb(0,64,255)"; ctx.font = "10px Helvetica"; ctx.fillText("bloqueado", b[0], b[3] - 4); } }
 }
 function cajaObjVista(o) { escalaPintado = escalaAct(); const c = cajaObj(o); if (!isFinite(c[0])) return null; const a = ptVista([c[0], c[1]]), b = ptVista([c[2], c[3]]); return [a[0], a[1], b[0], b[1]]; }
