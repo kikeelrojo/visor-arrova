@@ -220,7 +220,7 @@ def main():
     os.makedirs(DESTINO, exist_ok=True)
     # 1 · órdenes terminadas → Supabase
     for f in os.listdir(COLA):
-        if not f.endswith(".estado"):
+        if not f.endswith(".estado") or f.startswith("imp_"):
             continue
         p = os.path.join(COLA, f)
         e = json.load(open(p, encoding="utf-8"))
