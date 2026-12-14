@@ -84,6 +84,76 @@ class Conv:
         self.tramas = dict((bib or {}).get("tramas", {}))
         self.tramas.update((doc.get("recursos") or {}).get("tramas", {}))
         self.cuenta = {"objetos": 0, "cotas": 0, "viewports": 0, "anotaciones": 0}
+        self.escalas_simbolo = {}
+        self.ctx = 1.0
+        self.ruta_json = "/tmp/x.json"
+
+    # ---------------------------------------------------------- símbolos
+    def nombre_simbolo(self, n, e):
+        d = (self.doc.get("simbolos") or {}).get(n) or {}
+        if not d.get("pagina"):
+            return n
+        escalas = self.escalas_simbolo.get(n) or {e}
+        return n if len(escalas) == 1 else "%s 1-%g" % (n, e)
+
+    def simbolos(self):
+        """Definiciones. Los de página (tamaño en mm de papel) se crean a la escala de las capas donde se usan."""
+        defs = self.doc.get("simbolos") or {}
+        self.escalas_simbolo = {}
+
+        def recoge(lista, e):
+            for o in lista or []:
+                if o.get("t") == "simbolo":
+                    self.escalas_simbolo.setdefault(o["nombre"], set()).add(e)
+                if o.get("t") == "grupo":
+                    recoge(o.get("objetos"), e)
+        for c in self.doc.get("capas", []):
+            recoge(c.get("objetos"), float(c.get("escala", 100)))
+        for h in self.doc.get("hojas", []):
+            recoge(h.get("objetos"), 1.0)
+            for v in h.get("viewports", []):
+                recoge(v.get("anotaciones"), float(v.get("escala", 100)))
+        if defs and self.doc.get("capas"):
+            vs.Layer(self.doc["capas"][0]["n"])            # en una capa de diseño: en las hojas el origen está desplazado
+        for n, d in defs.items():
+            for e in sorted(self.escalas_simbolo.get(n) or {1.0}):
+                nom = self.nombre_simbolo(n, e)
+                if vs.GetObject(nom):
+                    continue
+                f = e if d.get("pagina") else 1.0
+                T = lambda p, f=f: (float(p[0]) * f, float(p[1]) * f)
+                T.k_long = f
+                vs.BeginSym(nom)
+                for x in d.get("objetos", []):
+                    self.objeto(x, T, 1.0)
+                vs.EndSym()
+                self.cuenta["simbolos"] = self.cuenta.get("simbolos", 0) + 1
+
+    # ---------------------------------------------------------- imágenes (plano de fondo)
+    def imagen(self, o, T):
+        import base64, os
+        src = (self.doc.get("imagenes") or {}).get(o.get("img"))
+        if not src or "," not in src:
+            _aviso("imagen sin datos")
+            return None
+        ext = ".png" if "image/png" in src[:30] else ".jpg"
+        ruta = os.path.join(os.path.dirname(self.ruta_json), "img_%s%s" % (o.get("img"), ext))
+        with open(ruta, "wb") as f:
+            f.write(base64.b64decode(src.split(",", 1)[1]))
+        a = T(o["p"])
+        b = T((float(o["p"][0]) + float(o["w"]), float(o["p"][1]) + float(o["h"])))
+        h = vs.ImportImageFile(ruta, (a[0], a[1]))
+        if not h:
+            _aviso("no se pudo importar la imagen")
+            return None
+        (x0, y0), (x1, y1) = vs.GetBBox(h)
+        W0, H0 = abs(x1 - x0) or 1, abs(y0 - y1) or 1
+        vs.HScale2D(h, min(x0, x1), min(y0, y1), abs(b[0] - a[0]) / W0, abs(b[1] - a[1]) / H0, False)
+        (x0, y0), (x1, y1) = vs.GetBBox(h)
+        vs.HMove(h, a[0] - min(x0, x1), a[1] - min(y0, y1))
+        vs.SetClass(h, o.get("clase") or "None")
+        self.cuenta["objetos"] += 1
+        return h
 
     # ---------------------------------------------------------- clases
     def clases(self):
@@ -95,10 +165,12 @@ class Conv:
             for o in lista or []:
                 if o.get("clase"):
                     usadas.add(o["clase"])
-                if o.get("t") == "grupo":
+                if o.get("t") in ("grupo", "tabla"):
                     recoge(o.get("objetos"))
         for c in self.doc.get("capas", []):
             recoge(c.get("objetos"))
+        for d in (self.doc.get("simbolos") or {}).values():
+            recoge(d.get("objetos"))
         for h in self.doc.get("hojas", []):
             recoge(h.get("objetos"))
             for v in h.get("viewports", []):
@@ -212,6 +284,16 @@ class Conv:
             vs.EndPoly()
             h = vs.LNewObj()
             vs.ClosePoly()
+            for hueco in o.get("huecos") or []:
+                hh = self.objeto({"t": "polilinea", "cerrada": True, "v": hueco, "clase": o.get("clase")}, T, k)
+                if hh:
+                    r = vs.AddHole(h, hh)
+                    if isinstance(r, tuple) and r[0]:
+                        h = r[1]
+                    else:
+                        _aviso("no se pudo hacer un hueco en %s" % o.get("id"))
+                    vs.DelObject(hh)
+                    self.cuenta["objetos"] -= 1
         elif t == "rect":
             a, b = T(o["a"]), T(o["b"])
             x0, y0, x1, y1 = min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
@@ -266,6 +348,23 @@ class Conv:
         elif t == "cadena":
             pts = o["pts"]
             return [self.cota(dict(o, t="cota", a=pts[i], b=pts[i + 1]), T, k) for i in range(len(pts) - 1)]
+        elif t == "tabla":
+            return self.objeto(dict(o, t="grupo"), T, k)
+        elif t == "simbolo":
+            n = self.nombre_simbolo(o["nombre"], getattr(self, "ctx", 1.0))
+            if not vs.GetObject(n):
+                _aviso("falta la definición del símbolo «%s»" % o["nombre"])
+                return None
+            p = T(o["p"])
+            vs.Symbol(n, p, float(o.get("giro") or 0))
+            h = vs.LNewObj()
+            if o.get("escala") not in (None, 1) or o.get("espejo"):
+                _aviso("símbolo «%s» con escala o simetría: se pasa sin ellas" % o["nombre"])
+            vs.SetClass(h, o.get("clase") or "None")
+            self.cuenta["objetos"] += 1
+            return h
+        elif t == "imagen":
+            return self.imagen(o, T)
         elif t == "grupo":
             vs.BeginGroup()
             for s in o.get("objetos", []):
@@ -316,6 +415,7 @@ class Conv:
             vs.Layer(c["n"])
             L = vs.GetLayerByName(c["n"])
             vs.SetLScale(L, float(c.get("escala", 100)))
+            self.ctx = float(c.get("escala", 100))
             for o in c.get("objetos", []):
                 if o.get("t") in ("cota", "cadena") or (o.get("t") == "texto" and not o.get("en_modelo")):
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
@@ -349,6 +449,7 @@ class Conv:
             # origen de la hoja: esquina inferior izquierda del papel (mm de papel → coordenadas de hoja)
             O = (PC[0] - papel[0] / 2.0, PC[1] - papel[1] / 2.0)
             HS = lambda p, O=O: (O[0] + float(p[0]), O[1] + float(p[1]))
+            self.ctx = 1.0
             for o in hj.get("objetos", []):
                 self.objeto(o, HS, 1.0)
             for v in hj.get("viewports", []):
@@ -411,6 +512,7 @@ class Conv:
             sy = sc[1] + (float(p[1]) - Mc[1]) / e
             return (PC[0] + (sx - PC[0]) * e, PC[1] + (sy - PC[1]) * e)
         A.k_long = 1.0                                        # en el espacio ampliado las longitudes de modelo no cambian
+        self.ctx = e
         for o in v.get("anotaciones", []):
             hs = self.objeto(o, A, e)
             for h in (hs if isinstance(hs, list) else [hs]):
@@ -436,7 +538,9 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     except Exception:
         _aviso("sin biblioteca en %s" % rb)
     c = Conv(doc, bib)
+    c.ruta_json = ruta_json
     c.clases()
+    c.simbolos()
     c.capas()
     c.hojas()
     vs.ReDrawAll()

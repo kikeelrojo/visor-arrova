@@ -128,3 +128,14 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .prop .fila select.opc{font-size:11px}
 .lista .fila{display:grid;grid-template-columns:96px 1fr;gap:6px;align-items:center;margin:3px 0 6px}
 .lista .fila select{width:100%;border:.5px solid var(--ink);padding:2px 4px;background:var(--paper)}
+
+.modal .recursos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;max-height:52vh;overflow:auto}
+.modal .rec{display:flex;flex-direction:column;align-items:center;gap:2px;border:.5px solid var(--ink);padding:6px;cursor:pointer;font-size:11px;text-align:center}
+.modal .rec input{position:absolute;opacity:0}
+.modal .rec:has(input:checked){outline:2px solid var(--ink)}
+.modal .rec small{opacity:.6;font-size:9px}
+
+.modal .versiones{max-height:50vh;overflow:auto;border-top:.5px dotted var(--ink)}
+.modal .ver{display:block;padding:4px 0;border-bottom:.5px dotted var(--ink);font-size:12px}
+.modal .ver input{width:auto;margin-right:6px}
+.modal .ver .claude{border:.5px solid var(--ink);padding:0 4px;font-size:10px}

@@ -84,3 +84,12 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 ## Propiedades avanzadas del viewport (Advanced Properties)
 
 `viewport.avanzado` (opcional; ausente = todo 1): `{grosor, tipo, trama, texto}` = Line Weight Scale, Line Type Scale, Hatch Line Scale y Text Scale de Vectorworks. Multiplican, solo dentro de ese viewport, los grosores, la longitud de guiones y huecos, la separación de las tramas en unidades de papel y el tamaño del texto. Las capas de diseño no cambian.
+
+## Novedades (dic 2026)
+
+- `polilinea.huecos`: lista de anillos (mismo formato que `v`) que son agujeros (Clip Surface). En .vwx: `AddHole`.
+- `espacio` en objetos cerrados: nombre de estancia; alimenta el cuadro de superficies.
+- `tabla` (cuadro de superficies vivo): `{p, titulo, pt, capas?}`; al guardar se congela en `objetos` y en .vwx va como grupo.
+- `D.simbolos[nombre] = {objetos, pagina}` (objetos alrededor del punto de inserción 0,0; `pagina`: tamaño en mm de papel). Instancia `simbolo`: `{nombre, p, giro?, escala?, espejo?}`. En .vwx, los de página se crean a la escala de la capa donde se usan.
+- `imagen` (plano de fondo): `{img, p (esquina inferior izquierda), w, h, opacidad}`; los datos en `D.imagenes[img]` (dataURL). No sale en el PDF vectorial.
+- Importar .vwx: `vw/de_vwx.py` (lo lanza `dib_cola.py` sobre una copia del archivo).

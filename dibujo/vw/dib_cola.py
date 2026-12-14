@@ -96,6 +96,124 @@ def reinicia_vw_si_toca():
         log("reiniciar: %r" % (ex,))
 
 
+ORDEN_COPIA = '''# documento: {plantilla}
+# {nombre} · app de dibujo arrova: copia de «{origen}» para importarla (el original no se abre)
+import shutil
+shutil.copy2({origen!r}, {destino!r})
+resultado = {{"copiado": {destino!r}}}
+fin = True
+'''
+ORDEN_IMPORT = '''# documento: {ruta}
+# {nombre} · app de dibujo arrova: leer «{titulo}» (copia) y pasarlo al formato de la app
+import sys, importlib
+sys.path.insert(0, "{d}")
+import de_vwx; importlib.reload(de_vwx)
+resultado = de_vwx.exportar({json!r}, {titulo!r})
+fin = True
+'''
+
+
+def orden(texto, sufijo):
+    nombre = "dib_%d_%s.py" % (int(time.time()), sufijo)
+    with open(os.path.join(ENTRADA, nombre + ".tmp"), "w", encoding="utf-8") as f:
+        f.write(texto.replace("{NOMBRE}", nombre[:-3]))
+    os.replace(os.path.join(ENTRADA, nombre + ".tmp"), os.path.join(ENTRADA, nombre))
+    return nombre
+
+
+def resultado(nombre):
+    res = os.path.join(SALIDA, nombre[:-3] + ".resultado.json")
+    return json.load(open(res, encoding="utf-8")) if os.path.exists(res) else None
+
+
+def importaciones():
+    """Importar .vwx a la app: 1) el Vectorworks de Claude copia el archivo (también desde Dropbox, que python no puede leer),
+    2) abre la COPIA y la pasa a JSON con de_vwx.py, 3) se sube a Supabase como dibujo nuevo. Nunca se abre el original."""
+    try:
+        pend = rpc("dib_import_cola", {}) or []
+    except Exception:
+        return
+    for x in pend:
+        est = os.path.join(COLA, "imp_" + x["id"] + ".estado")
+        e = json.load(open(est, encoding="utf-8")) if os.path.exists(est) else None
+        ruta = x["ruta"].strip()
+        titulo = os.path.splitext(os.path.basename(ruta))[0]
+        fallo = lambda m: (rpc("dib_import_hecho", {"p_id": x["id"], "p_nombre": None, "p_doc": None, "p_error": m}), log("importar %s: %s" % (ruta, m)), os.path.exists(est) and os.remove(est))
+        if e is None:
+            ext = os.path.splitext(ruta)[1].lower()
+            if ext in (".vwxw", ".vwxp"):
+                fallo("Es un archivo de Project Sharing (%s): no lo abro para no tocar el proyecto. Usa un .vwx (p. ej. File › Save a Copy As)." % ext)
+                continue
+            if ext != ".vwx":
+                fallo("Solo se importan archivos .vwx")
+                continue
+            destino = os.path.join(DESTINO, "_import_%s.vwx" % x["id"][:8])
+            n = orden(ORDEN_COPIA.format(plantilla=PLANTILLA, nombre="{NOMBRE}", origen=ruta, destino=destino), "copia_" + x["id"][:8])
+            json.dump({"fase": "copia", "orden": n, "destino": destino, "t": time.time()}, open(est, "w", encoding="utf-8"))
+            log("importar %s → copia (%s)" % (ruta, n))
+            continue
+        r = resultado(e["orden"])
+        if r is None:
+            if time.time() - e["t"] > 1800:
+                fallo("Vectorworks no ha terminado en 30 min")
+            continue
+        if not r.get("ok"):
+            fallo(("No se pudo copiar el archivo: " if e["fase"] == "copia" else "Error al leerlo: ") + (r.get("error") or "")[-400:])
+            continue
+        if e["fase"] == "copia":
+            js = os.path.join(COLA, "imp_" + x["id"] + ".json")
+            n = orden(ORDEN_IMPORT.format(ruta=e["destino"], nombre="{NOMBRE}", titulo=titulo, d=D, json=js), "imp_" + x["id"][:8])
+            json.dump({"fase": "lee", "orden": n, "destino": e["destino"], "json": js, "t": time.time()}, open(est, "w", encoding="utf-8"))
+            log("importar %s → lectura (%s)" % (ruta, n))
+            continue
+        doc = json.load(open(e["json"], encoding="utf-8"))
+        res = r.get("resultado") or {}
+        av = "; ".join((res.get("avisos") or [])[:8])
+        rpc("dib_import_hecho", {"p_id": x["id"], "p_nombre": titulo, "p_doc": doc, "p_error": ("Importado con avisos: " + av) if av else None})
+        log("importado %s → %s" % (ruta, res.get("cuenta")))
+        os.remove(est)
+        os.remove(e["json"])
+
+
+def publica_lista():
+    """Cada 10 min: los .vwx de ~/Claude/Vworks (proyectos y salidas de la app) para el diálogo «Import from Vectorworks»."""
+    marca = os.path.join(COLA, ".lista")
+    if os.path.exists(marca) and time.time() - os.path.getmtime(marca) < 600:
+        return
+    out = []
+    for raiz in (os.path.join(VW, "proyectos"), DESTINO):
+        for dp, dn, fn in os.walk(raiz):
+            dn[:] = [x for x in dn if not x.startswith(".") and x != "VW Backup"]
+            for f in fn:
+                if f.lower().endswith(".vwx") and not f.startswith(("_", ".")):
+                    p = os.path.join(dp, f)
+                    out.append({"nombre": f, "ruta": p, "carpeta": os.path.relpath(dp, VW), "t": int(os.path.getmtime(p))})
+    out.sort(key=lambda x: -x["t"])
+    try:
+        rpc("dib_ficheros_pub", {"p_lista": out[:200]})
+        open(marca, "w").close()
+    except Exception:
+        pass
+
+
+def limpia():
+    """Copias temporales de las importaciones (_import_*.vwx y sus copias de seguridad) e imágenes de paso, cuando ya no están abiertas."""
+    for f in os.listdir(DESTINO):
+        p = os.path.join(DESTINO, f)
+        if f.startswith("_import_") and f.endswith(".vwx") and not abierto(p) and time.time() - os.path.getmtime(p) > 1800:
+            if not any(open(os.path.join(COLA, g), encoding="utf-8").read().find(p) >= 0 for g in os.listdir(COLA) if g.endswith(".estado")):
+                os.remove(p)
+                log("borrada la copia temporal %s" % f)
+    bk = os.path.join(DESTINO, "VW Backup")
+    if os.path.isdir(bk):
+        for f in os.listdir(bk):
+            if f.startswith("_import_") and time.time() - os.path.getmtime(os.path.join(bk, f)) > 1800:
+                os.remove(os.path.join(bk, f))
+    for f in os.listdir(COLA):
+        if f.startswith("img_") and time.time() - os.path.getmtime(os.path.join(COLA, f)) > 86400:
+            os.remove(os.path.join(COLA, f))
+
+
 def main():
     reinicia_vw_si_toca()
     os.makedirs(COLA, exist_ok=True)
@@ -149,3 +267,8 @@ if __name__ == "__main__":
         main()
     except Exception as ex:
         log("error: %r" % (ex,))
+    for paso in (importaciones, publica_lista, limpia):
+        try:
+            paso()
+        except Exception as ex:
+            log("error en %s: %r" % (paso.__name__, ex))

@@ -83,12 +83,13 @@ function poliAprox(o) {
 function puntosObj(o) {               // puntos característicos (imán)
   switch (o.t) {
     case "linea": return [o.a, o.b];
-    case "polilinea": return o.v.map(v => [v[0], v[1]]);
+    case "polilinea": return o.v.concat((o.huecos || []).flat()).map(v => [v[0], v[1]]);
     case "rect": return esquinasRect(o).concat([[(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]]);
     case "circulo": return [o.c, [o.c[0] + o.r, o.c[1]], [o.c[0] - o.r, o.c[1]], [o.c[0], o.c[1] + o.r], [o.c[0], o.c[1] - o.r]];
     case "ovalo": return [o.c].concat([0, 90, 180, 270].map(a => rotP([o.c[0] + o.rx * Math.cos(rad(a)), o.c[1] + o.ry * Math.sin(rad(a))], o.c, o.giro || 0)));
     case "arco": return [o.c, [o.c[0] + o.r * Math.cos(rad(o.ini)), o.c[1] + o.r * Math.sin(rad(o.ini))], [o.c[0] + o.r * Math.cos(rad(o.ini + o.barrido)), o.c[1] + o.r * Math.sin(rad(o.ini + o.barrido))]];
-    case "texto": return [o.p];
+    case "texto": case "tabla": case "imagen": return [o.p];
+    case "simbolo": return [o.p].concat(expandeSimbolo(o, escalaPintado).flatMap(puntosObj));
     case "cota": return [o.a, o.b];
     case "cadena": return o.pts;
     case "grupo": return o.objetos.flatMap(puntosObj);
@@ -99,15 +100,21 @@ function puntosObj(o) {               // puntos característicos (imán)
 }
 function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; recortar)
   if (o.t === "grupo") return o.objetos.flatMap(segmentosObj);
+  if (o.t === "simbolo") return expandeSimbolo(o, escalaPintado).flatMap(segmentosObj);
   if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
   if (o.t === "solido") return o.plano || [];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena") return [];
-  return recorrido(o).T.filter(t => t.l).map(t => t.l);
+  const s = recorrido(o).T.filter(t => t.l).map(t => t.l);
+  for (const h of o.huecos || []) s.push(...recorrido({t: "polilinea", v: h, cerrada: true}).T.filter(t => t.l).map(t => t.l));
+  return s;
 }
 function cajaPts(p) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of p) { if (q[0] < x0) x0 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[0] > x1) x1 = q[0]; if (q[1] > y1) y1 = q[1]; } return [x0, y0, x1, y1]; }
 function cajaObj(o) {
   if (o.t === "grupo") return cajaPts(o.objetos.map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "texto") return cajaTexto(o);
+  if (o.t === "simbolo") return cajaPts(expandeSimbolo(o, escalaPintado).map(cajaObj).flatMap(c => isFinite(c[0]) ? [[c[0], c[1]], [c[2], c[3]]] : []));
+  if (o.t === "tabla") return cajaPts(expandeTabla(o, escalaPintado).map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
+  if (o.t === "imagen") return [o.p[0], o.p[1], o.p[0] + o.w, o.p[1] + o.h];
   if (o.t === "cota" || o.t === "cadena") return cajaPts(lineasCota(o).flat());
   if (o.t === "extrusion") return cajaPts(o.v);
   if (o.t === "solido") return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : cajaPts(componentes(o).flatMap(x => x.v));
@@ -125,12 +132,15 @@ function cruce(a, b, c, d, infinito) { const r = [b[0] - a[0], b[1] - a[1]], s =
 function dentro(p, pol) { let c = false; for (let i = 0, j = pol.length - 1; i < pol.length; j = i++) { const a = pol[i], b = pol[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
 function distObj(p, o) {
   if (o.t === "grupo") return Math.min(...o.objetos.map(x => distObj(p, x)));
+  if (o.t === "simbolo") return Math.min(...expandeSimbolo(o, escalaPintado).map(x => distObj(p, x)));
+  if (o.t === "tabla" || o.t === "imagen") { const b = cajaObj(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
   if (o.t === "solido") { let m = Infinity; for (const [a, b] of (o.plano || [])) m = Math.min(m, distSeg(p, a, b)); return m; }
   const pol = o.t === "extrusion" ? o.v : poliAprox(o); let m = Infinity;
   for (let i = 0; i < pol.length - 1; i++) m = Math.min(m, distSeg(p, pol[i], pol[i + 1]));
   const cerr = o.t === "extrusion" || recorrido(o).cerrado;
+  for (const h of o.huecos || []) { const q = poliAprox({t: "polilinea", v: h, cerrada: true}); for (let i = 0; i < q.length; i++) m = Math.min(m, distSeg(p, q[i], q[(i + 1) % q.length])); }
   if (cerr && pol.length > 2) { m = Math.min(m, distSeg(p, pol[pol.length - 1], pol[0])); if (dentro(p, pol) && atrib(o).relleno) m = Math.min(m, 1e-6); }
   return m;
 }
@@ -149,7 +159,7 @@ function transformar(o, m) {
   const I = mInfo(m), P = p => { const q = mAp(m, p); p[0] = q[0]; p[1] = q[1]; };
   switch (o.t) {
     case "linea": P(o.a); P(o.b); return o;
-    case "polilinea": case "extrusion": for (const v of o.v) { P(v); if (v[2] === "arco") v[3] = v[3] * Math.sqrt(I.sx * I.sy); } return o;
+    case "polilinea": case "extrusion": for (const v of o.v.concat((o.huecos || []).flat())) { P(v); if (v[2] === "arco") v[3] = v[3] * Math.sqrt(I.sx * I.sy); } return o;
     case "rect": {
       const g = ((o.giro || 0) + I.ang) % 360, angOk = I.uniforme && !I.espejo || Math.abs(I.ang % 90) < 1e-6;
       if (angOk && !(o.giro) && Math.abs(I.ang % 90) < 1e-6) { const c = mAp(m, [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]); let w = Math.abs(o.b[0] - o.a[0]) * I.sx / 2, h = Math.abs(o.b[1] - o.a[1]) * I.sy / 2; if (Math.abs(Math.abs(I.ang) % 180 - 90) < 1e-6) [w, h] = [Math.abs(o.b[1] - o.a[1]) * I.sx / 2, Math.abs(o.b[0] - o.a[0]) * I.sy / 2]; o.a = [c[0] - w, c[1] - h]; o.b = [c[0] + w, c[1] + h]; if (o.r) o.r *= Math.sqrt(I.sx * I.sy); return o; }
@@ -163,6 +173,8 @@ function transformar(o, m) {
       if (I.espejo) { o.ini = a - o.barrido; } else o.ini = a;
       o.ini = (o.ini % 360 + 360) % 360; return o;
     }
+    case "tabla": case "imagen": P(o.p); return o;
+    case "simbolo": P(o.p); o.giro = ((o.giro || 0) + (I.espejo ? -I.ang : I.ang)) % 360; if (I.espejo) o.espejo = !o.espejo; if (I.uniforme) o.escala = r3((o.escala || 1) * I.sx); return o;
     case "texto": P(o.p); if (!I.espejo) o.giro = ((o.giro || 0) + I.ang) % 360; if (!I.uniforme || I.sx !== 1) o.pt = r3((o.pt || 6) * Math.sqrt(I.sx * I.sy)); return o;
     case "cota": { P(o.a); P(o.b); if (I.sx !== 1 || I.sy !== 1) o.d *= Math.sqrt(I.sx * I.sy); if (Math.abs(I.ang % 180) > 1e-6) { o.orient = "a"; } return o; }
     case "cadena": o.pts.forEach(P); return o;
@@ -282,6 +294,7 @@ function caminoObj(L, o, T) {
     primero = false;
   }
   if (cerrado) L.close();
+  if (cerrado && o.huecos) for (const h of o.huecos) { const sub = {t: "polilinea", v: h, cerrada: true}; let pr = true; for (const t of recorrido(sub).T) { if (t.l) { if (pr) L.moveTo(T(t.l[0])); else L.lineTo(T(t.l[0])); L.lineTo(T(t.l[1])); } else if (t.a) arcoBez(t.a.c, t.a.r, t.a.a0, t.a.ba, pr); pr = false; } L.close(); }
   return cerrado;
 }
 function mezcla(c, k) { return c.map(x => Math.round(255 - (255 - x) * k)); }
@@ -290,6 +303,9 @@ function pintaObj(L, o, T, k, e, op) {
   if (o._oculto) return;
   escalaPintado = e;
   if (o.t === "grupo") { for (const x of o.objetos) pintaObj(L, x, T, k, e, op); return; }
+  if (o.t === "simbolo") { for (const x of expandeSimbolo(o, e)) pintaObj(L, x, T, k, e, op); return; }
+  if (o.t === "tabla") { for (const x of expandeTabla(o, e)) pintaObj(L, x, T, k, e, op); return; }
+  if (o.t === "imagen") { if (L.imagen) L.imagen(o, T, op); return; }
   const at = atrib(o), col = op.color || at.pluma;
   if (o.t === "texto") {
     const ls = lineasTexto(o), h = (o.pt || 6) * PT * FAC.texto, il = h * (o.interlineado || 1.2), g = rad(o.giro || 0);
@@ -331,6 +347,8 @@ function lienzoCanvas(ctx) {
     fillSolid(col) { ctx.fillStyle = css(col); ctx.fill(); abierto = false; },
     discard() { abierto = false; }, clip() { ctx.clip(); abierto = false; },
     save() { ctx.save(); }, restore() { ctx.restore(); abierto = false; },
+    // plano de fondo (imagen): solo en pantalla y en el PDF rasterizado; nunca en el PDF vectorial
+    imagen(o, T) { const im = imagenDe(o); if (!im) return; const a = T([o.p[0], o.p[1] + o.h]), b = T([o.p[0] + o.w, o.p[1]]); ctx.save(); ctx.globalAlpha = o.opacidad == null ? 0.5 : o.opacidad; ctx.drawImage(im, a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.restore(); },
     texto(p, txt, hpx, negrita, alin, giro, col, sup, cursiva) {
       if (hpx < 1.0 || !txt) return;
       const f = s => (cursiva ? "italic " : "") + (negrita ? "bold " : "") + s.toFixed(2) + "px Helvetica, Arial, sans-serif";
@@ -374,3 +392,51 @@ function geoVP(v) {
   return {FR, Mc, e, S, Minv, marco: [S([FR[0], FR[1]]), S([FR[2], FR[3]])]};
 }
 function capasDeVP(v) { const s = new Set(v.capas && v.capas.length ? v.capas : D.capas.map(c => c.n)); return D.capas.filter(c => s.has(c.n)); }
+
+/* ---- superficies: polilíneas cerradas, rectángulos, círculos… con nombre de estancia (o.espacio) */
+function areaNeta(o) { let A = areaObj(o) || 0; for (const h of o.huecos || []) A -= areaObj({t: "polilinea", v: h, cerrada: true}) || 0; return A; }
+function espaciosDoc(capasN) {
+  const out = []; if (!D) return out;
+  for (const c of D.capas) { if (capasN && capasN.length && !capasN.includes(c.n)) continue; const r = l => { for (const o of l) { if (o.t === "grupo") r(o.objetos); else if (o.espacio) out.push({capa: c.n, nombre: o.espacio, area: areaNeta(o)}); } }; r(c.objetos); }
+  return out;
+}
+// cuadro de superficies vivo: se recalcula al pintar; al guardar se congela en o.objetos para el paso a .vwx
+function expandeTabla(o, e) {
+  e = e || 1; const pt = o.pt || 6, fil = 4.2 * e, w1 = (o.ancho || 45) * e, w2 = 18 * e, x0 = o.p[0], out = [];
+  let y = o.p[1];
+  const txt = (p, t, extra) => out.push(Object.assign({t: "texto", clase: o.clase || "l-text", p, txt: t, pt}, extra || {}));
+  const raya = (cl, yy) => out.push({t: "linea", clase: cl, a: [x0, yy], b: [x0 + w1 + w2, yy]});
+  const m2 = a => (a / 1e6).toFixed(2).replace(".", ",");
+  txt([x0, y - fil + 1.3 * e], o.titulo || "Superficies útiles", {negrita: true}); y -= fil;
+  txt([x0, y - fil + 1.3 * e], "Estancia", {negrita: true}); txt([x0 + w1 + w2, y - fil + 1.3 * e], "m²", {negrita: true, alin: "der"}); y -= fil; raya("l-0.05", y);
+  const esp = espaciosDoc(o.capas), capas = [...new Set(esp.map(x => x.capa))]; let total = 0;
+  capas.forEach((cn, i) => {
+    const filas = esp.filter(x => x.capa === cn); let sub = 0;
+    if (capas.length > 1) { txt([x0, y - fil + 1.3 * e], cn, {cursiva: true}); y -= fil; }
+    for (const f of filas) { txt([x0, y - fil + 1.3 * e], f.nombre); txt([x0 + w1 + w2, y - fil + 1.3 * e], m2(f.area), {alin: "der"}); y -= fil; sub += f.area; }
+    if (capas.length > 1) { txt([x0, y - fil + 1.3 * e], "Subtotal"); txt([x0 + w1 + w2, y - fil + 1.3 * e], m2(sub), {alin: "der"}); y -= fil; }
+    if (i < capas.length - 1) raya("l-dotted", y);
+    total += sub;
+  });
+  raya("l-0.05", y);
+  txt([x0, y - fil + 1.3 * e], "Total", {negrita: true}); txt([x0 + w1 + w2, y - fil + 1.3 * e], m2(total), {negrita: true, alin: "der"});
+  return out;
+}
+
+// imágenes del documento (D.imagenes: id → dataURL), cargadas una vez
+const IMG = new Map();
+function imagenDe(o) {
+  const src = D && D.imagenes && D.imagenes[o.img]; if (!src) return null;
+  let im = IMG.get(o.img); if (!im || im._src !== src) { im = new Image(); im._src = src; im.onload = () => { if (typeof pedir === "function") pedir(); }; im.src = src; IMG.set(o.img, im); }
+  return im.complete && im.naturalWidth ? im : null;
+}
+
+/* ---- símbolos (Resource Manager): D.simbolos[nombre] = {objetos (alrededor del punto de inserción 0,0), pagina: tamaño en mm de papel} */
+function expandeSimbolo(o, e) {
+  const def = D && D.simbolos && D.simbolos[o.nombre]; if (!def) return [];
+  const f = (def.pagina ? (e || 1) : 1) * (o.escala || 1);
+  let m = M.escalar([0, 0], o.espejo ? -f : f, f);
+  if (o.giro) { const g = M.girar([0, 0], o.giro); m = [g[0] * m[0] + g[2] * m[1], g[1] * m[0] + g[3] * m[1], g[0] * m[2] + g[2] * m[3], g[1] * m[2] + g[3] * m[3], 0, 0]; }
+  m[4] += o.p[0]; m[5] += o.p[1];
+  return def.objetos.map(x => { const c = transformar(clon(x), m); if (x.pt) c.pt = r3(x.pt * (o.escala || 1)); if (!c.clase || c.clase === "None") c.clase = o.clase || c.clase; for (const k of ["lw", "linea", "pluma", "relleno"]) if (c[k] === undefined && o[k] !== undefined) c[k] = clon(o[k]); return c; });
+}
