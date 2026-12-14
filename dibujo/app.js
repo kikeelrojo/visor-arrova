@@ -1450,7 +1450,8 @@ $("bPaletas").onclick = () => { const c = $("cuerpo"); if (innerWidth <= 820) c.
 $("nombre").addEventListener("change", () => { D.nombre = $("nombre").value; cambiado(); });
 function clasesLista() {
   const usadas = new Set(); recorreTodo(o => usadas.add(o.clase));
-  return [...new Set(ORDEN_CL.concat(Object.keys(BIB.clases).filter(c => mostrarTodas || usadas.has(c) || /^l-|^f-|^Dimension|^arv|^mobil/i.test(c)).sort(), Object.keys(D.clases || {}), [...usadas].filter(Boolean)))];
+  const borr = new Set(D.clasesBorradas || []);
+  return [...new Set(ORDEN_CL.concat(Object.keys(BIB.clases).filter(c => mostrarTodas || usadas.has(c) || /^l-|^f-|^Dimension|^arv|^mobil/i.test(c)).sort(), Object.keys(D.clases || {}), [...usadas].filter(Boolean)))].filter(c => !borr.has(c) || usadas.has(c));
 }
 let mostrarTodas = false;
 function pintaBarra() {
@@ -1762,18 +1763,70 @@ function pintaNav() {
     const n = cuentaClases(), cl = clasesLista().slice().sort((a, b) => (!!n[b] - !!n[a]));
     p.innerHTML = '<div class="fila"><span>Class Options</span>' + selOpc("nOpClases", opClases()) + '</div><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>Class (bold = active · number = objects)</span></div>' +
       cl.map(c => { const d = defClase(c), v = claseVis[c] || 0, act = c === claseAct(); return '<div class="f' + (act ? " act" : "") + (!n[c] ? " vac" : "") + '" data-c="' + esc(c) + '">' + VIS3(v, "data-clv") + '<span class="n">' + (act ? "✓ " : "") + esc(c) + '</span><span class="esc">' + (n[c] ? n[c] + " · " : "") + (d.lw || 0.05).toFixed(2).replace(".", ",") + (d.linea ? " · " + esc(d.linea.replace(/^(ISO|VW)-\d+ /, "")) : "") + (d.relleno && d.relleno.trama ? " · " + esc(d.relleno.trama) : "") + '</span></div>'; }).join("") +
+      '<div class="nuevo"><button class="btn" id="bNuevaCl">New…</button> <button class="btn" id="bEdCl">Edit…</button> <button class="btn" id="bDupCl">Duplicate</button> <button class="btn" id="bBorCl">Delete…</button></div>' +
       '<div class="nuevo"><button class="btn" id="bTodasCl">' + (mostrarTodas ? "Show usual only" : "Show all (" + Object.keys(BIB.clases).length + ")") + '</button></div>';
     p.querySelectorAll(".f").forEach(el => el.onclick = ev => { const c = el.dataset.c, t = ev.target.dataset;
       if (t.vis !== undefined) { claseVis[c] = +t.vis; ls("dib.clasesvis2", claseVis); pintaNav(); pintaPila(); pedir(); return; }
       $("selClase").value = c; $("selClase").onchange(); pintaNav(); });
     $("nOpClases").onchange = e => { opt.clasesOp = e.target.value; guardaOpt(); pintaPaletas(); pedir(); };
     $("bTodasCl").onclick = () => { mostrarTodas = !mostrarTodas; pintaPaletas(); };
+    p.querySelectorAll(".f").forEach(el => el.ondblclick = () => dlgClase(el.dataset.c));
+    $("bNuevaCl").onclick = () => dlgClase(null); $("bEdCl").onclick = () => dlgClase(claseAct()); $("bDupCl").onclick = () => duplicaClase(claseAct()); $("bBorCl").onclick = () => borraClase(claseAct());
   } else {
     p.innerHTML = D.hojas.map(h => '<div class="f' + (vista.tipo === "hoja" && vista.id === h.id ? " act" : "") + '" data-id="' + h.id + '"><span>' + esc(h.n) + '</span><span class="gris">' + esc(h.titulo || "") + '</span><span class="esc">' + (h.viewports || []).length + ' vp</span></div>').join("") + '<div class="nuevo"><button class="btn" id="bNuevaHoja">New Sheet Layer…</button> ' + (vista.tipo === "hoja" ? '<button class="btn" id="bEdHoja">Edit Sheet Layer…</button> <button class="btn" id="bDupHoja">Duplicate Sheet Layer…</button> <button class="btn" id="bCaj">Title Block…</button>' : "") + '</div>';
     p.querySelectorAll(".f").forEach(el => el.onclick = () => irVista(el.dataset.id));
     $("bNuevaHoja").onclick = nuevaHoja; if ($("bEdHoja")) { $("bEdHoja").onclick = () => editaHoja(hojaAct()); $("bDupHoja").onclick = () => duplicaHoja(hojaAct()); $("bCaj").onclick = () => editaCajetin(hojaAct()); }
   }
   pintaPila();
+}
+/* ---- clases: New / Edit / Duplicate / Delete (como en la paleta Navigation de Vectorworks) */
+const CLASES_FIJAS = ["None", "Dimension"];
+const hexC = c => "#" + (c || [0, 0, 0]).map(x => Math.round(x).toString(16).padStart(2, "0")).join(""), rgbH = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+async function dlgClase(nombre, base, nomDef) {
+  const d = Object.assign({lw: 0.05, linea: null, pluma: [0, 0, 0], relleno: null, usa_graficos: true}, clon(base || (nombre ? defClase(nombre) : {}))), r0 = d.relleno || null;
+  const tipoR = !r0 ? "none" : r0.trama ? "hatch" : "solid";
+  const html = '<label>Name<input name="n" value="' + esc(nombre || nomDef || "Class-" + (Object.keys(D.clases || {}).length + 1)) + '"' + (nombre && CLASES_FIJAS.includes(nombre) ? " disabled" : "") + '></label>' +
+    '<label><input type="checkbox" name="ug"' + (d.usa_graficos !== false ? " checked" : "") + '> Use at Creation</label>' +
+    '<div style="margin-top:6px"><b>Pen</b></div>' +
+    '<label>Line Thickness (mm)<input name="lw" value="' + nfmt(d.lw) + '" inputmode="decimal" list="lwISO"><datalist id="lwISO">' + [0.03, 0.05, 0.07, 0.1, 0.13, 0.18, 0.25, 0.35, 0.5, 0.7].map(x => '<option value="' + nfmt(x) + '">').join("") + '</datalist></label>' +
+    '<label>Line Type<select name="li"><option value="">Solid</option>' + Object.keys(BIB.lineas).map(k => '<option' + (d.linea === k ? " selected" : "") + '>' + esc(k) + '</option>').join("") + '</select></label>' +
+    '<label>Pen Color<input type="color" name="pc" value="' + hexC(d.pluma) + '"></label>' +
+    '<div style="margin-top:6px"><b>Fill</b></div>' +
+    '<label>Fill Style<select name="ft">' + [["none", "None"], ["solid", "Solid"], ["hatch", "Hatch"]].map(([k, t]) => '<option value="' + k + '"' + (k === tipoR ? " selected" : "") + '>' + t + '</option>').join("") + '</select></label>' +
+    '<label>Fill Color<input type="color" name="fc" value="' + hexC(r0 && r0.color || [255, 255, 255]) + '"></label>' +
+    '<label>Hatch<select name="fh">' + Object.keys(BIB.tramas).concat(Object.keys((D.recursos || {}).tramas || {})).map(k => '<option' + (r0 && r0.trama === k ? " selected" : "") + '>' + esc(k) + '</option>').join("") + '</select></label>';
+  const r = await dialogo(nombre ? "Edit Class" : "New Class", html, [["Cancel", null], ["OK", 1]]); if (!r) return;
+  const n = (nombre && CLASES_FIJAS.includes(nombre)) ? nombre : (r.f.n || "").trim(); if (!n) { toast("The class needs a name"); return; }
+  if (n !== nombre && clasesLista().includes(n) && !(D.clasesBorradas || []).includes(n)) { toast("There is already a class «" + n + "»"); return; }
+  const lw = pnum(r.f.lw);
+  const def = {lw: isFinite(lw) && lw > 0 ? lw : 0.05, linea: r.f.li || null, pluma: rgbH(r.f.pc), relleno: r.f.ft === "none" ? null : r.f.ft === "hatch" ? {trama: r.f.fh} : {color: rgbH(r.f.fc)}, usa_graficos: !!r.f.ug, editada: true};
+  marca(); D.clases = D.clases || {}; D.clases[n] = def;
+  D.clasesBorradas = (D.clasesBorradas || []).filter(x => x !== n);
+  if (nombre && n !== nombre) cambiaNombreClase(nombre, n);
+  pintaBarra(); $("selClase").value = n; cambiado();
+}
+function cambiaNombreClase(de, a) {
+  recorreTodo(o => { if (o.clase === de) o.clase = a; });
+  for (const s of Object.values(D.simbolos || {})) (function r(l) { for (const o of l || []) { if (o.clase === de) o.clase = a; if (o.t === "grupo") r(o.objetos); } })(s.objetos);
+  for (const h of D.hojas) for (const v of h.viewports || []) if (v.clases && de in v.clases) { v.clases[a] = v.clases[de]; delete v.clases[de]; }
+  if (claseVis[de] !== undefined) { claseVis[a] = claseVis[de]; delete claseVis[de]; ls("dib.clasesvis2", claseVis); }
+  if (D.clases && D.clases[de]) delete D.clases[de];
+  if (!CLASES_FIJAS.includes(de) && BIB.clases[de]) D.clasesBorradas = [...new Set((D.clasesBorradas || []).concat([de]))];
+}
+function duplicaClase(c) { if (!c) return; let n = c + "-2", k = 2; while (clasesLista().includes(n)) n = c + "-" + (++k); dlgClase(null, clon(defClase(c)), n); }
+async function borraClase(c) {
+  if (!c) return; if (CLASES_FIJAS.includes(c)) { toast("«" + c + "» can't be deleted (as in Vectorworks)"); return; }
+  const n = cuentaClases()[c] || 0, otras = clasesLista().filter(x => x !== c);
+  const html = '<p>Delete class «' + esc(c) + '»' + (n ? ': ' + n + ' object' + (n === 1 ? " uses" : "s use") + ' it.' : '.') + '</p>' + (n ? '<label><input type="radio" name="rq" checked> Reassign objects to <select name="a">' + otras.map(x => '<option' + (x === "l-0.05" ? " selected" : "") + '>' + esc(x) + '</option>').join("") + '</select></label><label><input type="radio" name="bo"> Delete the objects</label>' : "");
+  const r = await dialogo("Delete Class", html, [["Cancel", null], ["Delete", 1]], m => { const a = m.querySelector('[name=rq]'), b = m.querySelector('[name=bo]'); if (a && b) { a.onchange = () => { b.checked = !a.checked; }; b.onchange = () => { a.checked = !b.checked; }; } }); if (!r) return;
+  marca();
+  if (n && r.f.bo) { const quita = l => { for (let i = (l || []).length - 1; i >= 0; i--) { if (l[i].clase === c) { selec.delete(l[i]); l.splice(i, 1); } else if (l[i].t === "grupo") quita(l[i].objetos); } }; for (const cp of D.capas) quita(cp.objetos); for (const h of D.hojas) { quita(h.objetos); for (const v of h.viewports || []) quita(v.anotaciones); } }
+  else if (n) recorreTodo(o => { if (o.clase === c) o.clase = r.f.a; });
+  for (const h of D.hojas) for (const v of h.viewports || []) if (v.clases) delete v.clases[c];
+  if (D.clases) delete D.clases[c]; delete claseVis[c]; ls("dib.clasesvis2", claseVis);
+  if (BIB.clases[c]) D.clasesBorradas = [...new Set((D.clasesBorradas || []).concat([c]))];
+  if (claseAct() === c) $("selClase").value = "l-0.05";
+  pintaBarra(); cambiado(); toast("Class «" + c + "» deleted");
 }
 /* ---- la pila de capas sobre el dibujo: siempre a la vista qué capas hay, cuál es la activa y la clase activa */
 function pintaPila() {

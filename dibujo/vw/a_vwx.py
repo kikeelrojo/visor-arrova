@@ -178,10 +178,12 @@ class Conv:
         usadas.add("Dimension")
         existentes = set(vs.ClassList(i) for i in range(1, vs.ClassNum() + 1))
         for c in sorted(usadas | set((self.doc.get("clases") or {}).keys())):
-            if c in existentes:
-                continue                                  # la de la plantilla manda
+            editada = bool(((self.doc.get("clases") or {}).get(c) or {}).get("editada"))
+            if c in existentes and not editada:
+                continue                                  # la de la plantilla manda, salvo que se haya editado en la app
             d = defs.get(c) or {"lw": 0.05}
-            vs.NameClass(c)
+            if c not in existentes:
+                vs.NameClass(c)
             vs.SetClLW(c, _mils(d.get("lw") or 0.05))
             vs.SetClLSN(c, _tipo_linea(d.get("linea")))
             vs.SetClPenFore(c, _c16(d.get("pluma") or [0, 0, 0]))
@@ -194,8 +196,8 @@ class Conv:
                 vs.SetClFillBack(c, _c16(r["color"]))
             else:
                 vs.SetClFPat(c, 0)
-            vs.SetClUseGraphic(c, True)
-            _aviso("clase «%s» creada" % c)
+            vs.SetClUseGraphic(c, bool(d.get("usa_graficos", True)))
+            _aviso("clase «%s» %s" % (c, "actualizada" if c in existentes else "creada"))
 
     # ---------------------------------------------------------- objetos
     def _atributos(self, h, o):

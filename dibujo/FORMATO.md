@@ -59,6 +59,8 @@ Se guarda en Supabase (tabla `dibujos`, columna `doc`). El script del puente (`V
 Comunes: `id` (estable, para editar desde la web y desde Claude), `t` (tipo), `clase`.
 Los atributos van **por clase** (como en VW); solo se escriben aquí si el objeto los cambia: `lw`, `linea`, `pluma`, `relleno`.
 
+Clases del documento (Navigation › Classes: New / Edit / Duplicate / Delete): `D.clases[n] = {lw, linea, pluma, relleno, usa_graficos, editada}`; `editada: true` hace que `a_vwx.py` aplique esos atributos aunque la plantilla ya tenga la clase. `D.clasesBorradas`: clases de la biblioteca quitadas del documento (no se listan).
+
 | t | campos |
 |---|---|
 | `linea` | `a: [x,y]`, `b: [x,y]` |
