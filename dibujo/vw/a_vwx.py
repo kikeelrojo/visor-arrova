@@ -275,19 +275,23 @@ class Conv:
             else:
                 vs.ClosePoly()
             vs.BeginPoly()
-            for v in o["v"]:
+            cubicos = []                    # VectorScript no tiene CubicTo: se ponen como punto y luego se cambia el tipo
+            for iv, v in enumerate(o["v"]):
                 p = T(v)
                 if len(v) >= 4 and v[2] == "arco":
                     vs.ArcTo(p[0], p[1], float(v[3]) * k_long(T))
                 elif len(v) >= 3 and v[2] == "bezier":
                     vs.CurveTo(p[0], p[1])
                 elif len(v) >= 3 and v[2] == "cubica":
-                    vs.CubicTo(p[0], p[1])
+                    vs.AddPoint(p[0], p[1])
+                    cubicos.append((iv + 1, p))
                 else:
                     vs.AddPoint(p[0], p[1])
             vs.EndPoly()
             h = vs.LNewObj()
             vs.ClosePoly()
+            for iv, p in cubicos:
+                vs.SetPolylineVertex(h, iv, p[0], p[1], 2, 0, True)
             for hueco in o.get("huecos") or []:
                 hh = self.objeto({"t": "polilinea", "cerrada": True, "v": hueco, "clase": o.get("clase")}, T, k)
                 if hh:

@@ -535,8 +535,11 @@ function ponHerr(h) {
   if (h === "extrusion") { extruirSeleccion(); return; }
   herr = h; pts = []; tmp = null; cadena = null; arcoM = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; if ($("datos")) $("datos").hidden = true;
   document.querySelectorAll("[data-h]").forEach(b => b.setAttribute("aria-pressed", b.dataset.h === h));
-  pintaModo(); ayuda(); pedir();
+  ponCursor(); pintaModo(); ayuda(); pedir();
 }
+/* cursor como en Vectorworks: flecha para seleccionar, mano para desplazar y una cruz pequeña y fina para dibujar con precisión */
+const CRUZ = "url(\"data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17"><path d="M8.5 0v17M0 8.5h17" stroke="#fff" stroke-width="3"/><path d="M8.5 0v17M0 8.5h17" stroke="#000" stroke-width="1"/></svg>') + "\") 8 8, crosshair";
+function ponCursor() { const cv = $("cv"); if (cv) cv.style.cursor = herr === "sel" ? "default" : herr === "mano" ? "grab" : CRUZ; }
 /* modos de la herramienta Polyline, como en Vectorworks (la U pasa al siguiente) */
 const MODOS_POLI = [
   ["esquina", "Corner Vertex Mode", '<path d="M3 18L9 6l6 12 6-12"/><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="18" r="1.4"/>'],
