@@ -346,7 +346,7 @@ function dibujar() {
   if (tmp) for (const o of tmp) pintaObj(L, o, ptVista, kVista(), escalaAct(), {color: AZUL, sinRelleno: false});
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   pintaAsas();
-  if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(snapPt.tipo === "angulo" ? snapPt.ang + "°" : snapPt.tipo === "division" ? "1/" + snapOpt().divisiones : ({rejilla: "Grid", extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
+  if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(snapPt.tipo === "angulo" ? snapPt.ang + "°" : snapPt.tipo === "division" ? "1/" + snapOpt().divisiones : ({rejilla: "Grid", gravedad: "Centroid", extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
   if (cajaSel) { ctx.strokeStyle = "rgb(0,64,255)"; ctx.setLineDash([4, 3]); ctx.lineWidth = 1; const [p, q] = cajaSel; ctx.strokeRect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1])); ctx.setLineDash([]); }
   info();
 }
@@ -392,7 +392,38 @@ function asasDe(o) {
   }
   return A;
 }
+/* ---- puntos clave de la selección: medios de cada tramo, centro, cuadrantes y centro de gravedad (también enganchan) */
+function centroide(o) {
+  if (o.t === "rect") return [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2];
+  if (o.t === "circulo" || o.t === "ovalo") return o.c;
+  if (!((o.t === "polilinea" && o.cerrada) || o.t === "extrusion")) return null;
+  const anillos = [anillo(o.t === "extrusion" ? {t: "polilinea", v: o.v, cerrada: true} : o)].concat((o.huecos || []).map(h => anillo({t: "polilinea", v: h, cerrada: true})));
+  let A = 0, cx = 0, cy = 0;
+  anillos.forEach((P, i) => { let a = 0, x = 0, y = 0; for (let j = 0; j < P.length; j++) { const p1 = P[j], p2 = P[(j + 1) % P.length], c = p1[0] * p2[1] - p2[0] * p1[1]; a += c; x += (p1[0] + p2[0]) * c; y += (p1[1] + p2[1]) * c; } const sg = (i === 0 ? 1 : -1) * Math.sign(a || 1); A += sg * a / 2; cx += sg * x / 6; cy += sg * y / 6; });
+  return Math.abs(A) > 1e-9 ? [cx / A, cy / A] : null;
+}
+function puntosClave(o) {
+  const out = [];
+  if (["texto", "tabla", "imagen", "locus", "simbolo", "cota", "cadena", "grupo"].includes(o.t)) return out;
+  for (const t of recorrido(o).T) {
+    if (t.l) out.push({p: [(t.l[0][0] + t.l[1][0]) / 2, (t.l[0][1] + t.l[1][1]) / 2], tipo: "medio"});
+    else if (t.a && Math.abs(t.a.ba) < 359.9) { const g = rad(t.a.a0 + t.a.ba / 2); out.push({p: [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)], tipo: "medio"}); }
+  }
+  if (o.t === "circulo" || o.t === "arco") out.push({p: o.c, tipo: "centro"});
+  if (o.t === "circulo") for (const a of [0, 90, 180, 270]) out.push({p: [o.c[0] + o.r * Math.cos(rad(a)), o.c[1] + o.r * Math.sin(rad(a))], tipo: "cuadrante"});
+  if (o.t === "ovalo") { out.push({p: o.c, tipo: "centro"}); for (const q of puntosObj(o).slice(1)) out.push({p: q, tipo: "cuadrante"}); }
+  if (o.t !== "circulo" && o.t !== "ovalo") { const g = centroide(o); if (g) out.push({p: g, tipo: "gravedad"}); }
+  return out;
+}
+function marcaPunto(q, tipo) {
+  const p = ptVista(q); ctx.save(); ctx.strokeStyle = "rgb(0,64,255)"; ctx.fillStyle = "#fff"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.beginPath();
+  if (tipo === "medio") { ctx.moveTo(p[0], p[1] - 4.5); ctx.lineTo(p[0] + 4, p[1] + 3); ctx.lineTo(p[0] - 4, p[1] + 3); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  else if (tipo === "cuadrante") { ctx.moveTo(p[0], p[1] - 4); ctx.lineTo(p[0] + 4, p[1]); ctx.lineTo(p[0], p[1] + 4); ctx.lineTo(p[0] - 4, p[1]); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  else { ctx.arc(p[0], p[1], 4.5, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(p[0] - 7, p[1]); ctx.lineTo(p[0] + 7, p[1]); ctx.moveTo(p[0], p[1] - 7); ctx.lineTo(p[0], p[1] + 7); ctx.stroke(); if (tipo === "gravedad") { ctx.beginPath(); ctx.arc(p[0], p[1], 1.6, 0, 7); ctx.fillStyle = "rgb(0,64,255)"; ctx.fill(); } }
+  ctx.restore();
+}
 function pintaAsas() {
+  if (selec.size <= 20) for (const o of selec) if (!o.recorte) for (const k of puntosClave(o)) marcaPunto(k.p, k.tipo);
   if (selec.size !== 1) { for (const o of selec) if (!o.recorte) { const b = cajaObjVista(o); if (!b) continue; ctx.strokeStyle = "rgba(0,64,255,.5)"; ctx.setLineDash([2, 2]); ctx.lineWidth = 0.8; ctx.strokeRect(b[0], b[3], b[2] - b[0], b[1] - b[3]); ctx.setLineDash([]); } return; }
   const o = [...selec][0];
   for (const a of asasDe(o)) { const p = ptVista(a.p); ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.fillRect(p[0] - 4, p[1] - 4, 8, 8); ctx.strokeRect(p[0] - 4, p[1] - 4, 8, 8); }
@@ -507,7 +538,7 @@ function imanar(p) {
   for (const o of objetosVisiblesEdit()) {
     if (arrastre && arrastre.mover && selec.has(o)) continue;
     const c = cajaObj(o); if (p[0] < c[0] - tol * 4 || p[0] > c[2] + tol * 4 || p[1] < c[1] - tol * 4 || p[1] > c[3] + tol * 4) continue;
-    if (S.objeto) { for (const q of puntosObj(o)) prueba(q, "extremo"); if (o.t === "circulo" || o.t === "arco") prueba(o.c, "centro"); }
+    if (S.objeto) { for (const q of puntosObj(o)) prueba(q, "extremo"); if (o.t === "circulo" || o.t === "arco" || o.t === "ovalo") prueba(o.c, "centro"); else { const g = (o.t === "polilinea" && o.cerrada) || o.t === "rect" ? centroide(o) : null; if (g) prueba(g, o.t === "rect" ? "centro" : "gravedad"); } }
     if (S.distancia) for (const q of divisionesObj(o, S.divisiones)) prueba(q.p, S.divisiones === 2 ? "medio" : "division");
     for (const [a, b] of segmentosObj(o)) if (distSeg(p, a, b) < tol * 3) segs.push([a, b]);
   }
