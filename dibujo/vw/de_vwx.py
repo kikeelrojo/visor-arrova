@@ -190,9 +190,11 @@ class Lector:
             q = T(p)
             if tipo == 3:
                 out.append([q[0], q[1], "arco", _r(rr * k_len) if rr else 0])
+            elif tipo == 1:
+                out.append([q[0], q[1], "bezier"])
+            elif tipo == 2:
+                out.append([q[0], q[1], "cubica"])
             else:
-                if tipo in (1, 2):
-                    self.aviso("vértice bézier leído como esquina")
                 out.append(q)
         return out
 

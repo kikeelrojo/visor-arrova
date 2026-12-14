@@ -62,7 +62,7 @@ Los atributos van **por clase** (como en VW); solo se escriben aquí si el objet
 | t | campos |
 |---|---|
 | `linea` | `a: [x,y]`, `b: [x,y]` |
-| `polilinea` | `v: [[x,y], [x,y,"arco",r], …]`, `cerrada` (vértices de esquina o de arco con radio, como VW) |
+| `polilinea` | `v: [[x,y], [x,y,"arco",r], [x,y,"bezier"], [x,y,"cubica"], …]`, `cerrada` (vértices como en VW: esquina, arco con radio —0 = el mayor posible—, bézier —punto de control— y cúbico —la curva pasa por él—) |
 | `rect` | `a`, `b` (esquinas opuestas), `giro` |
 | `circulo` | `c`, `r` |
 | `arco` | `c`, `r`, `ini`, `barrido` |

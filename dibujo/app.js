@@ -267,10 +267,10 @@ async function dividir() {
 }
 // puntos que dividen el recorrido completo de un objeto en n partes iguales
 function puntosLongitud(o, n) {
-  const T = recorrido(o).T, tramos = T.map(t => t.l ? dist(t.l[0], t.l[1]) : t.a ? t.a.r * Math.abs(rad(t.a.ba)) : 0), L = tramos.reduce((a, b) => a + b, 0), pts = [];
+  const T = recorrido(o).T, tramos = T.map(t => t.l ? dist(t.l[0], t.l[1]) : t.a ? t.a.r * Math.abs(rad(t.a.ba)) : t.b ? largoBez(t.b) : 0), L = tramos.reduce((a, b) => a + b, 0), pts = [];
   for (let k = recorrido(o).cerrado ? 0 : 1; k < n; k++) {
     let d = L * k / n;
-    for (let i = 0; i < T.length; i++) { if (d <= tramos[i] + 1e-9) { const t = T[i], f = tramos[i] ? d / tramos[i] : 0; pts.push(t.l ? [t.l[0][0] + (t.l[1][0] - t.l[0][0]) * f, t.l[0][1] + (t.l[1][1] - t.l[0][1]) * f] : (g => [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)])(rad(t.a.a0 + t.a.ba * f))); break; } d -= tramos[i]; }
+    for (let i = 0; i < T.length; i++) { if (d <= tramos[i] + 1e-9) { const t = T[i], f = tramos[i] ? d / tramos[i] : 0; pts.push(t.b ? ptBez(t.b, f) : t.l ? [t.l[0][0] + (t.l[1][0] - t.l[0][0]) * f, t.l[0][1] + (t.l[1][1] - t.l[0][1]) * f] : (g => [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)])(rad(t.a.a0 + t.a.ba * f))); break; } d -= tramos[i]; }
   }
   return {pts, L};
 }
@@ -374,7 +374,7 @@ function dibujar() {
   if (tmp) for (const o of tmp) pintaObj(L, o, ptVista, kVista(), escalaAct(), {color: AZUL, sinRelleno: false});
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   pintaAsas();
-  if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(snapPt.tipo === "angulo" ? snapPt.ang + "°" : snapPt.tipo === "division" ? "1/" + snapOpt().divisiones : ({rejilla: "Grid", gravedad: "Centroid", extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
+  if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(snapPt.tipo === "angulo" ? snapPt.ang + "°" : snapPt.tipo === "division" ? "1/" + snapOpt().divisiones : ({rejilla: "Grid", gravedad: "Centroid", extremo: "End Point", inicio: "Start Point · close", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
   if (cajaSel) { ctx.strokeStyle = "rgb(0,64,255)"; ctx.setLineDash([4, 3]); ctx.lineWidth = 1; const [p, q] = cajaSel; ctx.strokeRect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1])); ctx.setLineDash([]); }
   info();
 }
@@ -452,6 +452,7 @@ function puntosClave(o) {
   for (const t of recorrido(o).T) {
     if (t.l) out.push({p: [(t.l[0][0] + t.l[1][0]) / 2, (t.l[0][1] + t.l[1][1]) / 2], tipo: "medio"});
     else if (t.a && Math.abs(t.a.ba) < 359.9) { const g = rad(t.a.a0 + t.a.ba / 2); out.push({p: [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)], tipo: "medio"}); }
+    else if (t.b) out.push({p: ptBez(t.b, 0.5), tipo: "medio"});
   }
   if (o.t === "circulo" || o.t === "arco") out.push({p: o.c, tipo: "centro"});
   if (o.t === "circulo") for (const a of [0, 90, 180, 270]) out.push({p: [o.c[0] + o.r * Math.cos(rad(a)), o.c[1] + o.r * Math.sin(rad(a))], tipo: "cuadrante"});
@@ -532,9 +533,54 @@ function pintaBasic() {
 function ponHerr(h) {
   if (h === "viewport" && vista.tipo !== "hoja") { toast("Viewports go on a sheet layer: pick one in «View» or create one in Navigation › Sheet Layers"); return; }
   if (h === "extrusion") { extruirSeleccion(); return; }
-  herr = h; pts = []; tmp = null; cadena = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; if ($("datos")) $("datos").hidden = true;
+  herr = h; pts = []; tmp = null; cadena = null; arcoM = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; if ($("datos")) $("datos").hidden = true;
   document.querySelectorAll("[data-h]").forEach(b => b.setAttribute("aria-pressed", b.dataset.h === h));
   pintaModo(); ayuda(); pedir();
+}
+/* modos de la herramienta Polyline, como en Vectorworks (la U pasa al siguiente) */
+const MODOS_POLI = [
+  ["esquina", "Corner Vertex Mode", '<path d="M3 18L9 6l6 12 6-12"/><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="18" r="1.4"/>'],
+  ["bezier", "Bezier Vertex Mode", '<path d="M3 19C7 4 17 4 21 19"/><path d="M3 19L12 5l9 14" stroke-dasharray="1.5 1.5"/><circle cx="12" cy="5" r="1.4"/>'],
+  ["cubica", "Cubic Vertex Mode", '<path d="M3 17c3-9 6-9 9 0s6 9 9 0"/><circle cx="7.5" cy="10.3" r="1.4"/><circle cx="16.5" cy="17.7" r="1.4"/>'],
+  ["tangente", "Tangent Arc Mode", '<path d="M3 18h8a7 7 0 007-7V5"/><circle cx="11" cy="18" r="1.4"/>'],
+  ["puntoarco", "Point on Arc Mode", '<path d="M4 18A9 9 0 0120 18"/><circle cx="4" cy="18" r="1.4"/><circle cx="12" cy="9" r="1.4"/><circle cx="20" cy="18" r="1.4"/>'],
+  ["arcov", "Arc Vertex Mode", '<path d="M3 19V12a7 7 0 017-7h11"/><path d="M3 5h0" /><path d="M3 12V5h7" stroke-dasharray="1.5 1.5"/>'],
+];
+const modoPoli = () => herr === "polilinea" ? (opt.modoPoli || "esquina") : "esquina";
+let arcoM = null;                                   // Point on Arc: el punto intermedio ya marcado
+// vértices de un arco de circunferencia (centro c, radio r, desde a0 barriendo ba grados) como vértices de arco + esquinas
+function verticesArco(c, r, a0, ba) {
+  const m = Math.max(1, Math.ceil(Math.abs(ba) / 90 - 1e-9)), st = ba / m, out = [];
+  for (let k = 0; k < m; k++) {
+    const am = rad(a0 + st * (k + 0.5)), d = r / Math.cos(rad(st / 2)), e = rad(a0 + st * (k + 1));
+    out.push([c[0] + d * Math.cos(am), c[1] + d * Math.sin(am), "arco", r3(r)], [c[0] + r * Math.cos(e), c[1] + r * Math.sin(e)]);
+  }
+  return out;
+}
+// lo que añade a la polilínea en curso un clic en p, según el modo
+function verticesPoli(p) {
+  const md = modoPoli(), A = pts[pts.length - 1], q = [p[0], p[1]];
+  if (!A || md === "esquina") return [q];
+  if (md === "bezier" || md === "cubica") return [[p[0], p[1], md]];
+  if (md === "arcov") return [[p[0], p[1], "arco", opt.radioPoli || 0]];
+  if (md === "tangente") {
+    if (pts.length < 2) return [q];
+    const B0 = pts[pts.length - 2]; let tx = A[0] - B0[0], ty = A[1] - B0[1]; const lt = Math.hypot(tx, ty); if (lt < 1e-9) return [q]; tx /= lt; ty /= lt;
+    const cx = p[0] - A[0], cy = p[1] - A[1], L = Math.hypot(cx, cy); if (L < 1e-9) return [q];
+    const phi = Math.atan2(tx * cy - ty * cx, tx * cx + ty * cy); if (Math.abs(phi) < 1e-4) return [q];
+    const r = L / (2 * Math.abs(Math.sin(phi))), s = Math.sign(phi), c = [A[0] - s * ty * r, A[1] + s * tx * r];
+    return verticesArco(c, r, grad(Math.atan2(A[1] - c[1], A[0] - c[0])), grad(2 * phi)).map((v, i, l) => i === l.length - 1 ? q : v);
+  }
+  if (md === "puntoarco") {
+    if (!arcoM) return [q];
+    const M2 = arcoM, ax = A[0], ay = A[1], bx = M2[0], by = M2[1], cx = p[0], cy = p[1], d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-9) return [q];
+    const ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d, uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
+    const c = [ux, uy], r = dist(c, A), a0 = grad(Math.atan2(ay - uy, ax - ux)), ccw = q2 => ((grad(Math.atan2(q2[1] - uy, q2[0] - ux)) - a0) % 360 + 360) % 360;
+    const aB = ccw(p), aM = ccw(M2), ba = aM < aB ? aB : aB - 360;
+    return verticesArco(c, r, a0, ba).map((v, i, l) => i === l.length - 1 ? q : v);
+  }
+  return [q];
 }
 function pintaModo() {
   const m = $("modo"); let h = "";
@@ -542,13 +588,17 @@ function pintaModo() {
   if (herr === "rectr") h = 'Radius <input id="oRadio" value="' + opt.radio + '">';
   if (herr === "desfase") h = 'Offset <input id="oDesfase" value="' + opt.desfase + '">';
   if (herr === "espejo" || herr === "rotar") h = '<label><input type="checkbox" id="oDup"' + (opt.duplicar ? " checked" : "") + '> Duplicate</label>';
+  if (herr === "polilinea") h = '<span class="mbs">' + MODOS_POLI.map(([k, t, svg]) => '<button class="mb" data-mp="' + k + '" title="' + t + ' (U: next mode)" aria-pressed="' + (modoPoli() === k) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("") + '</span>' +
+    (modoPoli() === "arcov" ? ' Radius <input id="oRadioPoli" value="' + nfmt(opt.radioPoli || 0) + '" title="0 = as large as possible">' : "");
   m.innerHTML = h;
+  m.querySelectorAll("[data-mp]").forEach(b => b.onclick = () => { opt.modoPoli = b.dataset.mp; guardaOpt(); arcoM = null; pintaModo(); actualizaTmp(); });
+  if ($("oRadioPoli")) $("oRadioPoli").onchange = () => { const v = pnum($("oRadioPoli").value); if (isFinite(v) && v >= 0) { opt.radioPoli = v; guardaOpt(); } };
   const ata = (id, k) => { const i = $(id); if (i) i.onchange = () => { opt[k] = i.type === "checkbox" ? i.checked : parseFloat(i.value.replace(",", ".")) || opt[k]; guardaOpt(); }; };
   ata("oLados", "lados"); ata("oRadio", "radio"); ata("oDesfase", "desfase"); ata("oDup", "duplicar");
 }
 function ayuda() {
   const t = {sel: "Click to select · drag to move · drag a marquee for several · double tap: edit text, group or viewport", mano: "Drag to pan",
-    linea: pts.length ? "Next point (or type length, angle)" : "Start point", polilinea: pts.length ? "Next point · double tap or Enter to finish" : "Start point", poligono: pts.length ? "Next point · double tap or Enter to close" : "Start point",
+    linea: pts.length ? "Next point (or type length, angle)" : "Start point", polilinea: !pts.length ? "Start point" : modoPoli() === "puntoarco" ? (arcoM ? "End of the arc" : "A point on the arc") : modoPoli() === "tangente" && pts.length < 2 ? "Next point (the tangent arc starts on the next segment)" : "Next point · click the start point to close · double tap or Enter to finish", poligono: pts.length ? "Next point · double tap or Enter to close" : "Start point",
     rect: pts.length ? "Opposite corner (or type width;height)" : "First corner", rectr: pts.length ? "Opposite corner" : "First corner", ovalo: pts.length ? "Opposite corner" : "First corner", circulo: pts.length ? "Radius" : "Center", polreg: pts.length ? "A vertex" : "Center",
     arco: ["Center", "Start (radius)", "End"][pts.length] || "", texto: "Click where the text goes", cota: ["First point", "Second point", "Place the dimension line"][pts.length] || "", cotaal: ["First point", "Second point", "Place the dimension line"][pts.length] || "",
     cadena: !cadena ? (pts.length ? "Second point" : "First point") : cadena._situar ? "Place the dimension line" : "More points · double tap or Enter to finish",
@@ -601,6 +651,13 @@ function imanar(p) {
     if (S.distancia) for (const q of divisionesObj(o, S.divisiones)) prueba(q.p, S.divisiones === 2 ? "medio" : "division");
     for (const [a, b] of segmentosObj(o)) if (distSeg(p, a, b) < tol * 3) segs.push([a, b]);
   }
+  // lo que se está dibujando también engancha: su punto de inicio (para cerrar), sus vértices, medios y cruces (como en Vectorworks)
+  if (pts.length && (herr === "polilinea" || herr === "poligono" || herr === "linea" || herr === "cadena")) {
+    const prov = {t: "polilinea", v: pts, cerrada: false};
+    if (S.objeto) pts.forEach((q, i) => { if (i < pts.length - 1 && (!q[2] || q[2] === "cubica" || i === 0)) prueba(q, i === 0 && herr !== "linea" && herr !== "cadena" ? "inicio" : "extremo"); });
+    if (S.distancia && pts.length >= 2) for (const q of divisionesObj(prov, S.divisiones)) prueba(q.p, S.divisiones === 2 ? "medio" : "division");
+    for (const [a, b] of segmentosObj(prov)) if (distSeg(p, a, b) < tol * 3) segs.push([a, b]);
+  }
   if (S.interseccion) for (let i = 0; i < segs.length && i < 200; i++) for (let j = i + 1; j < segs.length && j < 200; j++) { const c = cruce(...segs[i], ...segs[j]); if (c) prueba(c, "cruce"); }
   // con un punto ya puesto: perpendicular y tangente desde él (como los «smart points» de Vectorworks)
   if (pts.length) {
@@ -640,6 +697,7 @@ function divisionesObj(o, n) {
   for (const t of recorrido(o).T) {
     if (t.l) for (let k = 1; k < n; k++) out.push({p: [t.l[0][0] + (t.l[1][0] - t.l[0][0]) * k / n, t.l[0][1] + (t.l[1][1] - t.l[0][1]) * k / n]});
     else if (t.a) for (let k = 1; k < n; k++) { const g = rad(t.a.a0 + t.a.ba * k / n); out.push({p: [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)]}); }
+    else if (t.b) for (let k = 1; k < n; k++) out.push({p: ptBez(t.b, k / n)});
   }
   return out;
 }
@@ -653,7 +711,8 @@ function objTemporal(p) {
   const u = pts[pts.length - 1];
   switch (herr) {
     case "linea": return [nuevoObj({t: "linea", a: u, b: p})];
-    case "polilinea": case "poligono": return [nuevoObj({t: "polilinea", v: pts.concat([p]), cerrada: herr === "poligono"})];
+    case "polilinea": { const prev = [nuevoObj({t: "polilinea", v: pts.concat(verticesPoli(p)), cerrada: false})]; if (modoPoli() === "puntoarco" && arcoM) prev.push({t: "linea", clase: "l-dotted", a: pts[pts.length - 1], b: arcoM}); return prev; }
+    case "poligono": return [nuevoObj({t: "polilinea", v: pts.concat([p]), cerrada: true})];
     case "rect": case "rectr": { const o = nuevoObj({t: "rect", a: [Math.min(pts[0][0], p[0]), Math.min(pts[0][1], p[1])], b: [Math.max(pts[0][0], p[0]), Math.max(pts[0][1], p[1])]}); if (herr === "rectr") o.r = opt.radio; return [o]; }
     case "ovalo": return [nuevoObj({t: "ovalo", c: [(pts[0][0] + p[0]) / 2, (pts[0][1] + p[1]) / 2], rx: Math.abs(p[0] - pts[0][0]) / 2, ry: Math.abs(p[1] - pts[0][1]) / 2, giro: 0})];
     case "circulo": return [nuevoObj({t: "circulo", c: pts[0], r: dist(pts[0], p)})];
@@ -759,7 +818,8 @@ function aplicaDatos(boton) {
 function cancelaAccion(aSeleccion) {
   if (calib) { calib = null; }
   else if (colocar) { colocar = null; ponHerr("sel"); }
-  else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; trazo = null; if (aSeleccion) ponHerr("sel"); }
+  else if (herr === "polilinea" && arcoM) { arcoM = null; }
+  else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; trazo = null; arcoM = null; if (aSeleccion) ponHerr("sel"); }
   else if (herr !== "sel") ponHerr("sel");
   else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear();
   datos.fijos = {}; datos.campos = []; datos.clave = ""; cierraMenus(); pintaPaletas(); pintaDatos(); ayuda(); pedir();
@@ -777,6 +837,14 @@ async function clic(p, ev) {
   if (herr === "cuentagotas") { const o = tocaObj(p, true); if (!o) return; const at = {clase: o.clase}; for (const k of ["lw", "linea", "pluma", "relleno"]) at[k] = o[k]; if (selec.size) { marca(); for (const s of selec) { if (s.recorte) continue; s.clase = at.clase; for (const k of ["lw", "linea", "pluma", "relleno"]) { if (at[k] === undefined) delete s[k]; else s[k] = clon(at[k]); } } cambiado(); toast("Attributes applied to the selection"); } else { defAtr = {}; for (const k of ["lw", "linea", "pluma", "relleno"]) if (at[k] !== undefined) defAtr[k] = clon(at[k]); $("selClase").value = at.clase; pintaPaletas(); toast("New objects will use that class and attributes"); } return; }
   if (herr === "recortar") { recortarEn(p); return; }
   if (herr === "desfase") { if (!pts.length) { const o = tocaObj(p, true); if (!o || !["linea", "polilinea", "rect"].includes(o.t)) { toast("Click a line, polyline or rectangle"); return; } desfObj = o; pts.push(p); ayuda(); return; } desfaseHacia(desfObj, p); pts = []; ayuda(); return; }
+  if (herr === "polilinea" || herr === "poligono") {
+    // como en Vectorworks: un clic en el punto de inicio cierra la polilínea
+    const cierra = pts.length >= 2 && dist(p, pts[0]) <= 3 / escPx();
+    if (herr === "polilinea" && modoPoli() === "puntoarco" && pts.length && !arcoM && !cierra) { arcoM = [p[0], p[1]]; ayuda(); return; }
+    const nuevos = herr === "polilinea" ? verticesPoli(cierra ? pts[0] : p) : [[p[0], p[1]]]; arcoM = null;
+    if (cierra) { nuevos.pop(); pts.push(...nuevos); if (pts.length >= 3 || pts.some(v => v[2])) { marca(); añade(nuevoObj({t: "polilinea", v: pts.slice(), cerrada: true})); cambiado(); } pts = []; tmp = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; pintaDatos(); ayuda(); pedir(); return; }
+    pts.push(...nuevos); ayuda(); return;
+  }
   const listo = {linea: 2, rect: 2, rectr: 2, ovalo: 2, circulo: 2, polreg: 2, arco: 3, cota: 3, cotaal: 3, viewport: 2, espejo: 2, rotar: 3}[herr];
   const objs = listo && pts.length + 1 >= listo ? objTemporal(p) : null;
   pts.push(p);
@@ -792,7 +860,7 @@ let desfObj = null;
 function termina() {
   if ((herr === "polilinea" && pts.length >= 2) || (herr === "poligono" && pts.length >= 3)) { marca(); añade(nuevoObj({t: "polilinea", v: pts.slice(), cerrada: herr === "poligono"})); cambiado(); }
   if (herr === "cadena" && cadena && cadena.pts.length >= 2) { marca(); delete cadena._situar; añade(cadena); cambiado(); }
-  pts = []; tmp = null; cadena = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; pintaDatos(); ayuda(); pedir();
+  pts = []; tmp = null; cadena = null; arcoM = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; pintaDatos(); ayuda(); pedir();
 }
 function clicCadena(p) {
   if (!cadena) { pts.push(p); if (pts.length < 2) return; cadena = nuevoObj({t: "cadena", clase: "Dimension", pts: pts.slice(), d: 0, orient: Math.abs(pts[1][0] - pts[0][0]) >= Math.abs(pts[1][1] - pts[0][1]) ? "h" : "v", pt: 6, _situar: true}); tmp = [cadena]; return; }
@@ -809,7 +877,7 @@ function aplicaTransfSel(m, duplicar) {
 // primitivas de un recorrido: {l:[a,b]} o {a:{c,r,a0,ba}} (ba con signo, grados)
 function primDe(o) {
   if (o.t === "ovalo") { const p = ptsOvalo(o, 96); return {P: p.map((q, i) => ({l: [q, p[(i + 1) % p.length]]})), cerrado: true}; }
-  const {T, cerrado} = recorrido(o); return {P: T.filter(t => t.l || t.a).map(t => t.l ? {l: [t.l[0].slice(), t.l[1].slice()]} : {a: Object.assign({}, t.a)}), cerrado};
+  const {T, cerrado} = recorrido(o); return {P: T.flatMap(t => t.l ? [{l: [t.l[0].slice(), t.l[1].slice()]}] : t.a ? [{a: Object.assign({}, t.a)}] : t.b ? ptsBez(t.b, 24).slice(1).map((q, i, A) => ({l: [i ? A[i - 1] : t.b[0].slice(), q]})) : []), cerrado};
 }
 function enPrim(pr, t) { if (pr.l) return [pr.l[0][0] + (pr.l[1][0] - pr.l[0][0]) * t, pr.l[0][1] + (pr.l[1][1] - pr.l[0][1]) * t]; const a = rad(pr.a.a0 + pr.a.ba * t); return [pr.a.c[0] + pr.a.r * Math.cos(a), pr.a.c[1] + pr.a.r * Math.sin(a)]; }
 function tEnArco(A, p) { const ang = grad(Math.atan2(p[1] - A.c[1], p[0] - A.c[0])); if (Math.abs(A.ba) >= 360 - 1e-9) return (((ang - A.a0) % 360 + 360) % 360) / 360 * Math.sign(A.ba || 1) * (A.ba < 0 ? -1 : 1) || (((ang - A.a0) % 360 + 360) % 360) / 360; return A.ba >= 0 ? (((ang - A.a0) % 360 + 360) % 360) / A.ba : (((A.a0 - ang) % 360 + 360) % 360) / -A.ba; }
@@ -1061,7 +1129,7 @@ function bloquear(b) { if (!sel().length) return; marca(); for (const o of sel()
 function convertirPoli() { const s = sel().filter(o => ["linea", "rect", "circulo", "ovalo", "arco"].includes(o.t)); if (!s.length) { toast("Select lines, rectangles, circles, ovals or arcs"); return; } marca(); const l = listaEdit(); for (const o of s) { const p = aPolilinea(o); const n = Object.assign({}, p, {id: o.id, clase: o.clase}); for (const k of ["lw", "linea", "pluma", "relleno", "bloq"]) if (o[k] !== undefined) n[k] = o[k]; l[l.indexOf(o)] = n; selec.delete(o); selec.add(n); } cambiado(); }
 function descomponer() {
   const s = sel().filter(o => ["polilinea", "rect"].includes(o.t)); if (!s.length) { toast("Select polylines or rectangles"); return; } marca(); const l = listaEdit();
-  for (const o of s) { const segs = (o.t === "rect" ? recorrido(o).T : recorrido(o).T); const nuevos = []; for (const t of segs) { const b = {clase: o.clase, id: nid()}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) b[k] = o[k]; if (t.l) nuevos.push(Object.assign(b, {t: "linea", a: t.l[0].slice(), b: t.l[1].slice()})); else if (t.a) nuevos.push(Object.assign(b, {t: "arco", c: t.a.c.slice(), r: t.a.r, ini: t.a.ba < 0 ? t.a.a0 + t.a.ba : t.a.a0, barrido: Math.abs(t.a.ba)})); } l.splice(l.indexOf(o), 1, ...nuevos); selec.delete(o); nuevos.forEach(n => selec.add(n)); }
+  for (const o of s) { const segs = (o.t === "rect" ? recorrido(o).T : recorrido(o).T); const nuevos = []; for (const t of segs) { const b = {clase: o.clase, id: nid()}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) b[k] = o[k]; if (t.l) nuevos.push(Object.assign(b, {t: "linea", a: t.l[0].slice(), b: t.l[1].slice()})); else if (t.a) nuevos.push(Object.assign(b, {t: "arco", c: t.a.c.slice(), r: t.a.r, ini: t.a.ba < 0 ? t.a.a0 + t.a.ba : t.a.a0, barrido: Math.abs(t.a.ba)})); else if (t.b) nuevos.push(Object.assign(b, {t: "polilinea", cerrada: false, v: [t.b[0].slice(), [t.b[1][0], t.b[1][1], "bezier"], [t.b[2][0], t.b[2][1], "bezier"], t.b[3].slice()]})); } l.splice(l.indexOf(o), 1, ...nuevos); selec.delete(o); nuevos.forEach(n => selec.add(n)); }
   cambiado();
 }
 function componer() {
@@ -1098,7 +1166,7 @@ function extruirSeleccion() {
   if (!s.length) { toast("Select closed shapes (rectangle, polygon, circle) and then Extrude"); return; }
   pideNum("Create Extrude", [["h", "Extrusion (mm)", opt.altura], ["z", "Bottom Z (mm)", 0]]).then(r => {
     if (!r) return; opt.altura = r.h; guardaOpt(); marca(); const l = listaEdit();
-    for (const o of s) { const v = (o.t === "polilinea" && !o.v.some(q => q[2] === "arco")) ? o.v.map(q => [q[0], q[1]]) : poliAprox(o).slice(0, o.t === "rect" ? 4 : undefined); const n = {id: nid(), t: "extrusion", clase: o.clase, v: dedup(v), z0: r.z, h: r.h}; for (const k of ["lw", "linea", "pluma", "relleno", "nombre"]) if (o[k] !== undefined) n[k] = o[k]; l[l.indexOf(o)] = n; selec.delete(o); selec.add(n); }
+    for (const o of s) { const v = (o.t === "polilinea" && !o.v.some(q => q[2])) ? o.v.map(q => [q[0], q[1]]) : poliAprox(o).slice(0, o.t === "rect" ? 4 : undefined); const n = {id: nid(), t: "extrusion", clase: o.clase, v: dedup(v), z0: r.z, h: r.h}; for (const k of ["lw", "linea", "pluma", "relleno", "nombre"]) if (o[k] !== undefined) n[k] = o[k]; l[l.indexOf(o)] = n; selec.delete(o); selec.add(n); }
     cambiado(); toast("Extrude created: View › Right Isometric to see it in 3D");
   });
 }
@@ -1187,7 +1255,7 @@ function rasterizaHoja(pdf, h, Q, e, ox, oy, ppp, op) {
 /* ---- Add / Clip / Intersect Surface (2D): booleanas de polígonos; los arcos se aproximan como hace Vectorworks al recortar */
 function anillo(o) {
   const P = [], pon = q => { const u = P[P.length - 1]; if (!u || Math.hypot(u[0] - q[0], u[1] - q[1]) > 1e-6) P.push([q[0], q[1]]); };
-  for (const t of recorrido(o).T) { if (t.l) { pon(t.l[0]); pon(t.l[1]); } else if (t.a) ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba, Math.max(4, Math.ceil(Math.abs(t.a.ba) / 2))).forEach(pon); else if (t.e) ptsOvalo(t.e, 180).forEach(pon); }
+  for (const t of recorrido(o).T) { if (t.l) { pon(t.l[0]); pon(t.l[1]); } else if (t.a) ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba, Math.max(4, Math.ceil(Math.abs(t.a.ba) / 2))).forEach(pon); else if (t.b) ptsBez(t.b, 48).forEach(pon); else if (t.e) ptsOvalo(t.e, 180).forEach(pon); }
   if (P.length > 2 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-6) P.pop();
   return P;
 }
@@ -1277,6 +1345,7 @@ addEventListener("keydown", ev => {
     return;
   }
   if (ev.target.id === "num") return;
+  if (k === "u" && herr === "polilinea" && !ev.altKey) { const i = MODOS_POLI.findIndex(m => m[0] === modoPoli()); opt.modoPoli = MODOS_POLI[(i + 1) % MODOS_POLI.length][0]; guardaOpt(); arcoM = null; pintaModo(); actualizaTmp(); return; }
   const h = {v: "sel", l: "linea", p: "polilinea", r: "rect", c: "circulo", t: "texto", d: "cota", h: "mano"}[k]; if (h && !ev.altKey) ponHerr(h);
 });
 addEventListener("keyup", ev => { if (ev.key === " ") espacio = false; if (ev.key === "Shift") { orto = $("bOrto").dataset.fijo === "1"; $("bOrto").classList.toggle("on", orto); } });
@@ -1408,7 +1477,7 @@ function resumenTipos(lista) { const n = {}; for (const o of lista) n[o.t] = (n[
 // longitud y área (mm, mm²) de lo que dibuja el objeto
 function longitudObj(o) {
   let L = 0;
-  for (const t of recorrido(o).T) { if (t.l) L += dist(t.l[0], t.l[1]); else if (t.a) L += t.a.r * Math.abs(rad(t.a.ba)); else if (t.e) { const a = t.e.rx, b = t.e.ry, h = ((a - b) / (a + b)) ** 2; L += Math.PI * (a + b) * (1 + 3 * h / (10 + Math.sqrt(4 - 3 * h))); } }
+  for (const t of recorrido(o).T) { if (t.l) L += dist(t.l[0], t.l[1]); else if (t.a) L += t.a.r * Math.abs(rad(t.a.ba)); else if (t.b) L += largoBez(t.b); else if (t.e) { const a = t.e.rx, b = t.e.ry, h = ((a - b) / (a + b)) ** 2; L += Math.PI * (a + b) * (1 + 3 * h / (10 + Math.sqrt(4 - 3 * h))); } }
   return L;
 }
 function areaObj(o) {
@@ -1417,7 +1486,7 @@ function areaObj(o) {
   if (o.t === "rect") { const w = Math.abs(o.b[0] - o.a[0]), h = Math.abs(o.b[1] - o.a[1]), r = Math.min(o.r || 0, w / 2, h / 2); return w * h - (4 - Math.PI) * r * r; }
   const {T, cerrado} = recorrido(o); if (!cerrado) return null;
   const P = [];
-  for (const t of T) { if (t.l) { if (!P.length) P.push(t.l[0]); P.push(t.l[1]); } else if (t.a) { const q = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba, Math.max(8, Math.ceil(Math.abs(t.a.ba) * 2))); if (P.length) q.shift(); P.push(...q); } }
+  for (const t of T) { if (t.l) { if (!P.length) P.push(t.l[0]); P.push(t.l[1]); } else if (t.a) { const q = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba, Math.max(8, Math.ceil(Math.abs(t.a.ba) * 2))); if (P.length) q.shift(); P.push(...q); } else if (t.b) { const q = ptsBez(t.b, 48); if (P.length) q.shift(); P.push(...q); } }
   let A = 0; for (let i = 0; i < P.length; i++) { const p1 = P[i], p2 = P[(i + 1) % P.length]; A += p1[0] * p2[1] - p2[0] * p1[1]; }
   return Math.abs(A) / 2;
 }
@@ -1462,7 +1531,7 @@ function pintaInfo() {
       if (o.t === "polilinea") h += fila("Closed", ['<label><input type="checkbox" data-k="cerrada"' + (o.cerrada ? " checked" : "") + '></label>']);
       h += '<div class="vert"><button class="btn" data-v="-1">◀</button><span>Vertex ' + (vSel + 1) + ' / ' + n + '</span><button class="btn" data-v="1">▶</button></div>' +
         fila("X · Y", [inp("vx", v[0]), inp("vy", v[1])]) +
-        (o.t === "polilinea" ? fila("Vertex Type", ['<select data-k="vtipo"><option value="esq"' + (arco ? "" : " selected") + '>Corner</option><option value="arco"' + (arco ? " selected" : "") + '>Arc</option></select>']) + (arco ? fila("Radius", [inp("vr", +v[3] || 0)]) : "") : "") +
+        (o.t === "polilinea" ? fila("Vertex Type", ['<select data-k="vtipo">' + [["esq", "Corner"], ["bezier", "Bezier"], ["cubica", "Cubic"], ["arco", "Arc"]].map(([k, t]) => '<option value="' + k + '"' + ((v[2] || "esq") === k ? " selected" : "") + '>' + t + '</option>').join("") + '</select>']) + (arco ? fila("Radius", [inp("vr", +v[3] || 0)]) : "") : "") +
         '<div class="botones"><button class="btn" id="bVIns">Insert Vertex</button><button class="btn" id="bVDel"' + (n <= 2 ? " disabled" : "") + '>Delete Vertex</button></div>';
       if (o.t === "extrusion") h += fila("Bottom · Height", [inp("z0", o.z0 || 0), inp("eh", o.h)]);
       const A = o.t === "extrusion" || o.cerrada ? areaObj(Object.assign({}, o, {t: "polilinea", cerrada: true})) : null;
@@ -1527,7 +1596,7 @@ function cambiaInfo(k, v, s, g) {
     case "ow": if (n > 0) o.rx = n / 2; break; case "oh": if (n > 0) o.ry = n / 2; break; case "ogiro": o.giro = n % 360; break;
     case "ini": o.ini = n; break; case "bar": o.barrido = n; break; case "cerrada": o.cerrada = v; break;
     case "vx": o.v[vSel][0] = n; break; case "vy": o.v[vSel][1] = n; break;
-    case "vtipo": { const q = o.v[vSel]; o.v[vSel] = v === "arco" ? [q[0], q[1], "arco", +q[3] || Math.max(1, Math.round(Math.min(dist(q, o.v[(vSel + o.v.length - 1) % o.v.length]), dist(q, o.v[(vSel + 1) % o.v.length])) / 4))] : [q[0], q[1]]; break; }
+    case "vtipo": { const q = o.v[vSel]; o.v[vSel] = v === "arco" ? [q[0], q[1], "arco", q[2] === "arco" ? +q[3] || 0 : 0] : v === "bezier" || v === "cubica" ? [q[0], q[1], v] : [q[0], q[1]]; break; }
     case "vr": if (o.v[vSel][2] === "arco") o.v[vSel][3] = Math.max(0, n); break;
     case "z0": o.z0 = n; break; case "eh": o.h = n; break;
     case "tx": o.p[0] = n; break; case "ty": o.p[1] = n; break; case "txt": o.txt = v; break; case "pt": o.pt = n; break; case "tgiro": o.giro = n; break;

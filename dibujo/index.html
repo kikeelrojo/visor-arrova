@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Dibujo arrova">
 <meta name="theme-color" content="#ffffff">
-<link rel="stylesheet" href="estilo.css?v=202612141056">
+<link rel="stylesheet" href="estilo.css?v=202612141224">
 <script src="../lib/jspdf.umd.min.js"></script>
 </head>
 <body>
@@ -40,6 +40,7 @@
     <span class="sep"></span>
     <button class="btn ico" id="bDeshacer" title="Undo ⌘Z">↶</button>
     <button class="btn ico" id="bRehacer" title="Redo ⇧⌘Z">↷</button>
+    <span id="modo" class="modo"></span>
     <span class="grupoEd" id="grupoEd" hidden>Editing group · <button class="btn" id="bSalirGrupo">Exit Group</button></span>
     <span class="grupoEd" id="anotEd" hidden>Annotations of <b id="anotNom"></b> · <button class="btn" id="bSalirAnot">Exit Viewport</button></span>
     <span class="grupoEd" id="axoEd" hidden><select id="selVista3d"><option>Top/Plan</option><option>Top</option><option>Bottom</option><option>Front</option><option>Back</option><option>Left</option><option>Right</option><option>Right Isometric</option><option>Left Isometric</option><option>Right Rear Isometric</option><option>Left Rear Isometric</option></select> <span class="gris">drag to orbit</span> <button class="btn" id="bVista2d">Convert Copy to Lines</button> <button class="btn" id="bSalirAxo">Top/Plan</button></span>
@@ -58,17 +59,16 @@
   </div>
   <div class="pie">
     <input id="num" placeholder="Length, angle" autocomplete="off" inputmode="decimal" hidden>
-    <span id="modo" class="modo"></span>
     <span id="ayuda"></span>
     <span class="info" id="info"></span>
     <span class="snaps" id="snaps" title="Snapping"></span>
   </div>
 </div>
 <div id="desplegable" class="desplegable" hidden></div>
-<script src="nucleo.js?v=202612141056"></script>
-<script src="app.js?v=202612141056"></script>
-<script src="lib2d.js?v=202612141056"></script>
-<script src="lib3d.js?v=202612141056"></script>
-<script src="tresd.js?v=202612141056"></script>
+<script src="nucleo.js?v=202612141224"></script>
+<script src="app.js?v=202612141224"></script>
+<script src="lib2d.js?v=202612141224"></script>
+<script src="lib3d.js?v=202612141224"></script>
+<script src="tresd.js?v=202612141224"></script>
 </body>
 </html>

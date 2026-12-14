@@ -279,6 +279,10 @@ class Conv:
                 p = T(v)
                 if len(v) >= 4 and v[2] == "arco":
                     vs.ArcTo(p[0], p[1], float(v[3]) * k_long(T))
+                elif len(v) >= 3 and v[2] == "bezier":
+                    vs.CurveTo(p[0], p[1])
+                elif len(v) >= 3 and v[2] == "cubica":
+                    vs.CubicTo(p[0], p[1])
                 else:
                     vs.AddPoint(p[0], p[1])
             vs.EndPoly()

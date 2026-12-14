@@ -22,13 +22,14 @@ const papelDe = h => (h && h.papel) || (D && D.papel) || [841, 594];
 
 /* ======================================================================== geometría de objetos */
 // Vértices de polilínea: [x, y] (esquina) o [x, y, "arco", r] (como ArcTo de Vectorworks: el vértice es el punto de control).
-function filete(A, P, B, r) {
+function filete(A, P, B, r, dmax) {
   const u1 = [A[0] - P[0], A[1] - P[1]], u2 = [B[0] - P[0], B[1] - P[1]], l1 = Math.hypot(...u1), l2 = Math.hypot(...u2);
   if (l1 < 1e-9 || l2 < 1e-9 || !(r > 0)) return null;
+  if (dmax === undefined) dmax = Math.min(l1, l2);
   u1[0] /= l1; u1[1] /= l1; u2[0] /= l2; u2[1] /= l2;
   const cos = u1[0] * u2[0] + u1[1] * u2[1], th = Math.acos(Math.max(-1, Math.min(1, cos)));
   if (th < 1e-6 || Math.PI - th < 1e-6) return null;
-  let d = r / Math.tan(th / 2); d = Math.min(d, l1, l2); const rr = d * Math.tan(th / 2);
+  let d = r / Math.tan(th / 2); d = Math.min(d, dmax); const rr = d * Math.tan(th / 2);
   const t1 = [P[0] + u1[0] * d, P[1] + u1[1] * d], t2 = [P[0] + u2[0] * d, P[1] + u2[1] * d];
   const bis = [u1[0] + u2[0], u1[1] + u2[1]], lb = Math.hypot(...bis), h = rr / Math.sin(th / 2);
   const c = [P[0] + bis[0] / lb * h, P[1] + bis[1] / lb * h];
@@ -48,27 +49,59 @@ function recorrido(o) {
     case "circulo": return {T: [{a: {c: o.c, r: o.r, a0: 0, ba: 360}}], cerrado: true};
     case "arco": return {T: [{a: {c: o.c, r: o.r, a0: o.ini, ba: o.barrido}}], cerrado: false};
     case "ovalo": return {T: [{e: o}], cerrado: true};
-    case "polilinea": {
-      const v = o.v, n = v.length, cerr = !!o.cerrada; if (n < 2) return {T: [], cerrado: cerr};
-      // puntos de entrada/salida de cada vértice
-      const sal = [], ent = [], arcos = [];
-      for (let i = 0; i < n; i++) {
-        const P = v[i];
-        if (P[2] === "arco" && (cerr || (i > 0 && i < n - 1))) {
-          const A = v[(i - 1 + n) % n], B = v[(i + 1) % n], f = filete(A, P, B, +P[3]);
-          if (f) { ent[i] = f.t1; sal[i] = f.t2; arcos[i] = f; continue; }
-        }
-        ent[i] = sal[i] = [P[0], P[1]];
-      }
-      for (let i = 0; i < n; i++) {
-        if (arcos[i]) T.push({a: {c: arcos[i].c, r: arcos[i].r, a0: arcos[i].a0, ba: arcos[i].ba}});
-        if (i < n - 1 || cerr) { const j = (i + 1) % n; T.push({l: [sal[i], ent[j]]}); }
-      }
-      return {T, cerrado: cerr};
-    }
+    case "polilinea": return recorridoPoli(o.v, !!o.cerrada);
   }
   return {T, cerrado: false};
 }
+/* Polilínea con los tipos de vértice de Vectorworks: esquina [x,y] · arco [x,y,"arco",r] (r 0 = lo mayor posible)
+   · bézier [x,y,"bezier"] (punto de control: B-spline cuadrática, pasa por los puntos medios entre controles seguidos)
+   · cúbico [x,y,"cubica"] (la curva pasa por el vértice: spline cúbica). Tramos: {l}, {a} o {b:[P0,C1,C2,P3]} */
+function tipoV(v, i, n, cerr) { if (!cerr && (i === 0 || i === n - 1)) return "c"; const t = v[i][2]; return t === "arco" ? "a" : t === "bezier" ? "b" : t === "cubica" ? "s" : "c"; }
+function recorridoPoli(v, cerr) {
+  const n = v.length, T = []; if (n < 2) return {T, cerrado: cerr};
+  const tp = v.map((_, i) => tipoV(v, i, n, cerr)), P = i => [v[(i + n) % n][0], v[(i + n) % n][1]];
+  const ent = [], sal = [], arcos = [];
+  for (let i = 0; i < n; i++) {
+    ent[i] = sal[i] = P(i);
+    if (tp[i] !== "a") continue;
+    const A = P(i - 1), B = P(i + 1), l1 = dist(A, P(i)), l2 = dist(B, P(i));
+    let r = +v[i][3];
+    const lim1 = tp[(i - 1 + n) % n] === "a" ? l1 / 2 : l1, lim2 = tp[(i + 1) % n] === "a" ? l2 / 2 : l2;
+    const f = filete(A, P(i), B, r > 0 ? r : Infinity, Math.min(lim1, lim2));
+    if (f) { ent[i] = f.t1; sal[i] = f.t2; arcos[i] = f; }
+  }
+  const anclas = []; for (let i = 0; i < n; i++) if (tp[i] !== "b") anclas.push(i);
+  const quad = (S, C, E) => T.push({b: [S, [S[0] + 2 / 3 * (C[0] - S[0]), S[1] + 2 / 3 * (C[1] - S[1])], [E[0] + 2 / 3 * (C[0] - E[0]), E[1] + 2 / 3 * (C[1] - E[1])], E]});
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  if (!anclas.length) {                                   // cerrada y todo bézier: B-spline cuadrática cerrada
+    for (let i = 0; i < n; i++) quad(mid(P(i - 1), P(i)), P(i), mid(P(i), P(i + 1)));
+    return {T, cerrado: true};
+  }
+  const tramos = cerr ? anclas.length : anclas.length - 1;
+  for (let k = 0; k < tramos; k++) {
+    const i = anclas[k], j = anclas[(k + 1) % anclas.length];
+    if (arcos[i]) T.push({a: {c: arcos[i].c, r: arcos[i].r, a0: arcos[i].a0, ba: arcos[i].ba}});
+    const ctl = []; for (let m = (i + 1) % n; m !== j; m = (m + 1) % n) ctl.push(P(m));
+    const S = sal[i], E = ent[j];
+    if (ctl.length) {
+      let a = S; for (let q = 0; q < ctl.length; q++) { const b = q === ctl.length - 1 ? E : mid(ctl[q], ctl[q + 1]); quad(a, ctl[q], b); a = b; }
+    } else if (tp[i] === "s" || tp[j] === "s") {
+      // spline cúbica (Catmull-Rom) por los vértices; en una esquina la tangente apunta al tramo
+      const ia = anclas[(k - 1 + anclas.length) % anclas.length], jb = anclas[(k + 2) % anclas.length];
+      const hayA = cerr || k > 0, hayB = cerr || k + 2 < anclas.length;
+      const A0 = tp[i] === "s" && hayA ? (arcos[ia] ? sal[ia] : P(ia)) : [2 * S[0] - E[0], 2 * S[1] - E[1]];
+      const B0 = tp[j] === "s" && hayB ? (arcos[jb] ? ent[jb] : P(jb)) : [2 * E[0] - S[0], 2 * E[1] - S[1]];
+      const ti = tp[i] === "s" ? [(E[0] - A0[0]) / 6, (E[1] - A0[1]) / 6] : [(E[0] - S[0]) / 3, (E[1] - S[1]) / 3];
+      const tj = tp[j] === "s" ? [(B0[0] - S[0]) / 6, (B0[1] - S[1]) / 6] : [(E[0] - S[0]) / 3, (E[1] - S[1]) / 3];
+      T.push({b: [S, [S[0] + ti[0], S[1] + ti[1]], [E[0] - tj[0], E[1] - tj[1]], E]});
+    } else if (dist(S, E) > 1e-9) T.push({l: [S, E]});
+  }
+  if (!cerr && arcos[anclas[anclas.length - 1]]) { const f = arcos[anclas[anclas.length - 1]]; T.push({a: {c: f.c, r: f.r, a0: f.a0, ba: f.ba}}); }
+  return {T, cerrado: cerr};
+}
+function ptBez(b, t) { const u = 1 - t; return [u * u * u * b[0][0] + 3 * u * u * t * b[1][0] + 3 * u * t * t * b[2][0] + t * t * t * b[3][0], u * u * u * b[0][1] + 3 * u * u * t * b[1][1] + 3 * u * t * t * b[2][1] + t * t * t * b[3][1]]; }
+function ptsBez(b, n) { n = n || 24; const out = []; for (let i = 0; i <= n; i++) out.push(ptBez(b, i / n)); return out; }
+function largoBez(b) { const p = ptsBez(b, 32); let L = 0; for (let i = 1; i < p.length; i++) L += dist(p[i - 1], p[i]); return L; }
 function esquinasRect(o) { const g = o.giro || 0; const c = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2], w = Math.abs(o.b[0] - o.a[0]) / 2, h = Math.abs(o.b[1] - o.a[1]) / 2; const R = q => rotP(q, c, g); return [R([c[0] - w, c[1] - h]), R([c[0] + w, c[1] - h]), R([c[0] + w, c[1] + h]), R([c[0] - w, c[1] + h])]; }
 function rectAPoli(o) { const p = esquinasRect(o); return {t: "polilinea", cerrada: true, v: p.map(q => o.r > 0 ? [q[0], q[1], "arco", o.r] : q)}; }
 function rotP(p, c, g) { if (!g) return [p[0], p[1]]; const r = rad(g), co = Math.cos(r), si = Math.sin(r), x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * co - y * si, c[1] + x * si + y * co]; }
@@ -77,7 +110,7 @@ function ptsOvalo(o, n) { n = n || 72; const out = []; for (let i = 0; i < n; i+
 // polígono aproximado (para caja, selección, imán)
 function poliAprox(o) {
   const {T} = recorrido(o), out = [];
-  for (const t of T) { if (t.l) { if (!out.length) out.push(t.l[0]); out.push(t.l[1]); } else if (t.a) { const p = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba); if (out.length) p.shift(); out.push(...p); } else if (t.e) out.push(...ptsOvalo(t.e)); }
+  for (const t of T) { if (t.l) { if (!out.length) out.push(t.l[0]); out.push(t.l[1]); } else if (t.a) { const p = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba); if (out.length) p.shift(); out.push(...p); } else if (t.b) { const p = ptsBez(t.b); if (out.length) p.shift(); out.push(...p); } else if (t.e) out.push(...ptsOvalo(t.e)); }
   return out;
 }
 function puntosObj(o) {               // puntos característicos (imán)
@@ -124,6 +157,7 @@ function cajaObj(o) {
   for (const t of recorrido(o).T) {
     if (t.l) P.push(t.l[0], t.l[1]);
     else if (t.a) { const {c, r, a0, ba} = t.a, A = q => [c[0] + r * Math.cos(rad(q)), c[1] + r * Math.sin(rad(q))]; P.push(A(a0), A(a0 + ba)); const lo = Math.min(a0, a0 + ba), hi = Math.max(a0, a0 + ba); for (let q = Math.ceil(lo / 90) * 90; q <= hi; q += 90) P.push(A(q)); }
+    else if (t.b) P.push(...ptsBez(t.b, 32));
     else if (t.e) { const e = t.e, g = rad(e.giro || 0), hx = Math.hypot(e.rx * Math.cos(g), e.ry * Math.sin(g)), hy = Math.hypot(e.rx * Math.sin(g), e.ry * Math.cos(g)); P.push([e.c[0] - hx, e.c[1] - hy], [e.c[0] + hx, e.c[1] + hy]); }
   }
   return P.length ? cajaPts(P) : cajaPts(poliAprox(o));
@@ -292,11 +326,12 @@ function caminoObj(L, o, T) {
   for (const t of tr) {
     if (t.l) { if (primero) L.moveTo(T(t.l[0])); else L.lineTo(T(t.l[0])); L.lineTo(T(t.l[1])); }
     else if (t.a) arcoBez(t.a.c, t.a.r, t.a.a0, t.a.ba, primero);
+    else if (t.b) { if (primero) L.moveTo(T(t.b[0])); else L.lineTo(T(t.b[0])); L.bez(T(t.b[1]), T(t.b[2]), T(t.b[3])); }
     else if (t.e) { const p = ptsOvalo(t.e, 96); L.moveTo(T(p[0])); for (let i = 1; i < p.length; i++) L.lineTo(T(p[i])); }
     primero = false;
   }
   if (cerrado) L.close();
-  if (cerrado && o.huecos) for (const h of o.huecos) { const sub = {t: "polilinea", v: h, cerrada: true}; let pr = true; for (const t of recorrido(sub).T) { if (t.l) { if (pr) L.moveTo(T(t.l[0])); else L.lineTo(T(t.l[0])); L.lineTo(T(t.l[1])); } else if (t.a) arcoBez(t.a.c, t.a.r, t.a.a0, t.a.ba, pr); pr = false; } L.close(); }
+  if (cerrado && o.huecos) for (const h of o.huecos) { const sub = {t: "polilinea", v: h, cerrada: true}; let pr = true; for (const t of recorrido(sub).T) { if (t.l) { if (pr) L.moveTo(T(t.l[0])); else L.lineTo(T(t.l[0])); L.lineTo(T(t.l[1])); } else if (t.a) arcoBez(t.a.c, t.a.r, t.a.a0, t.a.ba, pr); else if (t.b) { if (pr) L.moveTo(T(t.b[0])); else L.lineTo(T(t.b[0])); L.bez(T(t.b[1]), T(t.b[2]), T(t.b[3])); } pr = false; } L.close(); }
   return cerrado;
 }
 function mezcla(c, k) { return c.map(x => Math.round(255 - (255 - x) * k)); }

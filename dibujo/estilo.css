@@ -66,7 +66,13 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 /* pie */
 .pie{display:flex;gap:10px;align-items:center;padding:4px 10px;border-top:.5px solid var(--ink);font-size:10px;min-width:0;height:30px}
 .pie input#num{width:120px;border:.5px solid var(--ink);padding:3px 5px}
-.modo{display:flex;gap:6px;align-items:center}
+.modo{display:flex;gap:6px;align-items:center;font-size:11px}
+.modo:not(:empty){border-left:.5px dotted var(--ink);padding-left:8px;margin-left:2px}
+.modo .mb{width:26px;height:24px;padding:0;display:inline-flex;align-items:center;justify-content:center;border:.5px solid var(--ink);background:var(--paper)}
+.modo .mb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.2}
+.modo .mb[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.modo .mbs{display:inline-flex;gap:0}
+.modo .mbs .mb+.mb{border-left:0}
 .modo input{width:54px;border:.5px solid var(--ink);padding:2px 4px}
 .pie .info{margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* diálogos y avisos */
