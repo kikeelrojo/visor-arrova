@@ -181,12 +181,19 @@ const Tres = (() => {
     if (g2.length) { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(g2, 3)); grupo.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({color: 0xbbbbbb}))); }
     escena.add(grupo); caja = new THREE.Box3().setFromObject(grupo);
   }
-  function abrir() {
+  // vistas estándar de Vectorworks (Z arriba; Front mira hacia +Y). Arrastrar orbita, dos dedos/rueda acerca, como Flyover
+  const DIRS = {"Top": [0, -1e-4, 1], "Bottom": [0, -1e-4, -1], "Front": [0, -1, 0], "Back": [0, 1, 0], "Left": [-1, 0, 0], "Right": [1, 0, 0],
+    "Right Isometric": [1, -1, 1], "Left Isometric": [-1, -1, 1], "Right Rear Isometric": [1, 1, 1], "Left Rear Isometric": [-1, 1, 1]};
+  let vistaAct = "Right Isometric";
+  function abrir(v) {
     if (!solidosVisibles().length) { toast("No solids: select a closed shape and Model › Extrude"); return; }
+    const yaAbierto = abiertoYa;
     prepara(); abiertoYa = true; div.hidden = false; cv.style.visibility = "hidden"; $("axoEd").hidden = false;
-    construye();
-    const c = caja.getCenter(new THREE.Vector3()), s = caja.getSize(new THREE.Vector3()), R = Math.max(s.x, s.y, s.z) || 1000;
-    ctl.target.copy(c); cam.position.set(c.x + R, c.y - R, c.z + R * 0.82); cam.userData.h = R * 1.8; ctl.update(); tam();
+    if (!yaAbierto) construye();
+    vistaAct = DIRS[v] ? v : vistaAct;
+    const c = caja.getCenter(new THREE.Vector3()), s = caja.getSize(new THREE.Vector3()), R = Math.max(s.x, s.y, s.z) || 1000, d = new THREE.Vector3(...DIRS[vistaAct]).normalize();
+    ctl.target.copy(c); cam.position.set(c.x + d.x * R * 2, c.y + d.y * R * 2, c.z + d.z * R * 2); if (!yaAbierto) cam.userData.h = R * 1.8; ctl.update(); tam();
+    if ($("selVista3d")) $("selVista3d").value = vistaAct;
   }
   function cerrar() { if (!abiertoYa) return; abiertoYa = false; div.hidden = true; cv.style.visibility = ""; $("axoEd").hidden = true; pedir(); }
   async function vista2d() {
@@ -223,4 +230,5 @@ const Tres = (() => {
 })();
 window.Tres = Tres;
 $("bSalirAxo").onclick = () => Tres.cerrar();
+$("selVista3d").onchange = e => { if (e.target.value === "Top/Plan") Tres.cerrar(); else Tres.abrir(e.target.value); };
 $("bVista2d").onclick = () => Tres.vista2d();

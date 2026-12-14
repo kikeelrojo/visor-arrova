@@ -319,7 +319,6 @@ function dibujar() {
     pintaHoja(L, h, T, z, {pantalla: true});
   }
   if (tmp) for (const o of tmp) pintaObj(L, o, ptVista, kVista(), escalaAct(), {color: AZUL, sinRelleno: false});
-  if (tmp && pts.length && DIBUJO.includes(herr)) cotaViva();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   pintaAsas();
   if (snapPt) { const p = ptVista(snapPt.p); ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(p[0] - 5, p[1] - 5, 10, 10); ctx.font = "10px Helvetica"; ctx.fillStyle = "rgb(0,64,255)"; ctx.fillText(({extremo: "End Point", centro: "Center", medio: "Midpoint", cruce: "Intersection", sobre: "On Object", perpendicular: "Perpendicular", tangente: "Tangent", prolongacion: "Extension", vertical: "Vertical", horizontal: "Horizontal"})[snapPt.tipo] || snapPt.tipo, p[0] + 8, p[1] - 8); }
@@ -418,7 +417,7 @@ function pintaBasic() {
 function ponHerr(h) {
   if (h === "viewport" && vista.tipo !== "hoja") { toast("Viewports go on a sheet layer: pick one in «View» or create one in Navigation › Sheet Layers"); return; }
   if (h === "extrusion") { extruirSeleccion(); return; }
-  herr = h; pts = []; tmp = null; cadena = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; if ($("datos")) $("datos").hidden = true;
+  herr = h; pts = []; tmp = null; cadena = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; if ($("datos")) $("datos").hidden = true;
   document.querySelectorAll("[data-h]").forEach(b => b.setAttribute("aria-pressed", b.dataset.h === h));
   pintaModo(); ayuda(); pedir();
 }
@@ -561,10 +560,10 @@ function cotaViva() {
 function pintaDatos(px, py) {
   const el = $("datos"), cs = camposDatos();
   if (!cs.length) { el.hidden = true; datos.campos = []; return; }
-  const clave = cs.map(c => c[0]).join();
-  if (clave !== datos.campos.map(c => c[0]).join()) {
-    datos.campos = cs; datos.fijos = {};
-    el.innerHTML = cs.map(([k, et]) => '<label><span>' + et + '</span><input data-d="' + k + '" inputmode="decimal" autocomplete="off" enterkeyhint="done"></label>').join("") + '<button class="dOk" title="Enter: place / finish">✓</button><button class="dX" title="Esc / X: cancel">×</button>';
+  const clave = cs.map(c => c[0]).join() + (tipoPuntero !== "mouse" ? "+t" : "");
+  if (clave !== datos.clave) {
+    datos.campos = cs; datos.clave = clave; datos.fijos = {};
+    el.innerHTML = cs.map(([k, et]) => '<label><span>' + et + '</span><input data-d="' + k + '" inputmode="decimal" autocomplete="off" enterkeyhint="done"></label>').join("") + (tipoPuntero !== "mouse" ? '<button class="dOk" title="Enter: place / finish">✓</button><button class="dX" title="Esc / X: cancel">×</button>' : "");
     el.querySelectorAll("input").forEach(i => {
       i.onfocus = () => { datos.foco = true; i.select(); };
       i.onblur = () => { datos.foco = false; };
@@ -576,8 +575,7 @@ function pintaDatos(px, py) {
         else if (ev.key === "Tab") { ev.preventDefault(); const l = [...el.querySelectorAll("input")], k = (l.indexOf(i) + (ev.shiftKey ? -1 : 1) + l.length) % l.length; l[k].focus(); }
       };
     });
-    el.querySelector(".dOk").onclick = () => aplicaDatos(true);
-    el.querySelector(".dX").onclick = () => cancelaAccion();
+    if (el.querySelector(".dOk")) { el.querySelector(".dOk").onclick = () => aplicaDatos(true); el.querySelector(".dX").onclick = () => cancelaAccion(); }
   }
   el.hidden = false;
   const v = valoresDatos(cursorUlt ? (snapPt ? snapPt.p : conOrto(aEdit(...cursorUlt))) : null);
@@ -596,7 +594,7 @@ function aplicaDatos(boton) {
   const hay = Object.keys(datos.fijos).length;
   if (!hay) { if (boton || ["polilinea", "poligono", "cadena"].includes(herr)) termina(); return; }
   const p = puntoDatos(cursorUlt ? (snapPt ? snapPt.p : conOrto(aEdit(...cursorUlt))) : null);
-  datos.fijos = {}; datos.campos = [];
+  datos.fijos = {}; datos.campos = []; datos.clave = "";
   if (herr === "rotar" && pts.length >= 2) { const a = pnum($("datos").querySelector("[data-d=A]").value); if (isFinite(a)) { marca(); aplicaTransfSel(M.girar(pts[0], a), opt.duplicar); pts = []; tmp = null; cambiado(); } }
   else if (herr === "cadena") clicCadena(p); else clic(p);
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -609,7 +607,7 @@ function cancelaAccion(aSeleccion) {
   else if (pts.length || cadena) { pts = []; tmp = null; cadena = null; trazo = null; if (aSeleccion) ponHerr("sel"); }
   else if (herr !== "sel") ponHerr("sel");
   else if (pilaGrupo.length) salirGrupo(); else if (anot) salirAnot(); else selec.clear();
-  datos.fijos = {}; datos.campos = []; cierraMenus(); pintaPaletas(); pintaDatos(); ayuda(); pedir();
+  datos.fijos = {}; datos.campos = []; datos.clave = ""; cierraMenus(); pintaPaletas(); pintaDatos(); ayuda(); pedir();
 }
 function cotaDe(a, b, p, alineada) {
   if (alineada) { const L0 = dist(a, b) || 1, n = [-(b[1] - a[1]) / L0, (b[0] - a[0]) / L0]; return nuevoObj({t: "cota", clase: "Dimension", a, b, d: (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1], orient: "a", pt: 6}); }
@@ -639,7 +637,7 @@ let desfObj = null;
 function termina() {
   if ((herr === "polilinea" && pts.length >= 2) || (herr === "poligono" && pts.length >= 3)) { marca(); añade(nuevoObj({t: "polilinea", v: pts.slice(), cerrada: herr === "poligono"})); cambiado(); }
   if (herr === "cadena" && cadena && cadena.pts.length >= 2) { marca(); delete cadena._situar; añade(cadena); cambiado(); }
-  pts = []; tmp = null; cadena = null; datos.fijos = {}; datos.campos = []; pintaDatos(); ayuda(); pedir();
+  pts = []; tmp = null; cadena = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; pintaDatos(); ayuda(); pedir();
 }
 function clicCadena(p) {
   if (!cadena) { pts.push(p); if (pts.length < 2) return; cadena = nuevoObj({t: "cadena", clase: "Dimension", pts: pts.slice(), d: 0, orient: Math.abs(pts[1][0] - pts[0][0]) >= Math.abs(pts[1][1] - pts[0][1]) ? "h" : "v", pt: 6, _situar: true}); tmp = [cadena]; return; }
@@ -924,6 +922,8 @@ function unir() {
   const [A, B] = s, x = cruce(A.a, A.b, B.a, B.b, true); if (!x) { toast("They are parallel"); return; }
   marca(); for (const o of s) { if (dist(o.a, x) < dist(o.b, x)) o.a = [x[0], x[1]]; else o.b = [x[0], x[1]]; } cambiado();
 }
+const VISTAS3D = ["Top/Plan", "Top", "Bottom", "Front", "Back", "Left", "Right", "Right Isometric", "Left Isometric", "Right Rear Isometric", "Left Rear Isometric"];
+function vistaEstandar(v) { if (!window.Tres) return; if (v === "Top/Plan") { Tres.cerrar(); return; } Tres.abrir(v); }
 // Modify › Convert › Convert Copy to Lines: desde la vista actual (si estamos en planta, pasa antes a isométrica derecha)
 function convertirCopiaLineas() { if (!window.Tres) return; if (!Tres.abierto()) { Tres.abrir(); if (!Tres.abierto()) return; } Tres.vista2d(); }
 async function dlgTrama() {
@@ -1070,10 +1070,10 @@ function superficie(op) {
 const MENUS = {
   archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Export PDF…", () => exportarPdf(false)], ["Export to Vectorworks (.vwx)", aVectorworks], "-", ["Download Backup (.json)", descargarJson], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
-  vista: () => [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"], "-", ["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)])).concat(["-", ["Right Isometric (3D)", () => window.Tres && Tres.abrir()], ["Top/Plan", () => window.Tres && Tres.cerrar()], "-", ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Palettes", () => $("bPaletas").click()]]),
+  vista: () => [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"], "-", ["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)])).concat(["-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Palettes", () => $("bPaletas").click()]]),
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
   modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⇧⌘M"], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], "-", ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
-  modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Right Isometric (3D)", () => window.Tres && Tres.abrir()], ["Convert Copy to Lines…", convertirCopiaLineas]],
+  modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
 };
 MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
 let menuAbierto = null;
@@ -1183,25 +1183,59 @@ const deHex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 function pintaPaletas() { pintaBarra(); pintaAtr(); pintaInfo(); pintaNav(); }
 function pintaTodo() { pintaPaletas(); ayuda(); pedir(); }
 function valorComun(lista, f) { const v = lista.map(f); return v.every(x => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : "—"; }
+/* ---- Attributes: muestras visuales (como la paleta de Vectorworks): relleno/trama, pluma, grosor y tipo de línea tal como quedan */
+const PXMM = 4;   // px de muestra por mm de papel
+function lienzoMuestra(w, h) { const c = document.createElement("canvas"), r = window.devicePixelRatio || 1; c.width = w * r; c.height = h * r; c.style.width = w + "px"; c.style.height = h + "px"; const x = c.getContext("2d"); x.scale(r, r); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); return [c, x]; }
+function muestraRelleno(rel, w, h) {
+  const [c, x] = lienzoMuestra(w || 64, h || 20);
+  if (rel && (rel.trama || rel.color)) { const o = {t: "rect", clase: "l-0.05", a: [0, 0], b: [(w || 64) / PXMM, (h || 20) / PXMM], relleno: rel, lw: 0.05}; escalaPintado = 1; FAC = facVP(null); pintaObj(lienzoCanvas(x), o, p => [p[0] * PXMM, (h || 20) - p[1] * PXMM], PXMM, 1, {}); }
+  else { x.strokeStyle = "#000"; x.lineWidth = 0.5; x.strokeRect(0.5, 0.5, (w || 64) - 1, (h || 20) - 1); x.beginPath(); x.moveTo(1, (h || 20) - 1); x.lineTo((w || 64) - 1, 1); x.stroke(); }
+  return c;
+}
+function muestraLinea(lw, linea, pluma, w) {
+  const [c, x] = lienzoMuestra(w || 90, 14), g = guionesDe(linea);
+  if (g === "sin") { x.fillStyle = "#999"; x.font = "10px Helvetica"; x.fillText("None", 4, 11); return c; }
+  x.strokeStyle = pluma ? "rgb(" + pluma.join(",") + ")" : "#000"; x.lineWidth = Math.max(0.6, (lw || 0.05) * PXMM * 2); if (g) x.setLineDash(g.map(v => Math.max(0.5, v * PXMM)));
+  x.beginPath(); x.moveTo(3, 7); x.lineTo((w || 90) - 3, 7); x.stroke(); return c;
+}
+function muestraColor(col) { const [c, x] = lienzoMuestra(22, 16); x.fillStyle = "rgb(" + (col || [0, 0, 0]).join(",") + ")"; x.fillRect(2, 2, 18, 12); x.strokeStyle = "#000"; x.lineWidth = 0.5; x.strokeRect(2.5, 2.5, 17, 11); return c; }
+// lista desplegable con muestras
+function abrePop(ancla, items, elegir) {
+  document.querySelectorAll(".popAtr").forEach(e => e.remove());
+  const p = document.createElement("div"); p.className = "popAtr"; document.body.appendChild(p);
+  items.forEach(it => { const f = document.createElement("div"); f.className = "it" + (it.on ? " on" : ""); if (it.muestra) f.appendChild(it.muestra); const t = document.createElement("span"); t.textContent = it.t; f.appendChild(t); f.onclick = () => { p.remove(); elegir(it.v); }; p.appendChild(f); });
+  const r = ancla.getBoundingClientRect(); p.style.left = Math.min(r.left, innerWidth - p.offsetWidth - 6) + "px"; p.style.top = Math.min(r.bottom + 2, innerHeight - p.offsetHeight - 6) + "px";
+  setTimeout(() => document.addEventListener("pointerdown", function f(ev) { if (!p.contains(ev.target)) { p.remove(); document.removeEventListener("pointerdown", f, true); } }, true), 0);
+}
 function pintaAtr() {
   const s = sel(), fuente = s.length ? s : [defAtr], p = $("pAtr");
   const rel = valorComun(fuente, o => o.relleno), lw = valorComun(fuente, o => o.lw), ln = valorComun(fuente, o => o.linea), pl = valorComun(fuente, o => o.pluma);
+  const cl = s.length ? valorComun(s, o => o.clase) : claseAct(), dc = defClase(cl === "—" ? "l-0.05" : cl);
   const tr = Object.keys(BIB.tramas).filter(t => (BIB.tramas[t].estado || "").startsWith("exacta")).sort((a, b) => (/^arv/.test(b) - /^arv/.test(a)) || a.localeCompare(b));
   const tipoRel = rel === "—" ? "—" : rel === undefined ? "clase" : rel === null ? "no" : rel.trama ? "trama" : rel.patron ? "pastel" : "solido";
+  // lo que se ve: el valor propio o el de la clase
+  const relV = rel === undefined ? (dc.relleno || null) : rel === "—" ? null : rel, lwV = lw === undefined || lw === "—" ? (dc.lw || 0.05) : lw, lnV = ln === undefined || ln === "—" ? dc.linea : ln, plV = pl === undefined || pl === "—" ? (dc.pluma || [0, 0, 0]) : pl;
+  const deClase = v => v === undefined ? '<i class="porClase" title="Class Style">⌗</i>' : v === "—" ? '<i class="porClase">—</i>' : "";
   p.innerHTML = (s.length ? "" : '<div class="gris" style="margin-bottom:4px">No selection: defaults for new objects</div>') +
-    '<div class="fila"><span>Fill</span><select id="aRel">' + [["clase", "Class Style"], ["no", "None"], ["solido", "Solid"], ["pastel", "Pattern (white + color)"], ["trama", "Hatch"]].map(([v, t]) => '<option value="' + v + '"' + (v === tipoRel ? " selected" : "") + '>' + t + '</option>').join("") + (tipoRel === "—" ? "<option selected>—</option>" : "") + '</select></div>' +
-    (tipoRel === "trama" ? '<div class="fila"><span></span><select id="aTrama">' + tr.map(t => '<option' + (rel.trama === t ? " selected" : "") + '>' + esc(t) + '</option>').join("") + '</select></div>' : "") +
-    (tipoRel === "solido" || tipoRel === "pastel" ? '<div class="fila"><span></span><input type="color" id="aRelCol" value="' + hex(rel.color) + '"></div>' : "") +
-    '<div class="fila"><span>Pen</span><select id="aPl"><option value="clase"' + (pl === undefined ? " selected" : "") + '>Class Style</option><option value="color"' + (pl && pl !== "—" ? " selected" : "") + '>Color</option>' + (pl === "—" ? "<option selected>—</option>" : "") + '</select></div>' +
-    (pl && pl !== "—" ? '<div class="fila"><span></span><input type="color" id="aPlCol" value="' + hex(pl) + '"></div>' : "") +
-    '<div class="fila"><span>Thickness</span><select id="aLw"><option value="clase"' + (lw === undefined ? " selected" : "") + '>Class Style</option>' + GROSORES.map(g => '<option value="' + g + '"' + (lw === g ? " selected" : "") + '>' + g.toFixed(2).replace(".", ",") + ' mm</option>').join("") + (lw === "—" ? "<option selected>—</option>" : "") + '</select></div>' +
-    '<div class="fila"><span>Line Type</span><select id="aLn"><option value="clase"' + (ln === undefined ? " selected" : "") + '>Class Style</option><option value=""' + (ln === null ? " selected" : "") + '>Solid</option><option value="sin"' + (ln === "sin" ? " selected" : "") + '>None</option>' + Object.keys(BIB.lineas).filter(n => BIB.lineas[n].simple).map(n => '<option' + (ln === n ? " selected" : "") + '>' + esc(n) + '</option>').join("") + (ln === "—" ? "<option selected>—</option>" : "") + '</select></div>';
-  const on = (id, f) => { const e = $(id); if (e) e.onchange = () => f(e.value); };
-  on("aRel", v => ponAtr("relleno", v === "clase" ? undefined : v === "no" ? null : v === "trama" ? {trama: tr.find(t => t === "arv-ha2") || tr[0]} : v === "pastel" ? {color: [190, 210, 240], patron: true} : {color: [0, 0, 0]}));
-  on("aTrama", v => ponAtr("relleno", {trama: v}));
-  on("aRelCol", v => ponAtr("relleno", tipoRel === "pastel" ? {color: deHex(v), patron: true} : {color: deHex(v)}));
-  on("aPl", v => ponAtr("pluma", v === "clase" ? undefined : [0, 0, 0])); on("aPlCol", v => ponAtr("pluma", deHex(v)));
-  on("aLw", v => ponAtr("lw", v === "clase" ? undefined : +v)); on("aLn", v => ponAtr("linea", v === "clase" ? undefined : v === "" ? null : v));
+    '<div class="filaAt"><span>Fill</span><select id="aRel">' + [["clase", "Class Style"], ["no", "None"], ["solido", "Solid"], ["pastel", "Pattern"], ["trama", "Hatch"]].map(([v, t]) => '<option value="' + v + '"' + (v === tipoRel ? " selected" : "") + '>' + t + '</option>').join("") + (tipoRel === "—" ? "<option selected>—</option>" : "") + '</select><button class="mu" id="mRel" title="' + esc(relV && relV.trama ? relV.trama : "") + '"></button></div>' +
+    '<div class="filaAt"><span>Pen</span><select id="aPl"><option value="clase"' + (pl === undefined ? " selected" : "") + '>Class Style</option><option value="color"' + (pl && pl !== "—" ? " selected" : "") + '>Solid</option>' + (pl === "—" ? "<option selected>—</option>" : "") + '</select><button class="mu" id="mPl"></button></div>' +
+    '<div class="filaAt"><span>Thickness</span><button class="mu ancho" id="mLw"></button><b class="val">' + lwV.toFixed(2).replace(".", ",") + '</b>' + deClase(lw) + '</div>' +
+    '<div class="filaAt"><span>Line Type</span><button class="mu ancho" id="mLn"></button>' + deClase(ln) + '</div>' +
+    (relV && relV.trama ? '<div class="gris" style="font-size:10px;margin-top:2px">Hatch: ' + esc(relV.trama) + (rel === undefined ? " (class)" : "") + '</div>' : "") +
+    '<input type="color" id="aCol" hidden>';
+  $("mRel").appendChild(muestraRelleno(relV, 62, 18)); $("mPl").appendChild(muestraColor(plV));
+  $("mLw").appendChild(muestraLinea(lwV, null, null, 90)); $("mLn").appendChild(muestraLinea(Math.max(lwV, 0.1), lnV, null, 90));
+  const color = (ini, f) => { const c = $("aCol"); c.value = hex(ini); c.oninput = c.onchange = () => f(deHex(c.value)); c.click(); };
+  $("aRel").onchange = e => { const v = e.target.value; if (v === "trama") { abrePopTramas($("mRel"), tr, relV && relV.trama); return; } ponAtr("relleno", v === "clase" ? undefined : v === "no" ? null : v === "pastel" ? {color: (relV && relV.color) || [190, 210, 240], patron: true} : {color: (relV && relV.color) || [0, 0, 0]}); };
+  $("mRel").onclick = () => { if (tipoRel === "solido" || tipoRel === "pastel") color(rel.color, c => ponAtr("relleno", tipoRel === "pastel" ? {color: c, patron: true} : {color: c})); else abrePopTramas($("mRel"), tr, relV && relV.trama); };
+  $("aPl").onchange = e => ponAtr("pluma", e.target.value === "clase" ? undefined : plV);
+  $("mPl").onclick = () => color(plV, c => ponAtr("pluma", c));
+  $("mLw").onclick = () => abrePop($("mLw"), [{t: "Class Style (" + (dc.lw || 0.05).toFixed(2).replace(".", ",") + ")", v: "clase", on: lw === undefined, muestra: muestraLinea(dc.lw || 0.05, null, null, 70)}].concat(GROSORES.map(g => ({t: g.toFixed(2).replace(".", ",") + " mm", v: g, on: lw === g, muestra: muestraLinea(g, null, null, 70)}))), v => ponAtr("lw", v === "clase" ? undefined : v));
+  $("mLn").onclick = () => abrePop($("mLn"), [{t: "Class Style", v: "clase", on: ln === undefined, muestra: muestraLinea(0.1, dc.linea, null, 90)}, {t: "Solid", v: "", on: ln === null, muestra: muestraLinea(0.1, null, null, 90)}, {t: "None", v: "sin", on: ln === "sin", muestra: muestraLinea(0.1, "sin", null, 90)}].concat(Object.keys(BIB.lineas).filter(n => BIB.lineas[n].simple).map(n => ({t: n.replace(/^(ISO|VW)-\d+ /, ""), v: n, on: ln === n, muestra: muestraLinea(0.1, n, null, 90)}))), v => ponAtr("linea", v === "clase" ? undefined : v === "" ? null : v));
+}
+function abrePopTramas(ancla, tr, actual) {
+  abrePop(ancla, tr.map(t => ({t, v: t, on: t === actual, muestra: muestraRelleno({trama: t}, 48, 26)})), v => ponAtr("relleno", {trama: v}));
+  const p = document.querySelector(".popAtr"); if (p) p.classList.add("rejilla");
 }
 const nfmt = x => (Math.round(x * 100) / 100).toString().replace(".", ",");
 const pnum = v => parseFloat(String(v).replace(",", "."));
