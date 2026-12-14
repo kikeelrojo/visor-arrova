@@ -1188,7 +1188,13 @@ const PXMM = 4;   // px de muestra por mm de papel
 function lienzoMuestra(w, h) { const c = document.createElement("canvas"), r = window.devicePixelRatio || 1; c.width = w * r; c.height = h * r; c.style.width = w + "px"; c.style.height = h + "px"; const x = c.getContext("2d"); x.scale(r, r); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); return [c, x]; }
 function muestraRelleno(rel, w, h) {
   const [c, x] = lienzoMuestra(w || 64, h || 20);
-  if (rel && (rel.trama || rel.color)) { const o = {t: "rect", clase: "l-0.05", a: [0, 0], b: [(w || 64) / PXMM, (h || 20) / PXMM], relleno: rel, lw: 0.05}; escalaPintado = 1; FAC = facVP(null); pintaObj(lienzoCanvas(x), o, p => [p[0] * PXMM, (h || 20) - p[1] * PXMM], PXMM, 1, {}); }
+  if (rel && (rel.trama || rel.color)) {
+    // la muestra se ajusta a la trama: unas cuantas repeticiones caben siempre (las de AutoCAD son mucho más grandes que las arv)
+    let kk = PXMM; const t = rel.trama && (BIB.tramas[rel.trama] || ((D && D.recursos || {}).tramas || {})[rel.trama]);
+    if (t) { const rep = Math.max(...t.niveles.map(nv => Math.max(nv.esp || 0, nv.periodo || 0))); if (rep > 0) kk = Math.min(6, Math.max(0.05, 5 / rep)); }
+    const o = {t: "rect", clase: "l-0.05", a: [0, 0], b: [(w || 64) / kk, (h || 20) / kk], relleno: rel, lw: 0.05 * PXMM / kk}; escalaPintado = 1; FAC = facVP(null);
+    pintaObj(lienzoCanvas(x), o, p => [p[0] * kk, (h || 20) - p[1] * kk], kk, 1, {});
+  }
   else { x.strokeStyle = "#000"; x.lineWidth = 0.5; x.strokeRect(0.5, 0.5, (w || 64) - 1, (h || 20) - 1); x.beginPath(); x.moveTo(1, (h || 20) - 1); x.lineTo((w || 64) - 1, 1); x.stroke(); }
   return c;
 }
