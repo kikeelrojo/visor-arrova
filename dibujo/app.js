@@ -348,7 +348,7 @@ function estadoClase(o, vp) {
   return {ver: op.startsWith("gris") ? 1 : base, iman: ["grisIman", "mostrarIman", "modificar"].includes(op), mod: op === "modificar"};
 }
 function visCl(o, vp) { const c = o.clase || "l-0.05"; if (vp && vp.clases && c in vp.clases) return vp.clases[c] ? 0 : 2; const v = claseVis[c]; return v === undefined ? 0 : v; }
-function colorDe(o, otra, vp) { if (selec.has(o)) return AZUL; if (otra) return GRIS; return estadoClase(o, vp).ver === 1 ? GRIS : null; }
+function colorDe(o, otra, vp) { if (otra) return GRIS; return estadoClase(o, vp).ver === 1 ? GRIS : null; }
 // en edición de grupo: todo lo que no es el grupo, en gris
 function enGrupo(o) { if (!pilaGrupo.length) return true; const g = pilaGrupo[pilaGrupo.length - 1]; return g.objetos.includes(o); }
 function pintaLista(L, lista, T, k, e, otra, vp) {
@@ -450,9 +450,18 @@ function marcaPunto(q, tipo) {
   else { ctx.arc(p[0], p[1], 4.5, 0, 7); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(p[0] - 7, p[1]); ctx.lineTo(p[0] + 7, p[1]); ctx.moveTo(p[0], p[1] - 7); ctx.lineTo(p[0], p[1] + 7); ctx.stroke(); if (tipo === "gravedad") { ctx.beginPath(); ctx.arc(p[0], p[1], 1.6, 0, 7); ctx.fillStyle = "rgb(0,64,255)"; ctx.fill(); } }
   ctx.restore();
 }
+function halo(o) {
+  if (o.recorte) return;
+  if (o.t === "grupo") { o.objetos.forEach(halo); return; }
+  const L = lienzoCanvas(ctx); ctx.save(); ctx.globalAlpha = 0.28;
+  if (["texto", "tabla", "simbolo", "imagen", "cota", "cadena", "locus"].includes(o.t)) { const b = cajaObjVista(o); if (b) { ctx.fillStyle = "rgb(0,110,255)"; ctx.fillRect(b[0] - 2, b[3] - 2, b[2] - b[0] + 4, b[1] - b[3] + 4); } }
+  else { escalaPintado = escalaAct(); caminoObj(L, o, ptVista); L.stroke(6, null, [0, 110, 255]); }
+  ctx.restore();
+}
 function pintaAsas() {
+  if (selec.size <= 300) for (const o of selec) halo(o);
   if (selec.size <= 20) for (const o of selec) if (!o.recorte) for (const k of puntosClave(o)) marcaPunto(k.p, k.tipo);
-  if (selec.size !== 1) { for (const o of selec) if (!o.recorte) { const b = cajaObjVista(o); if (!b) continue; ctx.strokeStyle = "rgba(0,64,255,.5)"; ctx.setLineDash([2, 2]); ctx.lineWidth = 0.8; ctx.strokeRect(b[0], b[3], b[2] - b[0], b[1] - b[3]); ctx.setLineDash([]); } return; }
+  if (selec.size !== 1) return;
   const o = [...selec][0];
   for (const a of asasDe(o)) { const p = ptVista(a.p); ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgb(0,64,255)"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.fillRect(p[0] - 4, p[1] - 4, 8, 8); ctx.strokeRect(p[0] - 4, p[1] - 4, 8, 8); }
   if ((o.t === "polilinea" || o.t === "extrusion") && o.v[vSel] && vSelDe === o) { const p = ptVista(o.v[vSel]); ctx.fillStyle = "rgb(0,64,255)"; ctx.fillRect(p[0] - 5, p[1] - 5, 10, 10); }
