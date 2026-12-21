@@ -112,7 +112,10 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - IFC: si el dibujo tiene muros o espacios, `dib_cola.py` pide una segunda orden (`a_vwx.ifc_de_json`) cuando se ha cerrado el puente
   (Vectorworks solo regenera las puertas, ventanas y espacios nuevos al acabar la sesión que los crea) y deja el `.ifc` junto al `.vwx`.
   La exportación IFC guardada en la plantilla asigna a las plantas Planta baja / primera / segunda / Cubierta las capas
-  «BIM-0 baja» … «BIM-3 cubierta»: las capas con BIM se llaman así un momento (de la más baja a la más alta) y recuperan su nombre.
+  «BIM-0 baja» … «BIM-3 cubierta»: por eso el .vwx lleva los muros, puertas, ventanas y espacios en esas capas (de la capa de la app
+  más baja a la más alta, con su escala y cota) y cada viewport muestra la capa BIM de su capa. Así el IFC sale completo también
+  exportándolo a mano desde Vectorworks, sin tocar los ajustes.
+- Los espacios (clase BIM-recintos) no salen en las láminas salvo que el viewport active la clase.
 - `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
   comprobaciones ni el .vwx.
 - `capa.fondo: true`: capa de plano de fondo importada (DXF o PDF vectorial), con un grupo bloqueado por cada capa del DXF.

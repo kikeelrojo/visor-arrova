@@ -101,6 +101,8 @@ class Conv:
         self.escalas_simbolo = {}
         self.ctx = 1.0
         self.ruta_json = "/tmp/x.json"
+        self.bim = []
+        self.capa_bim = {}
 
     # ---------------------------------------------------------- símbolos
     def nombre_simbolo(self, n, e):
@@ -464,12 +466,37 @@ class Conv:
                 if o.get("t") in ("cota", "cadena") or (o.get("t") == "texto" and not o.get("en_modelo")):
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
                 self.objeto(o, lambda p: (float(p[0]), float(p[1])))
-            if muros:
-                self.muros(muros, alt)
-            for i, o in enumerate(espacios):
-                self.espacio(o, i + 1, alt)
+            if muros or espacios:
+                self.bim.append((c, muros, espacios, alt))
+        self.capas_bim()
         if not self.doc.get("capas"):
             vs.Layer("_base")
+
+    def capas_bim(self):
+        """Muros, puertas, ventanas y espacios en sus propias capas de diseño, «BIM-0 baja» … «BIM-3 cubierta» (de la capa más baja
+        a la más alta, con su escala y su cota): son las que la exportación IFC guardada en la plantilla asigna a Planta baja,
+        primera, segunda y Cubierta, así que el IFC sale completo también exportándolo a mano. Los viewports de cada capa de la
+        app muestran también su capa BIM."""
+        self.capa_bim = {}
+        for i, (c, muros, espacios, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
+            if i < len(NIVELES_IFC):
+                n = NIVELES_IFC[i]
+            else:
+                n = "BIM-%d %s" % (i, c["n"])
+                _aviso("más de %d plantas con muros: «%s» no entra en las plantas del IFC de la plantilla" % (len(NIVELES_IFC), c["n"]))
+            vs.Layer(n)
+            L = vs.GetLayerByName(n)
+            vs.SetLScale(L, float(c.get("escala", 100)))
+            try:
+                vs.SetLayerElevation(L, float(c.get("cota") or 0), alt)
+            except Exception:
+                pass
+            self.ctx = float(c.get("escala", 100))
+            if muros:
+                self.muros(muros, alt)
+            for k, o in enumerate(espacios):
+                self.espacio(o, k + 1, alt)
+            self.capa_bim[c["n"]] = n
 
     # ---------------------------------------------------------- BIM: muros, puertas, ventanas, huecos y espacios reales de VW
     @staticmethod
@@ -612,7 +639,7 @@ class Conv:
         modelo = vs.GetObject("_vp_modelo")
         if not modelo:
             _aviso("la plantilla no tiene «_vp_modelo»: no se crean viewports")
-        disenio = [c["n"] for c in self.doc.get("capas", [])]
+        disenio = [c["n"] for c in self.doc.get("capas", [])] + list(self.capa_bim.values())
         todas_clases = [vs.ClassList(i) for i in range(1, vs.ClassNum() + 1)]
         for hj in self.doc.get("hojas", []):
             S = vs.GetLayerByName(hj["n"])
@@ -662,6 +689,7 @@ class Conv:
             except Exception:
                 pass
         capas_v = set(v.get("capas") or disenio)
+        capas_v |= set(self.capa_bim[n] for n in list(capas_v) if n in self.capa_bim)      # con cada capa, su capa BIM
         L = vs.FLayer()
         while L:
             if vs.GetObjectVariableInt(L, 154) == 1:
@@ -669,7 +697,7 @@ class Conv:
             L = vs.NextLayer(L)
         cv = v.get("clases") or {}
         for c in todas_clases:
-            vs.SetVPClassVisibility(vp, c, 0 if cv.get(c, not c.startswith("3D")) else -1)
+            vs.SetVPClassVisibility(vp, c, 0 if cv.get(c, not c.startswith("3D") and c != "BIM-recintos") else -1)   # los espacios son datos: ocultos salvo que se pidan
         # recorte rectangular en mm de modelo y centro del marco en mm de papel
         rec = v.get("recorte")
         xs = [p[0] for p in rec]
@@ -714,52 +742,30 @@ def k_long(T):
 
 
 # La exportación IFC guardada en plantilla_arrova.vwx asigna a las plantas del IFC (Planta baja, primera, segunda y Cubierta)
-# las capas con estos nombres (vienen del BIM de Lodosa); con otro nombre, la capa no sale en el IFC.
+# las capas con estos nombres (vienen del BIM de Lodosa): el BIM de la app va en ellas (Conv.capas_bim).
 NIVELES_IFC = ["BIM-0 baja", "BIM-1 primera", "BIM-2 segunda", "BIM-3 cubierta"]
 
 
 def exportar_ifc(doc, ruta):
-    """IFC desde el archivo abierto: las capas de diseño con BIM (muros o espacios), de la más baja a la más alta, se llaman un
-    momento como las plantas de la exportación guardada, se exporta y recuperan su nombre. Devuelve lo que lleva el IFC."""
+    """IFC del archivo abierto con la exportación guardada en la plantilla (las capas BIM-0 baja … BIM-3 cubierta). Devuelve lo que lleva."""
     import os
-    capas = []
-    for c in doc.get("capas", []):
-        if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
-            capas.append(c)
-    if not capas:
+    if not any(vs.GetLayerByName(n) for n in NIVELES_IFC):
         return None
-    capas.sort(key=lambda c: float(c.get("cota") or 0))
-    if len(capas) > len(NIVELES_IFC):
-        _aviso("el IFC lleva solo las %d capas más bajas con muros" % len(NIVELES_IFC))
-        capas = capas[:len(NIVELES_IFC)]
-    for n in NIVELES_IFC:
-        if vs.GetLayerByName(n) and n not in [c["n"] for c in capas]:
-            _aviso("ya hay una capa «%s» en el archivo: el IFC puede llevarla también" % n)
     # las puertas, ventanas y espacios recién creados no tienen aún su geometría: sin redibujar no salen en el IFC
     hs = []
     vs.ForEachObject(lambda h: hs.append(h), "((T=WALL) | (PON='Door') | (PON='Window') | (PON='Space'))")
     for h in hs:
         vs.ResetObject(h)
     vs.ReDrawAll()
-    cambios = []
-    try:
-        for c, n in zip(capas, NIVELES_IFC):
-            L = vs.GetLayerByName(c["n"])
-            if L and c["n"] != n:
-                vs.SetName(L, n)
-                cambios.append((L, c["n"]))
-        vs.Layer(NIVELES_IFC[0] if cambios else capas[0]["n"])
-        if os.path.exists(ruta):
-            os.remove(ruta)
-        ok = vs.IFC_ExportNoUI(ruta)
-    finally:
-        for L, n in cambios:
-            vs.SetName(L, n)
+    vs.Layer(next(n for n in NIVELES_IFC if vs.GetLayerByName(n)))
+    if os.path.exists(ruta):
+        os.remove(ruta)
+    ok = vs.IFC_ExportNoUI(ruta)
     t = open(ruta, encoding="utf-8", errors="ignore").read() if os.path.exists(ruta) else ""
     cuenta = dict((k.lower(), t.count(k + "(")) for k in ("IFCWALLSTANDARDCASE", "IFCDOOR", "IFCWINDOW", "IFCSPACE", "IFCOPENINGELEMENT"))
     if not ok or not sum(cuenta.values()):
         _aviso("el IFC ha salido vacío")
-    return {"ruta": ruta, "plantas": dict(zip([c["n"] for c in capas], ["Planta baja", "Planta primera", "Planta segunda", "Cubierta"])), "cuenta": cuenta}
+    return {"ruta": ruta, "cuenta": cuenta}
 
 
 def ifc_de_json(ruta_json, ruta_ifc, guardar=None):

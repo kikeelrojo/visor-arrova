@@ -357,7 +357,7 @@ function estadoClase(o, vp) {
   if (base === 2 || op === "activa") return {ver: 2, iman: false, mod: false};
   return {ver: op.startsWith("gris") ? 1 : base, iman: ["grisIman", "mostrarIman", "modificar"].includes(op), mod: op === "modificar"};
 }
-function visCl(o, vp) { const c = o.clase || "l-0.05"; if (vp && vp.clases && c in vp.clases) return vp.clases[c] ? 0 : 2; const v = claseVis[c]; return v === undefined ? 0 : v; }
+function visCl(o, vp) { const c = o.clase || "l-0.05"; if (vp && vp.clases && c in vp.clases) return vp.clases[c] ? 0 : 2; if (vp && c === "BIM-recintos") return 2; const v = claseVis[c]; return v === undefined ? 0 : v; }   // los espacios BIM no salen en las láminas salvo que se activen en el viewport
 function colorDe(o, otra, vp) { if (otra) return GRIS; return estadoClase(o, vp).ver === 1 ? GRIS : null; }
 // en edición de grupo: todo lo que no es el grupo, en gris
 function enGrupo(o) { if (!pilaGrupo.length) return true; const g = pilaGrupo[pilaGrupo.length - 1]; return g.objetos.includes(o); }

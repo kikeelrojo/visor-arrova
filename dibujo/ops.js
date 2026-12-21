@@ -362,7 +362,7 @@ const Ops = (() => {
     for (const v of h.viewports || []) {
       const g = geoVP(v), Tm = p => T(g.S(p)); FAC = facVP(v);
       L.save(); const m0 = g.marco[0], m1 = g.marco[1]; L.moveTo(T(m0)); L.lineTo(T([m1[0], m0[1]])); L.lineTo(T(m1)); L.lineTo(T([m0[0], m1[1]])); L.close(); L.clip();
-      for (const c of capasDeVP(v)) { const l = c.objetos.filter(o => !(v.clases && v.clases[o.clase] === false)); pintaListaSvg(L, l, Tm, k, v.escala, null); }
+      for (const c of capasDeVP(v)) { const l = c.objetos.filter(o => !(v.clases && v.clases[o.clase] === false) && !(o.clase === "BIM-recintos" && !(v.clases && v.clases[o.clase]))); pintaListaSvg(L, l, Tm, k, v.escala, null); }
       L.restore();
       for (const o of v.anotaciones || []) if (!o.estudio) pintaObj(L, o, Tm, k, v.escala, {});
       FAC = facVP(null);
