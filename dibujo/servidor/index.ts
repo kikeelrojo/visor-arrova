@@ -71,7 +71,7 @@ const HERR = [
   { name: "operations_help", description: "The operations for apply_operations and the object fields.", inputSchema: { type: "object", properties: {} } },
   { name: "underlay_segments", description: "Lines, arcs and texts of an underlay layer (DXF or PDF imported as vectors), to redraw on top: walls, axes… Filter by area.", inputSchema: { type: "object", properties: { drawing: { type: "string" }, layer: { type: "string", description: "Underlay layer (default: all underlay layers)" }, box: { type: "array", description: "[[x0,y0],[x1,y1]] mm" }, max: { type: "number" } }, required: ["drawing"] } },
   { name: "create_drawing", description: "Create a new empty drawing (one design layer «1.50 planos generales» at 1:50).", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
-  { name: "export_to_vectorworks", description: "Ask Claude's Vectorworks on Enrique's Mac to build the .vwx (walls, doors, windows and spaces become real Vectorworks objects, ready for IFC). It appears in Claude › Vworks › dibujo › salida.", inputSchema: { type: "object", properties: { drawing: { type: "string" } }, required: ["drawing"] } },
+  { name: "export_to_vectorworks", description: "Ask Claude's Vectorworks on Enrique's Mac to build the .vwx (walls, doors, windows and spaces become real Vectorworks objects) and, if there are walls or spaces, the .ifc next to it (layers by elevation: Planta baja, primera, segunda, Cubierta). They appear in Claude › Vworks › dibujo › salida.", inputSchema: { type: "object", properties: { drawing: { type: "string" } }, required: ["drawing"] } },
 ];
 const texto = (t: string) => ({ content: [{ type: "text", text: t }] });
 async function llama(nombre: string, a: any) {
@@ -121,7 +121,7 @@ async function llama(nombre: string, a: any) {
     case "export_to_vectorworks": {
       const d = await leeDibujo(a.drawing);
       await sb("/rest/v1/dibujos?id=eq." + d.id, "PATCH", { vwx_pedido: new Date().toISOString(), vwx_hecho: null, vwx_error: null });
-      return texto("Asked: Claude's Vectorworks on the Mac converts «" + d.nombre + "» v" + d.version + " (when the Mac is awake). Path will show in list_drawings.");
+      return texto("Asked: Claude's Vectorworks on the Mac converts «" + d.nombre + "» v" + d.version + " to .vwx (and .ifc if it has walls or spaces) when the Mac is awake. The path will show in list_drawings.");
     }
   }
   throw new Error("unknown tool " + nombre);

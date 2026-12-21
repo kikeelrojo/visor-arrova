@@ -108,7 +108,11 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   Las demás polilíneas con `espacio` (esquemas de superficies) siguen siendo polilíneas.
 - En .vwx (`a_vwx.py`): muros reales (`vs.Wall`, espesor, alturas, uniones con `JoinWalls`: 2 en L, 1 en T), puertas y ventanas
   como objetos Door y Window metidos en el muro (`AddSymToWall`), huecos como Door con «Opening», espacios como Space.
-  Desde ahí Vectorworks exporta el IFC (IfcWall, IfcDoor, IfcWindow, IfcSpace).
+  Cada uno lleva su entidad IFC (IfcWallStandardCase, IfcDoor, IfcWindow, IfcSpace).
+- IFC: si el dibujo tiene muros o espacios, `dib_cola.py` pide una segunda orden (`a_vwx.ifc_de_json`) cuando se ha cerrado el puente
+  (Vectorworks solo regenera las puertas, ventanas y espacios nuevos al acabar la sesión que los crea) y deja el `.ifc` junto al `.vwx`.
+  La exportación IFC guardada en la plantilla asigna a las plantas Planta baja / primera / segunda / Cubierta las capas
+  «BIM-0 baja» … «BIM-3 cubierta»: las capas con BIM se llaman así un momento (de la más baja a la más alta) y recuperan su nombre.
 - `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
   comprobaciones ni el .vwx.
 - `capa.fondo: true`: capa de plano de fondo importada (DXF o PDF vectorial), con un grupo bloqueado por cada capa del DXF.

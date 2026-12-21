@@ -138,7 +138,7 @@ let estadoVwx = null;
 async function aVectorworks() {
   if (sucio || !docId) await guardar(); if (!docId) return;
   await Cuenta.rpc("dib_pedir_vwx", {p_id: docId});
-  toast("Sent to Vectorworks on the Mac: «" + D.nombre + " v" + docVer + ".vwx» in Claude › Vworks › dibujo › salida (if the Mac is asleep, when it wakes)", 5000);
+  toast("Sent to Vectorworks on the Mac: «" + D.nombre + " v" + docVer + ".vwx»" + (D.capas.some(c => c.objetos.some(o => o.t === "muro" && !o.estudio)) ? " and its .ifc" : "") + " in Claude › Vworks › dibujo › salida (if the Mac is asleep, when it wakes)", 5000);
 }
 function congelaTablas() {
   const r = (l, e) => { for (const o of l || []) { if (o.t === "grupo") r(o.objetos, e); if (o.t === "tabla") o.objetos = expandeTabla(o, e); } };

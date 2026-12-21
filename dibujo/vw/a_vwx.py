@@ -713,6 +713,68 @@ def k_long(T):
     return getattr(T, "k_long", 1.0)
 
 
+# La exportación IFC guardada en plantilla_arrova.vwx asigna a las plantas del IFC (Planta baja, primera, segunda y Cubierta)
+# las capas con estos nombres (vienen del BIM de Lodosa); con otro nombre, la capa no sale en el IFC.
+NIVELES_IFC = ["BIM-0 baja", "BIM-1 primera", "BIM-2 segunda", "BIM-3 cubierta"]
+
+
+def exportar_ifc(doc, ruta):
+    """IFC desde el archivo abierto: las capas de diseño con BIM (muros o espacios), de la más baja a la más alta, se llaman un
+    momento como las plantas de la exportación guardada, se exporta y recuperan su nombre. Devuelve lo que lleva el IFC."""
+    import os
+    capas = []
+    for c in doc.get("capas", []):
+        if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
+            capas.append(c)
+    if not capas:
+        return None
+    capas.sort(key=lambda c: float(c.get("cota") or 0))
+    if len(capas) > len(NIVELES_IFC):
+        _aviso("el IFC lleva solo las %d capas más bajas con muros" % len(NIVELES_IFC))
+        capas = capas[:len(NIVELES_IFC)]
+    for n in NIVELES_IFC:
+        if vs.GetLayerByName(n) and n not in [c["n"] for c in capas]:
+            _aviso("ya hay una capa «%s» en el archivo: el IFC puede llevarla también" % n)
+    # las puertas, ventanas y espacios recién creados no tienen aún su geometría: sin redibujar no salen en el IFC
+    hs = []
+    vs.ForEachObject(lambda h: hs.append(h), "((T=WALL) | (PON='Door') | (PON='Window') | (PON='Space'))")
+    for h in hs:
+        vs.ResetObject(h)
+    vs.ReDrawAll()
+    cambios = []
+    try:
+        for c, n in zip(capas, NIVELES_IFC):
+            L = vs.GetLayerByName(c["n"])
+            if L and c["n"] != n:
+                vs.SetName(L, n)
+                cambios.append((L, c["n"]))
+        vs.Layer(NIVELES_IFC[0] if cambios else capas[0]["n"])
+        if os.path.exists(ruta):
+            os.remove(ruta)
+        ok = vs.IFC_ExportNoUI(ruta)
+    finally:
+        for L, n in cambios:
+            vs.SetName(L, n)
+    t = open(ruta, encoding="utf-8", errors="ignore").read() if os.path.exists(ruta) else ""
+    cuenta = dict((k.lower(), t.count(k + "(")) for k in ("IFCWALLSTANDARDCASE", "IFCDOOR", "IFCWINDOW", "IFCSPACE", "IFCOPENINGELEMENT"))
+    if not ok or not sum(cuenta.values()):
+        _aviso("el IFC ha salido vacío")
+    return {"ruta": ruta, "plantas": dict(zip([c["n"] for c in capas], ["Planta baja", "Planta primera", "Planta segunda", "Cubierta"])), "cuenta": cuenta}
+
+
+def ifc_de_json(ruta_json, ruta_ifc, guardar=None):
+    """Segunda orden tras convertir (con el .vwx ya abierto): Vectorworks solo regenera las puertas, ventanas y espacios
+    nuevos al acabar la orden que los crea, así que el IFC se exporta en una orden aparte."""
+    del AVISOS[:]
+    with open(ruta_json, encoding="utf-8") as f:
+        doc = json.load(f)
+    r = {"ifc": exportar_ifc(doc, ruta_ifc)}
+    if guardar:
+        vs.SaveActiveDocument(guardar)
+    r["avisos"] = list(AVISOS)
+    return r
+
+
 def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     del AVISOS[:]
     with open(ruta_json, encoding="utf-8") as f:
@@ -734,4 +796,5 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     r = {"cuenta": c.cuenta, "avisos": list(AVISOS)}
     if guardar:
         r["guardado"] = vs.SaveActiveDocument(guardar)
+    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios"))    # entonces dib_cola pide el IFC en otra orden
     return r
