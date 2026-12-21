@@ -123,7 +123,7 @@ const IFC = (() => {
 
       for (const w of muros) {
         const kw = "muro|" + (w.id || JSON.stringify([w.a, w.b])), alt = +w.alt || altC, z0 = +w.z0 || 0;
-        const cuerpo = ccw(limpia(cuerpoMuro(w, muros)));
+        const cuerpo = ccw(limpia(typeof cuerpoCompleto === "function" ? cuerpoCompleto(w, muros) : cuerpoMuro(w, muros)));   // con su recrecido
         if (cuerpo.length < 3) continue;
         const lpW = situa(lpP, z0);
         const {L: largo, u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), e = Math.abs(oL - oR), m = (oL + oR) / 2;

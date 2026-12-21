@@ -586,6 +586,22 @@ class Conv:
                 pass
             self._atributos(w, o)
             _ifc(w, "IfcWallStandardCase", o.get("nombre"), "IfcWall")
+            # recrecido (la parte de espesor variable del muro, p. ej. la cuña de una medianera): sólido extruido con la misma
+            # clase y altura, como parte del muro en el IFC
+            for r in o.get("recrecido") or []:
+                if len(r) < 3:
+                    continue
+                try:
+                    vs.BeginXtrd(zb, zb + float(o.get("alt") or alt_capa))
+                    vs.ClosePoly()
+                    vs.Poly(*[(float(p[0]), float(p[1])) for p in r])
+                    vs.EndXtrd()
+                    hx = vs.LNewObj()
+                    self._atributos(hx, o)
+                    _ifc(hx, "IfcWall", o.get("nombre"))
+                    self.cuenta["recrecidos"] = self.cuenta.get("recrecidos", 0) + 1
+                except Exception as ex:
+                    _aviso("muro %s: no se pudo hacer su recrecido (%s)" % (o.get("id"), ex))
             hechos.append((o, w, A, B))
             self.cuenta["muros"] = self.cuenta.get("muros", 0) + 1
         # uniones: L (extremos que coinciden) y T (extremo sobre el otro muro)

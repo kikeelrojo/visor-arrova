@@ -106,6 +106,9 @@ const BIM = (() => {
       h += '<div class="botones"><button class="btn" data-mcapa="mas">+ Layer</button><button class="btn" data-mcapa="menos"' + (capas.length < 2 ? " disabled" : "") + '>− Layer</button></div>';
     }
     h += fila("Detail", ['<select data-k="mdet">' + opcionesDetalle(o.detalle) + '</select>']);
+    // recrecido: la parte de espesor variable del muro (la cuña de una medianera), que va con él
+    if (o.recrecido && o.recrecido.length) { const A = o.recrecido.reduce((t, r) => t + Math.abs(r.reduce((s, p, i) => s + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0) / 2), 0) / 1e6;
+      h += fila("Variable Part", ['<span class="dato">' + nfmt(Math.round(A * 100) / 100) + ' m² (' + o.recrecido.length + ')</span>', '<button class="btn" data-mrec="1">Detach</button>']); }
     h += fila("Thickness · Height", [inp("me", o.e || MURO.e), '<input data-k="malt" value="' + (o.alt ? nfmt(o.alt) : "") + '" placeholder="layer ' + nfmt(capaAct().altMuro || MURO.alt) + '" inputmode="decimal">']) +
       fila("Control Line", ['<select data-k="malin">' + [["centro", "Center"], ["izq", "Left"], ["der", "Right"]].map(([k, t]) => '<option value="' + k + '"' + ((o.alin || "centro") === k ? " selected" : "") + '>' + t + '</option>').join("") + '</select>']) +
       fila("Start X · Y", [inp("ax", o.a[0]), inp("ay", o.a[1])]) + fila("End X · Y", [inp("bx", o.b[0]), inp("by", o.b[1])]) +
@@ -121,6 +124,12 @@ const BIM = (() => {
   }
   const inpAb = (ab, k, v) => '<input data-abk="' + k + '" data-abid="' + ab.id + '" value="' + nfmt(v) + '" inputmode="decimal">';
   function ataInfo(p, o) {
+    p.querySelectorAll("[data-mrec]").forEach(bt => bt.onclick = () => {          // separar el recrecido: pasa a polilíneas cerradas sueltas
+      const w = [...selec][0]; if (!w || !w.recrecido) return; marca();
+      const c = capaAct(), i = c.objetos.indexOf(w);
+      const nuevas = w.recrecido.map(r => ({id: nid(), t: "polilinea", cerrada: true, v: r.map(q => q.slice()), clase: w.clase}));
+      delete w.recrecido; c.objetos.splice(i + 1, 0, ...nuevas); pintaPaletas(); pedir();
+    });
     p.querySelectorAll("[data-mcapa]").forEach(bt => bt.onclick = () => {
       marca(); const l = propiasDe(o);
       if (bt.dataset.mcapa === "mas") l.push({m: "yeso", e: 15}); else l.pop();

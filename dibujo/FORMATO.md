@@ -139,6 +139,24 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
     solo si todos sus lados son de la misma línea; lo demás, a polilíneas abiertas encadenadas; cada objeto nuevo entra en el
     orden de dibujo del original del que sale (para que tape y se vea lo mismo);
   · lo que no se puede leer con seguridad se deja como polígono y se apunta en `capa.dudas: [{p, t}]` (panel de comprobaciones).
+  · Cómo lee los muros: primero las parejas de caras paralelas del macizo; donde no lo son (medianera con una cuña contra el muro
+    viejo, armario metido en el muro), una segunda pasada usa también las líneas de dentro (la de corte y, si no hay otra, la cara
+    fina de la hoja de Ytong). Entre dos caras tiene que haber macizo. No hace muros de una escalera (peldaños iguales en fila), de
+    un rectángulo suelto ni de menos de 85 mm sin tipo (marcos, vierteaguas, bandas de junta). Si el plano va a línea de corte,
+    una franja fina que no va a línea de corte no es muro.
+  · Tipo de muro por su papel: fachada (un lado da al exterior), medianera (un lado da a un recinto grande dibujado que no
+    contiene al muro: el vecino), muro interior de carga o tabique (por espesor); dentro de ese papel, el tipo de la biblioteca
+    con el mismo espesor total (±4 mm), con la capa de fuera (revoco, junta de contacto) del lado que toca. El grosor de las
+    líneas de acabado del dibujo no cuenta; los tipos de varias hojas (cámara, trasdosado) sí se reconocen por sus líneas.
+    Con tipo, el muro dibuja sus capas y las juntas de sus piezas, y se quitan las que el autor había dibujado a mano dentro
+    (acabados a menos de 2,5 cm de una cara, juntas de pieza con su resalte, la junta corta de un encuentro); las líneas de corte
+    de dentro y lo que no es del muro (el marco de una ventana) se quedan.
+- `muro.recrecido: [[x, y]…]`: anillos (mm, absolutos) de la parte de espesor variable del muro (la cuña de una medianera, de
+  ≤ 25 cm de media). Se dibuja con el muro sin línea entre los dos (salvo la junta fina con la hoja), se trama con su hoja
+  principal, va en el IFC dentro del mismo IfcWall y en Vectorworks como sólido extruido con la clase y la altura del muro.
+  Object Info › Variable Part › Detach lo separa en polilíneas cerradas.
+- `polilinea.junto: <id de muro>`: resto de macizo pegado a un muro pero ancho (un machón, un armario empotrado): polígono
+  aparte (sin relleno ni línea propia; su contorno sale con las líneas que tenía) que se dibuja con su muro, sin línea entre ellos.
 - Los espacios (clase BIM-recintos) no salen en las láminas salvo que el viewport active la clase.
 - `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
   comprobaciones ni el .vwx.

@@ -103,6 +103,8 @@ function pintaCapasMuros(L, lista, T, k, e, opDe) {
       if (nivel === "detallado" && DESPIECE[f.m]) continue;                          // las piezas se dibujan con sus juntas
       rellenaTrama(L, f.poli, tramaEn(f.m, nivel), T, k, e, col);
     }
+    // recrecido (parte de espesor variable del muro): con la trama de su hoja principal
+    if (w.recrecido && w.recrecido.length) { const cp = capasMuro(w), prin = cp ? cp.reduce((a, b) => b.e > a.e ? b : a).m : null; if (prin) for (const r of w.recrecido) if (r.length > 2) rellenaTrama(L, [[anillo_(r)]], tramaEn(prin, nivel === "detallado" ? "intermedio" : nivel), T, k, e, col); }
     if (nivel === "detallado") for (const j of g.juntas) lineaRecortada(L, j.a, j.b, j.poli, T, 0.05 * k * FAC.grosor, col || [0, 0, 0]);
     for (const [a, b] of g.lineas) lineaRecortada(L, a, b, g.reg, T, 0.05 * k * FAC.grosor, col || [0, 0, 0]);
   }

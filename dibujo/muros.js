@@ -112,7 +112,10 @@ const CACHE_MUROS = new Map();
 function geoMuros(lista, conEstudio) {
   const muros = lista.filter(o => o.t === "muro" && !o._oculto && (conEstudio || !o.estudio) && dist(o.a, o.b) > 1e-6);
   if (!muros.length) return {grupos: [], simbolos: []};
-  const clave = JSON.stringify(muros.map(w => [w.id, w.estudio, w.a, w.b, w.e, w.alin, w.clase, w.relleno, w.lw, w.linea, w.pluma, w.aberturas]));
+  // polígonos «junto» a un muro (lo que queda de un macizo pegado al muro al redibujar: la parte irregular de una medianera, el
+  // machón de una esquina): se dibujan con su muro, sin línea entre los dos
+  const juntos = new Map(); for (const o of lista) if (o.junto && o.t === "polilinea" && o.cerrada && o.v && o.v.length > 2) (juntos.get(o.junto) || juntos.set(o.junto, []).get(o.junto)).push(o.v.map(q => [q[0], q[1]]));
+  const clave = JSON.stringify(muros.map(w => [w.id, w.estudio, w.a, w.b, w.e, w.alin, w.clase, w.relleno, w.lw, w.linea, w.pluma, w.aberturas, w.recrecido, juntos.get(w.id)]));
   if (CACHE_MUROS.has(clave)) return CACHE_MUROS.get(clave);
   const grupos = new Map(), simbolos = [];
   for (const w of muros) {
@@ -120,6 +123,8 @@ function geoMuros(lista, conEstudio) {
     if (!grupos.has(k)) grupos.set(k, {ej: w, cuerpos: [], huecos: [], muros: []});
     const g = grupos.get(k); g.muros.push(w);
     const cp = cuerpoMuro(w, muros); g.cuerpos.push([cp.concat([cp[0]])]);
+    for (const r of w.recrecido || []) if (r.length > 2) g.cuerpos.push([r.concat([r[0]])]);     // parte de espesor variable del mismo muro
+    for (const r of juntos.get(w.id) || []) g.cuerpos.push([r.concat([r[0]])]);
     for (const ab of w.aberturas || []) { const ra = rectAbertura(w, ab); g.huecos.push([ra.concat([ra[0]])]); simbolos.push(...simbolosAbertura(w, ab).map(s => (s._de = w, s))); }
   }
   const out = {grupos: [], simbolos};
@@ -137,7 +142,7 @@ function geoMuros(lista, conEstudio) {
 // polígonos de las estancias cerradas por los muros (sin contar los huecos): los agujeros de la unión de los cuerpos
 function recintosMuros(lista) {
   const muros = lista.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6); if (!muros.length) return [];
-  let u; try { u = window.PC.union(...muros.map(w => [cuerpoMuro(w, muros).concat([cuerpoMuro(w, muros)[0]])])); } catch (e) { return []; }
+  let u; try { u = window.PC.union(...muros.map(w => [cuerpoMuro(w, muros).concat([cuerpoMuro(w, muros)[0]])]), ...muros.flatMap(w => (w.recrecido || []).filter(r => r.length > 2).map(r => [r.concat([r[0]])]))); } catch (e) { return []; }
   const out = []; for (const pol of u) for (const r of pol.slice(1)) out.push(r.slice(0, -1).map(q => [r3(q[0]), r3(q[1])]));
   return out;
 }
@@ -160,6 +165,13 @@ function extrusionesMuros(lista, capa) {
     }
   }
   return out;
+}
+
+// cuerpo de un muro con su recrecido (la parte de espesor variable: la cuña de una medianera): un solo contorno
+function cuerpoCompleto(w, muros) {
+  const c = cuerpoMuro(w, muros); if (!w.recrecido || !w.recrecido.length) return c;
+  try { const u = window.PC.union([c.concat([c[0]])], ...w.recrecido.filter(r => r.length > 2).map(r => [r.concat([r[0]])])); if (u.length === 1) return u[0][0].slice(0, -1); } catch (e) {}
+  return c;
 }
 
 /* ---- pintado */
@@ -194,12 +206,42 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
     }
     const gu = guionesDe(at.linea);
     if (gu !== "sin") for (const pol of g.poli) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
+    // junta entre el muro y su recrecido (la cara de la hoja contra la cuña): línea fina, como estaba dibujada
+    if (gu !== "sin") for (const w of g.muros) if (w.recrecido && w.recrecido.length) {
+      const c = cuerpoMuro(w, G.grupos.flatMap(x => x.muros));
+      for (const r of w.recrecido) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], mm = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (c.some((q, j) => distSeg(mm, q, c[(j + 1) % c.length]) < 1)) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(0.05 * k * FAC.grosor, null, col); } }
+    }
   }
   for (const s of G.simbolos) {
     const op = (opDe && opDe(s._de)) || {}; if (op.oculto) continue;
     const at = atrib(s), col = op.color || at.pluma;
     caminoObj(L, s, T);
     L.stroke(at.lw * k * FAC.grosor, s.linea === "_dintel" ? [1.2 * k * FAC.tipo, 0.8 * k * FAC.tipo] : null, col);
+  }
+}
+
+function dentroPoli(p, pts) { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+/* uniones de muros sueltos: cada extremo que queda cerca del eje de otro muro se alarga (o recorta) hasta él (L y T); si el
+   otro acaba también ahí, se alarga el otro (L). Si un muro mueve su extremo «a», sus aberturas se corren lo mismo. */
+function unirExtremos(segs) {
+  const mueve = (w, ext, P) => {
+    if (ext === "a" && w.aberturas && w.aberturas.length) { const {u} = ejeMuro(w), dt = (w.a[0] - P[0]) * u[0] + (w.a[1] - P[1]) * u[1]; for (const ab of w.aberturas) ab.pos = r3(ab.pos + dt); }
+    w[ext] = P;
+  };
+  for (const s of segs) for (const ext of ["a", "b"]) {
+    let mejor = null;
+    for (const x of segs) {
+      if (x === s) continue; const {u} = ejeMuro(s), {u: v} = ejeMuro(x); if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 0.05) continue;
+      const X = cruceRectas(s.a, u, x.a, v); if (!X) continue;
+      const P = s[ext], d = dist(P, X), lim = Math.max(s.e, x.e) * 0.75 + 5; if (d > lim) continue;
+      const tx = proyEje(x, X).t; if (tx < -x.e || tx > ejeMuro(x).L + x.e) continue;
+      if (!mejor || d < mejor.d) mejor = {d, X, x, tx};
+    }
+    if (mejor) {
+      const P = [r3(mejor.X[0]), r3(mejor.X[1])]; mueve(s, ext, P);
+      const x = mejor.x, Lx = ejeMuro(x).L;
+      if (mejor.tx < x.e * 0.75 + 5 && mejor.tx > -x.e - 5) mueve(x, "a", P.slice()); else if (mejor.tx > Lx - x.e * 0.75 - 5 && mejor.tx < Lx + x.e + 5) mueve(x, "b", P.slice());
+    }
   }
 }
 
@@ -220,6 +262,7 @@ function murosDesdeDibujo(objs, otros, op) {
   }
   const aristas = [];
   for (const {o, A} of anillos) for (let i = 0; i < A.length; i++) { const p = A[i], q = A[(i + 1) % A.length], L = dist(p, q); if (L < 20) continue; aristas.push({o, p, q, L, u: [(q[0] - p[0]) / L, (q[1] - p[1]) / L]}); }
+  for (const x of op.extra || []) { const L = dist(x.p, x.q); if (L < 20) continue; aristas.push({o: x.o, p: x.p, q: x.q, L, u: [(x.q[0] - x.p[0]) / L, (x.q[1] - x.p[1]) / L]}); }   // caras sueltas (líneas de corte dentro de un macizo), con el macizo a la izquierda
   const cand = [];
   for (let i = 0; i < aristas.length; i++) for (let j = i + 1; j < aristas.length; j++) {
     const A = aristas[i], B = aristas[j];
@@ -229,9 +272,23 @@ function murosDesdeDibujo(objs, otros, op) {
     const tB0 = (B.q[0] - A.p[0]) * A.u[0] + (B.q[1] - A.p[1]) * A.u[1], tB1 = (B.p[0] - A.p[0]) * A.u[0] + (B.p[1] - A.p[1]) * A.u[1];
     const t0 = Math.max(0, Math.min(tB0, tB1)), t1 = Math.min(A.L, Math.max(tB0, tB1));
     if (t1 - t0 < Math.max(op.solapeMin, d * 0.9)) continue;               // un «muro» más corto que grueso es el testero de otro (o un pilar)
+    // una línea fina solo hace de cara frente a una de verdad, y para una hoja de 10 cm o más (no un marco ni un vierteaguas)
+    // (si el plano no usa línea de corte, todo es fino: entonces vale entre dos finas)
+    if ((A.o._fina || B.o._fina) && ((A.o._fina && B.o._fina && !op.finasEntreSi) || d < (op.finasEntreSi ? op.emin : 100))) continue;
+    // entre las dos caras tiene que haber macizo (en un contorno con entrantes, dos lados enfrentados pueden tener aire en medio)
+    const M = A.o._macizo || B.o._macizo;
+    if (M && (M.caras || M.poli)) {
+      // con las caras del macizo si se tienen (la unión de polígonos puede fallar con astillas de décimas de mm)
+      const dentroM = M.caras ? q => M.caras.some(f => dentroPoli(q, f.pts) && !(f.huecos || []).some(h => dentroPoli(q, h.pts)))
+                              : q => M.poli.some(pol => dentroPoli(q, pol[0]) && !pol.slice(1).some(r => dentroPoli(q, r)));
+      const ok = [0.25, 0.5, 0.75].every(f => { const t = t0 + (t1 - t0) * f; return dentroM([A.p[0] + A.u[0] * t + nA[0] * d / 2, A.p[1] + A.u[1] * t + nA[1] * d / 2]); });
+      if (!ok) continue;
+    }
     cand.push({A, B, d, t0, t1});
   }
-  cand.sort((x, y) => x.d - y.d);
+  // primero las parejas de caras de verdad (contorno o línea de corte); una línea fina interior solo hace de cara si no hay otra
+  const pena = c => (c.A.o._fina ? 1000 : 0) + (c.B.o._fina ? 1000 : 0);
+  cand.sort((x, y) => x.d + pena(x) - y.d - pena(y));
   const cubierto = new Map(), libre = (ar, a, b) => !(cubierto.get(ar) || []).some(([x, y]) => Math.min(b, y) - Math.max(a, x) > 10);
   const segs = [];
   for (const c of cand) {
@@ -257,24 +314,7 @@ function murosDesdeDibujo(objs, otros, op) {
       s.a = [a0[0] + u[0] * t0, a0[1] + u[1] * t0]; s.b = [a0[0] + u[0] * t1, a0[1] + u[1] * t1]; segs.splice(j, 1); cambio = true;
     }
   }
-  // uniones: alargar los extremos hasta el eje del otro (L y T)
-  for (const s of segs) for (const ext of ["a", "b"]) {
-    let mejor = null;
-    for (const x of segs) {
-      if (x === s) continue; const {u} = ejeMuro(s), {u: v} = ejeMuro(x); if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 0.05) continue;
-      const X = cruceRectas(s.a, u, x.a, v); if (!X) continue;
-      const P = s[ext], d = dist(P, X), lim = Math.max(s.e, x.e) * 0.75 + 5; if (d > lim) continue;
-      const tx = proyEje(x, X).t; if (tx < -x.e || tx > ejeMuro(x).L + x.e) continue;
-      // no alargar hacia dentro del propio muro más de lo razonable
-      if (!mejor || d < mejor.d) mejor = {d, X, x, tx};
-    }
-    if (mejor) {
-      s[ext] = [r3(mejor.X[0]), r3(mejor.X[1])];
-      // si el otro acaba cerca del cruce, también se alarga (L)
-      const x = mejor.x, Lx = ejeMuro(x).L;
-      if (mejor.tx < x.e * 0.75 + 5 && mejor.tx > -x.e - 5) x.a = s[ext].slice(); else if (mejor.tx > Lx - x.e * 0.75 - 5 && mejor.tx < Lx + x.e + 5) x.b = s[ext].slice();
-    }
-  }
+  unirExtremos(segs);
   // huecos entre tramos alineados: puerta (arco), ventana (líneas a lo largo), hueco (líneas discontinuas); si no, se quedan separados
   const usados = new Set(), muros = segs.map(s => ({t: "muro", a: s.a.map(r3), b: s.b.map(r3), e: s.e, alin: "centro", clase: s.o.clase, relleno: s.o.relleno, aberturas: []}));
   for (const s of muros) { if (s.relleno === undefined) delete s.relleno; }

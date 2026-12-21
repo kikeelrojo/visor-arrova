@@ -269,6 +269,7 @@ const RED = (() => {
     const caras = [], agujeros = [];
     for (const c of G.ciclos) {
       const pts = c.map(h => h.desde.p), A = areaC(pts);
+      if (Math.abs(A) < 50 && c.length <= 4) continue;                // astillas (lados casi superpuestos): ni cara ni agujero
       (A > 1e-3 ? caras : agujeros).push({c, pts, A: Math.abs(A)});
     }
     // cada contorno en sentido horario (agujero de una cara o borde exterior de un trozo) va a la cara más pequeña que lo contiene
@@ -323,11 +324,48 @@ const RED = (() => {
     objs.forEach(rec);
     return out;
   }
+  // ¿dibuja el autor los muros con línea de corte? Longitud de líneas gruesas que tienen otra gruesa paralela enfrente a distancia
+  // de muro (8 cm a 80 cm): las dos caras de un muro. La línea del solar sola no cuenta.
+  function cortesEnPareja(T) {
+    const G = T.filter(s => s.cont && s.lw >= 0.1 && !LIGERAS.test(s.clase) && dist(s.a, s.b) >= 300), R = rejilla(G, 1000);
+    let total = 0;
+    G.forEach((s, i) => {
+      const L = dist(s.a, s.b), u = [(s.b[0] - s.a[0]) / L, (s.b[1] - s.a[1]) / L], n = [-u[1], u[0]]; let mejor = 0;
+      for (const j of R.cerca(lerp(s.a, s.b, 0.5), L / 2 + 800)) {
+        if (j === i) continue; const x = G[j], v = sub(x.b, x.a), Lx = len(v); if (Math.abs(cruz(u, [v[0] / Lx, v[1] / Lx])) > 0.02) continue;
+        const d = Math.abs(punto(sub(x.a, s.a), n)); if (d < 80 || d > 800) continue;
+        const t0 = punto(sub(x.a, s.a), u), t1 = punto(sub(x.b, s.a), u), sol = Math.min(L, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1));
+        if (sol > mejor) mejor = sol;
+      }
+      if (mejor >= 300) total += mejor;
+    });
+    return total;
+  }
   // un punto que cae dentro de la cara (junto a su arista más larga, hacia dentro)
   function puntoDentro(f) {
     let b = null, Lb = -1; for (const h of f.c) { const L = dist(h.desde.p, h.hacia.p); if (L > Lb) { Lb = L; b = h; } }
     const u = sub(b.hacia.p, b.desde.p), L = len(u), n = [-u[1] / L, u[0] / L], d = Math.min(5, Math.max(0.5, f.ancho / 4));
     const m = lerp(b.desde.p, b.hacia.p, 0.5); return [m[0] + n[0] * d, m[1] + n[1] * d];
+  }
+  // peldaños: cuatro o más piezas rectangulares iguales, de huella (20-40 cm) por ancho de escalera (60-160 cm), pegadas por su lado
+  // largo. Aunque vayan a línea de corte no son muro. (Las piezas de Ytong de un muro se tocan por el lado corto.)
+  function peldanos(R) {
+    const lados = f => { const s = f.P / 2, d = s * s - 4 * f.Aneta; if (d < 0) return null; const l = (s + Math.sqrt(d)) / 2, w = s - l; return {l, w}; };
+    const P = R.caras.filter(f => { if (f.huecos && f.huecos.length) return false; const x = lados(f); if (!x) return false; f._lw = x; return x.w >= 180 && x.w <= 420 && x.l >= 600 && x.l <= 1700; });
+    const de = new Map(); for (const f of P) for (const h of f.c) de.set(h, f);
+    const vec = new Map(P.map(f => [f, []]));
+    for (const f of P) {
+      const largo = new Map();
+      for (const h of f.c) { const g = de.get(h.par); if (!g || g === f) continue; largo.set(g, (largo.get(g) || 0) + dist(h.desde.p, h.hacia.p)); }
+      for (const [g, L] of largo) if (L >= 0.6 * Math.min(f._lw.l, g._lw.l) && Math.abs(f._lw.l - g._lw.l) <= 0.12 * f._lw.l) vec.get(f).push(g);
+    }
+    const out = new Set(), visto = new Set();
+    for (const f of P) {
+      if (visto.has(f)) continue; const comp = [], pila = [f]; visto.add(f);
+      while (pila.length) { const x = pila.pop(); comp.push(x); for (const y of vec.get(x)) if (!visto.has(y)) { visto.add(y); pila.push(y); } }
+      if (comp.length >= 4) comp.forEach(x => out.add(x));
+    }
+    return out;
   }
   function clasifica(R, op, polMuro) {
     const emax = op.emax || 800;
@@ -336,12 +374,13 @@ const RED = (() => {
     if (polMuro && polMuro.length) for (const f of R.caras) { if (f.ancho > emax * 0.6) continue; const p = puntoDentro(f); if (polMuro.some(P => dentro(p, P))) delAutor.add(f); }
     // candidatas a macizo: caras estrechas que no son mobiliario; se agrupan las contiguas (un muro con sus acabados son varias
     // franjas) y el grupo es macizo si su contorno exterior está dibujado con línea de corte (gruesa) en su mayor parte
-    let cand = R.caras.filter(f => !delAutor.has(f) && f.ancho <= emax * 0.6 && f.ligera < 0.3), de = new Map();
+    const escalera = peldanos(R);
+    let cand = R.caras.filter(f => !delAutor.has(f) && !escalera.has(f) && f.ancho <= emax * 0.6 && f.ligera < 0.3), de = new Map();
     // una franja estrecha cuyo borde libre (el que no toca otra franja) es línea fina no es muro: vidrio, alféizar, peldaño…
     const bordes = f => f.c.concat((f.huecos || []).flatMap(x => x.c));
     const enCand = new Set(cand.flatMap(bordes));
     // (en los planos de arrova a 1:100 los muros van a línea fina: la franja de vidrio se distingue porque no llega a 40 mm)
-    cand = cand.filter(f => { let p = 0, t = 0; for (const h of bordes(f)) { if (enCand.has(h.par)) continue; const L = dist(h.desde.p, h.hacia.p); t += L; if (h.e.s.lw >= 0.1 && !LIGERAS.test(h.e.s.clase)) p += L; } return t > 0 && (p / t >= 0.5 || f.ancho >= 40); });
+    cand = cand.filter(f => { let p = 0, t = 0; for (const h of bordes(f)) { if (enCand.has(h.par)) continue; const L = dist(h.desde.p, h.hacia.p); t += L; if (h.e.s.lw >= 0.1 && !LIGERAS.test(h.e.s.clase)) p += L; } return t === 0 || p / t >= 0.5 || (!op._aCorte && f.ancho >= 40); });     // sin borde libre: rodeada de franjas (la pieza central de un muro con acabados y juntas)
     cand.forEach((f, i) => { f.i = i; for (const h of bordes(f)) de.set(h, f); });
     const padre = cand.map((_, i) => i), raiz = i => padre[i] === i ? i : (padre[i] = raiz(padre[i]));
     for (const f of cand) for (const h of f.c.concat((f.huecos || []).flatMap(x => x.c))) { const g = de.get(h.par); if (g) padre[raiz(f.i)] = raiz(g.i); }
@@ -349,6 +388,9 @@ const RED = (() => {
     for (const f of R.caras) { f.tipo = delAutor.has(f) ? "macizo" : "objeto"; f.por = delAutor.has(f) ? "autor" : ""; }
     // cara a la que da cada arista (para saber si un grupo separa estancias)
     const caraDe = new Map(); for (const f of R.caras) for (const h of bordes(f)) caraDe.set(h, f);
+    // dos vueltas: primero se ve si el autor dibuja los muros con línea de corte; si lo hace, una franja fina que no va a línea
+    // de corte no es muro (marco de ventana, jardinera, peldaño), aunque tenga forma de muro
+    const lect = [];
     for (const g of grupos.values()) {
       const ids = new Set(g); let pes = 0, tot = 0, separa = 0;
       for (const f of g) for (const h of bordes(f)) {
@@ -361,14 +403,17 @@ const RED = (() => {
       // escalera, estantería, celosía: piezas iguales en fila (no es un muro aunque sea estrecho)
       const areas = g.map(f => f.Aneta).sort((a, b) => a - b), med = areas[Math.floor(areas.length / 2)];
       const repetido = g.length >= 3 && areas.filter(a => Math.abs(a - med) < med * 0.12).length >= Math.max(3, g.length * 0.6);
-      const dibujadoComoMuro = pes / tot >= 0.6;                                              // línea de corte gruesa
+      // línea de corte gruesa (pero una escalera, piezas iguales en fila y ancha, no es un muro aunque vaya a línea gruesa)
+      const dibujadoComoMuro = pes / tot >= 0.6 && !(repetido && ancho > 400);
       // una ventana en planta es una franja partida a lo largo (marco, vidrios: tiras finas); un muro, aunque lleve capas o el
       // símbolo del aislante cada poco, tiene la mayor parte de su masa en piezas casi tan anchas como él
       const anchoCaras = g.reduce((x, f) => x + f.ancho * f.Aneta, 0) / Math.max(1, A);
       // (y si el autor dibuja sus muros como polígonos cerrados, una franja que no lo es no se toma por muro)
       const pareceMuro = !(polMuro && polMuro.length) && anchoCaras >= 0.6 * ancho && !repetido && A >= 0.12e6 && largo >= 4 * ancho && ancho >= (op.emin || 50) * 0.8 && separa / tot >= 0.6;
-      if (dibujadoComoMuro || pareceMuro) for (const f of g) { f.tipo = "macizo"; f.por = dibujadoComoMuro ? "grueso" : "forma"; }
+      lect.push({g, dibujadoComoMuro, pareceMuro, largo});
     }
+    const aLineaDeCorte = op._aCorte || lect.filter(x => x.dibujadoComoMuro).reduce((t, x) => t + x.largo, 0) >= 5000;
+    for (const x of lect) if (x.dibujadoComoMuro || (x.pareceMuro && !aLineaDeCorte)) for (const f of x.g) { f.tipo = "macizo"; f.por = x.dibujadoComoMuro ? "grueso" : "forma"; }
     // banda fina (≤ 100 mm) entre un macizo y una línea de corte gruesa (la del solar o la del vecino): es una hoja más del
     // muro (aislamiento, junta, trasdosado del vecino) y va con él
     {
@@ -414,7 +459,7 @@ const RED = (() => {
     const objs = [];
     for (const m of Ms) for (const A of anillosMacizo(m)) objs.push({t: "polilinea", cerrada: true, v: A, clase, _orientado: true, _macizo: m});
     const r = murosDesdeDibujo(objs, otros, {saltoMax: 350});
-    r.muros = r.muros.filter(w => dist(w.a, w.b) > Math.max(20, (+w.e || 0) * 0.5));
+    r.muros = r.muros.filter(w => dist(w.a, w.b) >= Math.max(300, +w.e || 0));          // más corto que grueso: pilastra o testero, se queda como polígono
     return r;
   }
   // pilar: macizo de un solo contorno, compacto y pequeño (no es un muro aunque tenga caras enfrentadas)
@@ -430,50 +475,69 @@ const RED = (() => {
     if (w.alin === "izq") w.alin = "der"; else if (w.alin === "der") w.alin = "izq";
   }
   // capas de un muro a partir de las líneas interiores de su macizo paralelas al eje (revoco, yeso, trasdosados…)
-  function composicion(w, m, exterior) {
-    const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w), offs = [], usadas = [];
+  // composición de un muro. 1) Si las líneas que el autor dibujó dentro forman exactamente un tipo de la biblioteca, ese.
+  // 2) Si no, por su papel en el plano, como lo leería quien lo dibujó: fachada (da al exterior: revoco fuera, yeso dentro),
+  // medianera (da al vecino: junta de contacto con el muro del vecino, yeso dentro), muro interior de carga o tabique (yeso a
+  // las dos caras), con el tipo de ese papel cuyo espesor total coincide (±4 mm). El grosor de las líneas de acabado del dibujo
+  // no manda (es grafismo): manda el tipo. Si ningún tipo de ese papel tiene ese espesor, no se inventa nada.
+  function composicion(w, m, lado) {
+    const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w), e0 = +w.e || 0, offs = [], usadas = [];
     for (const h of m.interiores) {
       const v = sub(h.hacia.p, h.desde.p), Lh = len(v); if (Lh < Math.min(300, L * 0.3)) continue;
       if (Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) > 0.02) continue;
       const o = punto(sub(h.desde.p, w.a), n), t0 = punto(sub(h.desde.p, w.a), u), t1 = punto(sub(h.hacia.p, w.a), u);
       if (o >= oL - 0.5 || o <= oR + 0.5 || Math.max(t0, t1) < 0 || Math.min(t0, t1) > L) continue;
       if (!offs.some(x => Math.abs(x - o) < 1)) offs.push(o);
-      usadas.push(h);
     }
-    if (!offs.length) {
-      // sin líneas interiores: si el espesor es el de un tipo de la biblioteca acorde con su sitio (fachada / interior), ese tipo
-      const ext0 = exterior(w), e0 = +w.e || 0, cara = c => c.m;
-      const cand = MAT.muros.filter(x => Math.abs(espesorCapas(x.capas) - e0) <= 1.5 && !/zócalo|baño|aseo|patio|medianera|trasdosado|dos caras/i.test(x.n));
-      const vale = (x, l) => { const a = cara(l[0]), b = cara(l[l.length - 1]); return ext0 === "izq" ? a === "revoco" && b === "yeso" : ext0 === "der" ? a === "yeso" && b === "revoco" : a === "yeso" && b === "yeso"; };
-      const enCara = h => { const v = sub(h.hacia.p, h.desde.p), Lh = len(v); if (Lh < 0.5 || Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) > 0.02) return false; const o = punto(sub(h.desde.p, w.a), n), t0 = punto(sub(h.desde.p, w.a), u), t1 = punto(sub(h.hacia.p, w.a), u); return Math.max(t0, t1) > -e0 && Math.min(t0, t1) < L + e0 && (Math.abs(o - oL) < 1 || Math.abs(o - oR) < 1); };
-      const usadasC = m.interiores.filter(enCara);
-      const t = cand.find(x => vale(x, x.capas)); if (t) return {comp: t.n, deducida: true, usadas: usadasC};
-      const tv = cand.find(x => vale(x, x.capas.slice().reverse())); if (tv) return {comp: tv.n, deducida: true, voltear: true, usadas: usadasC};
-      return null;
-    }
-    const cortes = [oL].concat(offs.sort((a, b) => b - a), [oR]), capas = [];
-    for (let i = 0; i + 1 < cortes.length; i++) capas.push({e: Math.round((cortes[i] - cortes[i + 1]) * 10) / 10});
-    // materiales: lo fino (≤ 30 mm) en una cara es revoco por fuera y yeso por dentro; la hoja principal, Ytong (lo de arrova);
-    // entre dos hojas, la franja ancha es cámara; si una hoja es de ≤ 100 mm junto a una cámara, trasdosado de Ytong 70
-    const ext = exterior(w);                                            // "izq" | "der" | null
-    const imax = capas.reduce((m, c, i) => c.e > capas[m].e ? i : m, 0);
-    capas.forEach((c, i) => {
-      if (c.e <= 30.5) c.m = (i === 0 && ext === "izq") || (i === capas.length - 1 && ext === "der") ? "revoco" : (i === 0 || i === capas.length - 1 ? "yeso" : "cola");
-      else c.m = "ytong";
+    // lo que el muro pinta a partir de ahora: las líneas dibujadas dentro de su cuerpo (capas, juntas de piezas) y las que caen
+    // sobre sus caras (la junta con el muro al que llega)
+    // solo las que son del muro: las de acabado (paralelas, a menos de 2,5 cm de una cara), las que caen en las caras y las juntas
+    // de las piezas (de cara a cara del núcleo, cortas a lo largo). Lo demás que haya dentro (el marco de una ventana, un
+    // conducto) se conserva.
+    const cuerpo = cuerpoMuro(w, [w]), enCuerpo = p => dentro(p, cuerpo) || cuerpo.some((q, k) => distSeg(p, q, cuerpo[(k + 1) % cuerpo.length]) < 1);
+    const local = p => [punto(sub(p, w.a), u), punto(sub(p, w.a), n)];
+    const esJunta = new Map();
+    const junta = o => {
+      if (esJunta.has(o)) return esJunta.get(o);
+      const P = o.t === "linea" ? [o.a, o.b] : o.t === "polilinea" ? poliAprox(o) : null; let r = false;
+      if (P && P.length >= 3) { const q = P.map(local), t0 = Math.min(...q.map(x => x[0])), t1 = Math.max(...q.map(x => x[0])), s0 = Math.min(...q.map(x => x[1])), s1 = Math.max(...q.map(x => x[1])); r = t1 - t0 <= 250 && s1 - s0 >= 0.6 * (oL - oR) - 60 && s0 >= oR - 2 && s1 <= oL + 2; }
+      esJunta.set(o, r); return r;
+    };
+    const suyas = () => m.interiores.filter(h => {
+      if (!enCuerpo(lerp(h.desde.p, h.hacia.p, 0.5))) return false;
+      const v = sub(h.hacia.p, h.desde.p), Lh = len(v); if (Lh < 1e-6) return true;
+      const paralela = Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) <= 0.02, oh = punto(sub(h.desde.p, w.a), n);
+      if (paralela && (Math.abs(oh - oL) < 1 || Math.abs(oh - oR) < 1) && Lh <= 350) return true;   // junta corta de un encuentro en T, sobre la cara
+      if (h.e.s.lw >= 0.1 && !LIGERAS.test(h.e.s.clase)) return false;            // una línea de corte dentro (un hueco, una hornacina) se queda
+      if (Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) <= 0.02) {
+        const o = punto(sub(h.desde.p, w.a), n);
+        if (Math.abs(o - oL) < 1 || Math.abs(o - oR) < 1) return Lh <= 350;     // en la cara: solo la junta corta de un encuentro (una cara larga separa de otra cosa)
+        return o >= oL - 25 || o <= oR + 25;                                      // acabado: 1-2 cm
+      }
+      return (h.e.s.fuentes ? [...h.e.s.fuentes] : [h.e.s.o]).every(junta);
     });
-    const gruesas = capas.map((c, i) => [c, i]).filter(([c]) => c.e > 30.5);
-    if (gruesas.length >= 3) { const [c] = gruesas.reduce((a, b) => (b[1] !== imax && (a[1] === imax || b[0].e > a[0].e)) ? b : a, gruesas[0]); c.m = "camara"; }
-    // ¿es un tipo de la biblioteca? mismos materiales y espesores (±1,5 mm)
-    const igual = (x, l) => x.capas.length === l.length && x.capas.every((c, i) => c.m === l[i].m && Math.abs(c.e - l[i].e) <= 1.5);
-    // aceptada la composición, también son suyas las piezas cortas de esas mismas líneas (junto a los encuentros en T) y las
-    // que caen sobre las caras del muro (la junta entre dos muros que se tocan)
-    const sobre = h => { const v = sub(h.hacia.p, h.desde.p), Lh = len(v); if (Lh < 0.5 || Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) > 0.02) return false; const o = punto(sub(h.desde.p, w.a), n), t0 = punto(sub(h.desde.p, w.a), u), t1 = punto(sub(h.hacia.p, w.a), u); if (Math.max(t0, t1) < -(+w.e || 0) || Math.min(t0, t1) > L + (+w.e || 0)) return false; return offs.concat([oL, oR]).some(x => Math.abs(x - o) < 1); };
-    for (const h of m.interiores) if (!usadas.includes(h) && sobre(h)) usadas.push(h);
-    const t = MAT.muros.find(x => igual(x, capas)); if (t) return {comp: t.n, usadas};
-    const tv = MAT.muros.find(x => igual(x, capas.slice().reverse())); if (tv) return {comp: tv.n, voltear: true, usadas};
-    // las líneas interiores no forman un tipo conocido: no se inventa la composición (el muro queda con su espesor y las
-    // líneas se conservan tal cual, que pueden ser un conducto, una junta o un detalle)
-    return null;
+    if (offs.length) {
+      const cortes = [oL].concat(offs.sort((a, b) => b - a), [oR]), capas = [];
+      for (let i = 0; i + 1 < cortes.length; i++) capas.push({e: Math.round((cortes[i] - cortes[i + 1]) * 10) / 10});
+      capas.forEach((c, i) => { c.m = c.e <= 30.5 ? (i === 0 || i === capas.length - 1 ? "yeso" : "cola") : "ytong"; });
+      const igual = (x, l) => x.capas.length === l.length && x.capas.every((c, i) => (c.m === l[i].m || (c.e <= 30.5 && l[i].e <= 30.5)) && Math.abs(c.e - l[i].e) <= 1.5);
+      // (solo los tipos de varias hojas: los sencillos se deciden por su papel, que el grosor de las líneas de acabado no lo dice)
+      const t = MAT.muros.find(x => x.capas.length >= 4 && (igual(x, capas) || igual(x, capas.slice().reverse())));
+      if (t) { const exI = lado(w, 1), exD = lado(w, -1), fuera = k => k === "fuera" || k === "vecino"; return {comp: t.n, voltear: fuera(exD) && !fuera(exI), usadas: suyas()}; }
+    }
+    const izq = lado(w, 1), der = lado(w, -1);
+    let papel, ext = 0;                                                  // ext: 1 si el exterior / el vecino queda a la izquierda de a→b
+    if (izq === "fuera" || der === "fuera") { papel = "fachada"; ext = izq === "fuera" ? 1 : -1; if (izq === "fuera" && der === "fuera") papel = "fachada2"; }
+    else if (izq === "vecino" || der === "vecino") { papel = "medianera"; ext = izq === "vecino" ? 1 : -1; }
+    else papel = e0 >= 150 ? "interior" : "tabique";
+    const filtro = {fachada: x => /Fachada/i.test(x.n) && !/zócalo|dos caras/i.test(x.n), fachada2: x => /dos caras al exterior/i.test(x.n),
+      medianera: x => /Medianera/i.test(x.n) && !/patio|baño|aseo|zócalo|trasdosado/i.test(x.n),
+      interior: x => /Interior de carga/i.test(x.n) && !/zócalo|baldosa/i.test(x.n), tabique: x => /Tabique/i.test(x.n) && !/hall|baño/i.test(x.n)}[papel];
+    const cand = MAT.muros.filter(x => filtro(x) && Math.abs(espesorCapas(x.capas) - e0) <= 4)
+      .sort((a, b) => (/planta baja/i.test(a.n) ? 1 : 0) - (/planta baja/i.test(b.n) ? 1 : 0) || Math.abs(espesorCapas(a.capas) - e0) - Math.abs(espesorCapas(b.capas) - e0));
+    if (!cand.length) return null;
+    // la primera capa del tipo es la de fuera (revoco, junta con el vecino): si lo de fuera queda a la derecha, se da la vuelta
+    return {comp: cand[0].n, voltear: ext === -1, deducida: true, papel, usadas: suyas()};
   }
 
   /* ---------------------------------------------------------------- 5. salida */
@@ -514,6 +578,7 @@ const RED = (() => {
     T = suelda(absorbe(juntaAlineados(T, tol), 1), 1);
     const E = partir(T), G = grafo(E), R = recintos(G);
     if (op.debug) { const z = x => ({a: x.a, b: x.b, clase: x.clase || (x.s && x.s.clase), lw: x.lw || (x.s && x.s.lw)}); op.debug.S0 = S.map(z); op.debug.T = T.map(z); op.debug.E = E.map(z); op.debug.sueltas = G.sueltas.map(z); }
+    op._aCorte = cortesEnPareja(T) >= 8000;
     clasifica(R, op, poligonosMuro(objs, op));
     let Ms = macizos(R);
     // fuera de las plantas no se hacen muros (op.muros: "auto" por defecto, "si" para forzarlos, "no" para no hacer ninguno)
@@ -545,19 +610,75 @@ const RED = (() => {
     const pseudo = new Map(), otrosL = otros.slice();
     for (const h of G.aristas) if (!esMacizo(h)) { const l = {t: "linea", a: h.desde.p, b: h.hacia.p, clase: h.e.s.clase, linea: h.e.s.o.linea, _h: h}; pseudo.set(h, l); pseudo.set(h.par, l); otrosL.push(l); }
     for (const e of G.sueltas) otrosL.push({t: "linea", a: e.a, b: e.b, clase: e.s.clase, linea: e.s.o.linea, _e: e});
-    // clase de los muros: la de su contorno (la gruesa si el autor usa línea de corte; si no, la que él usó, para que se vea igual)
     // objeto que da la línea a un macizo: el de su contorno (la gruesa solo si domina, como en claseMuro)
     const claseContorno = m => { const ex = m.aristas.filter(h => !cubre(h)), pes = ex.filter(h => h.e.s.lw >= 0.1), Lp = pes.reduce((t, h) => t + dist(h.desde.p, h.hacia.p), 0), Lt = ex.reduce((t, h) => t + dist(h.desde.p, h.hacia.p), 0); const ej = mayoria(Lp >= 0.6 * Lt && pes.length ? pes : ex.length ? ex : m.aristas); return ej && (ej.o || ej); };
     const cubre = h => { const a = caraDe.get(h), b = caraDe.get(h.par); return a && b && a.tipo === "macizo" && b.tipo === "macizo"; };    // línea interior del macizo
-    const claseMuro = (() => { const c = new Map(), t = new Map(); for (const m of Ms) for (const h of m.aristas) { if (cubre(h)) continue; const k = h.e.s.clase, L = dist(h.desde.p, h.hacia.p); t.set(k, (t.get(k) || 0) + L); if (h.e.s.lw >= 0.1) c.set(k, (c.get(k) || 0) + L); } const mx = M => { let b = null, x = -1; for (const [k, L] of M) if (L > x) { x = L; b = k; } return [b, x]; }; const [bc, xc] = mx(c), [bt, xt] = mx(t); return bc && xc >= 0.6 * [...t.values()].reduce((a, b) => a + b, 0) ? bc : (bt || "l-0.13"); })();
+    // clase de los muros: la más fina que use el contorno de los macizos en buena parte; las líneas más gruesas del contorno (la
+    // de corte, la del solar) se conservan encima, así que el plano se ve igual aunque cada cara de un muro vaya con su línea
+    const claseMuro = (() => { const t = new Map(); let tot = 0; for (const m of Ms) for (const h of m.aristas) { if (cubre(h)) continue; const k = h.e.s.clase + "|" + h.e.s.lw, L = dist(h.desde.p, h.hacia.p); t.set(k, (t.get(k) || 0) + L); tot += L; } let b = null, lw = Infinity; for (const [k, L] of t) { const [c, w] = k.split("|"); if (L >= 0.1 * tot && +w < lw) { lw = +w; b = c; } } return b || "l-0.13"; })();
+    const lwMuro = +atrib({clase: claseMuro}).lw || 0.05;
     const pilares = Ms.filter(esPilar), MsM = Ms.filter(m => !pilares.includes(m));
     const W = MsM.length ? murosDeMacizos(MsM, otrosL, claseMuro) : {muros: [], usados: []};
+    // 2ª pasada: donde las caras del macizo no son paralelas (medianera irregular, cuña contra el muro viejo, armario metido en el
+    // muro), las líneas de corte que quedan dentro del macizo también hacen de cara: el muro de verdad es lo cortado entre ellas,
+    // y lo demás queda como polígono (relleno, contacto con el vecino)
+    if (MsM.length) {
+      // también las líneas finas interiores (la cara de la hoja de Ytong cuando detrás hay una cuña de relleno), pero con menos
+      // prioridad que las de corte
+      const cortada = h => h.e.s.lw >= 0.1 && !LIGERAS.test(h.e.s.clase) && h.e.s.cont !== false;
+      const util = h => !LIGERAS.test(h.e.s.clase) && h.e.s.cont !== false && dist(h.desde.p, h.hacia.p) >= 100;
+      for (const m of MsM) {
+        const extraM = m.interiores.filter(util); if (!extraM.length) continue;
+        let resto; try { resto = W.muros.length ? window.PC.difference(m.poli, ...W.muros.map(w => { const c = cuerpoMuro(w, W.muros); return [c.concat([c[0]])]; })) : m.poli; } catch (e) { continue; }
+        for (const pol of resto) {
+          const r0 = pol[0].slice(0, -1), A = Math.abs(areaC(r0)) - pol.slice(1).reduce((t, r) => t + Math.abs(areaC(r.slice(0, -1))), 0); if (A < 0.3e6) continue;
+          const extra = [];
+          for (const h of extraM) {
+            const p = lerp(h.desde.p, h.hacia.p, 0.5); if (!dentro(p, r0) || pol.slice(1).some(r => dentro(p, r.slice(0, -1)))) continue;
+            const o = {clase: claseMuro, _macizo: {poli: [pol]}, _fina: !cortada(h)};
+            extra.push({o, p: h.desde.p, q: h.hacia.p}, {o, p: h.hacia.p, q: h.desde.p});
+          }
+          if (!extra.length) continue;
+          const anillos = pol.map((r, k) => { let v = r.slice(0, -1); if ((k === 0) !== (areaC(v) > 0)) v = v.reverse(); return {t: "polilinea", cerrada: true, v, clase: claseMuro, _orientado: true, _macizo: {poli: [pol]}}; });
+          const r2 = murosDesdeDibujo(anillos, otrosL, {saltoMax: 350, extra, finasEntreSi: !op._aCorte});
+          for (const w of r2.muros) if (dist(w.a, w.b) >= Math.max(600, 2 * w.e)) W.muros.push(w);
+          W.usados.push(...r2.usados);
+        }
+      }
+      unirExtremos(W.muros);
+    }
     const exteriorDe = w => {
       // la cara de un muro que da al exterior: la que mira a un borde exterior del dibujo (fuera de toda cara)
       const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w), m = [w.a[0] + u[0] * L / 2, w.a[1] + u[1] * L / 2];
       const fuera_ = p => !R.caras.some(f => f.tipo !== "macizo" && dentro(p, f.pts) && !(f.huecos || []).some(h => dentro(p, h.pts))) && !Ms.some(mm => mm.poli.some(pol => dentro(p, pol[0]) && !pol.slice(1).some(r => dentro(p, r))));
       const pI = [m[0] + n[0] * (oL + 50), m[1] + n[1] * (oL + 50)], pD = [m[0] + n[0] * (oR - 50), m[1] + n[1] * (oR - 50)];
       return fuera_(pI) ? "izq" : fuera_(pD) ? "der" : null;
+    };
+    // qué hay a cada lado de un muro, a 15 cm de su cara: "fuera" (nada dibujado), "vecino" (un recinto grande que no está
+    // rodeado de muros: el solar o el edificio de al lado), "estancia" (un recinto de la casa) o "macizo" (otro muro que llega)
+    const fracMac = new Map(); for (const f of R.caras) { let t = 0, mm = 0; for (const h of f.c) { const L = dist(h.desde.p, h.hacia.p); t += L; const g = caraDe.get(h.par); if (g && g.tipo === "macizo") mm += L; } fracMac.set(f, t ? mm / t : 0); }
+    // recintos grandes dibujados como polígono cerrado (el solar, los edificios vecinos): si lo que hay al otro lado de la cara
+    // está en uno que no contiene al muro, es el vecino
+    const grandes = []; for (const o of objs) { if (!(o.t === "rect" || (o.t === "polilinea" && o.cerrada)) || LIGERAS.test(o.clase || "") || !continua(o)) continue; const P = o.t === "rect" ? esquinasRect(o) : poliAprox(o); if (P && Math.abs(areaC(P)) > 8e6) grandes.push(P); }
+    const ladoDe = (w, s) => {
+      const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w);
+      const mid = [w.a[0] + u[0] * L / 2, w.a[1] + u[1] * L / 2], suyos = grandes.filter(P => dentro(mid, P));
+      const votos = {};
+      for (const t of [0.25, 0.5, 0.75]) {
+        const m0 = [w.a[0] + u[0] * L * t, w.a[1] + u[1] * L * t];
+        // si al otro lado sigue habiendo macizo (la cuña de la medianera, otra hoja), se mira más allá (hasta 1,5 m)
+        let o = s > 0 ? oL + 150 : oR - 150, p, f;
+        for (let paso = 0; paso < 16; paso++) {
+          p = [m0[0] + n[0] * o, m0[1] + n[1] * o];
+          f = R.caras.filter(f => dentro(p, f.pts) && !(f.huecos || []).some(h => dentro(p, h.pts))).sort((a, b) => a.A - b.A)[0];
+          if (!f || f.tipo !== "macizo") break;
+          o += s > 0 ? 100 : -100;
+        }
+        const ajeno = grandes.some(P => !suyos.includes(P) && dentro(p, P)) && !suyos.some(P => dentro(p, P));
+        const k = ajeno ? "vecino" : !f ? "fuera" : f.tipo === "macizo" ? "macizo" : (f.tipo === "estancia" || fracMac.get(f) >= 0.3 || f.Aneta < 15e6) ? "estancia" : "vecino";
+        votos[k] = (votos[k] || 0) + 1;
+      }
+      return Object.keys(votos).sort((a, b) => votos[b] - votos[a])[0];
     };
     const enMacizo = (mm, w) => [0.1, 0.3, 0.5, 0.7, 0.9].some(t => { const p = lerp(w.a, w.b, t); return mm.poli.some(pol => dentro(p, pol[0]) && !pol.slice(1).some(r => dentro(p, r))); });
     const nuevos = [], cubiertas = new Set(), interioresUsadas = new Set();
@@ -586,14 +707,19 @@ const RED = (() => {
     }
     const cerradoQueda = o => { const r = raizDe.get(o) || o; return r === o && (r.t === "rect" || (r.t === "polilinea" && r.cerrada)) && !enMuro.has(r); };
     const deQuedan = h => fuentesDe(h).every(cerradoQueda);
+    const finos = new Set();
     for (const w of W.muros) {
       const m = Ms.find(mm => enMacizo(mm, w));
-      if (m) { const c = composicion(w, m, exteriorDe); if (c) { if (c.voltear) volteaMuro(w); for (const h of c.usadas || []) interioresUsadas.add(h), interioresUsadas.add(h.par); delete c.voltear; delete c.usadas; Object.assign(w, c); w.e = Math.round(espesorCapas(capasMuro(w)) * 10) / 10; } }
+      if (m) { const c = composicion(w, m, ladoDe); if (c) { if (c.voltear) volteaMuro(w); for (const h of c.usadas || []) interioresUsadas.add(h), interioresUsadas.add(h.par); delete c.voltear; delete c.usadas; Object.assign(w, c); w.e = Math.round(espesorCapas(capasMuro(w)) * 10) / 10; } }
       // relleno: solo si el macizo ya estaba relleno (polígono cerrado con relleno); si eran líneas, el muro va a línea (en
       // «sencillo» se ve solo el perímetro, como estaba dibujado)
       if (m) { const ej = claseContorno(m), r = raizDe.get(ej) || ej, cerr = r && (r.t === "rect" || (r.t === "polilinea" && r.cerrada)); if (!(cerr && atrib(r).relleno)) w.relleno = null; }
+      // un «muro» de menos de 85 mm que no es ningún tipo de la biblioteca (el tabique más fino es de 88) es otra cosa: un marco,
+      // un vierteaguas, una banda de junta. Se queda como polígono.
+      if (!w.comp && !w.capas && (+w.e || 0) < 85) { finos.add(w); continue; }
       w.id = nid(); nuevos.push(w);
     }
+    if (finos.size) { const resto = W.muros.filter(w => !finos.has(w)); W.muros.length = 0; W.muros.push(...resto); }
     for (const m of pilares) {
       for (const h of m.aristas) cubiertas.add(h), cubiertas.add(h.par);
       if (m.aristas.every(deQuedan)) continue;                                        // pilar que ya era un objeto cerrado
@@ -613,9 +739,19 @@ const RED = (() => {
         const P = pol.reduce((t, r) => t + r.slice(0, -1).reduce((x, q, i, a) => x + dist(q, a[(i + 1) % a.length]), 0), 0);
         if (A < 2500 || 2 * A / P < 8) continue;                                       // rebabas de las uniones y franjas de menos de 8 mm
         const ej = claseContorno(m), base = atributos(ej || {clase: claseMuro});
+        base.relleno = null;                                                        // un resto de macizo no se rellena: no tapa lo que lleva dentro
         // contorno con líneas distintas (p. ej. la del solar, gruesa, en un lado): el polígono va sin línea y cada tramo del
         // contorno sale con la suya, para que se vea igual que antes
         if (!uniforme(m.aristas.filter(h => !cubre(h)))) { base.linea = "sin"; restoMixto.push({m, tapado}); }
+        // resto pegado a un muro (la cuña de una medianera, el recrecido de una fachada): es parte de ese muro, se apunta en «muro»
+        // para que cuente con él en las mediciones
+        const pegado = tapado.map(w => { const c = cuerpoMuro(w, W.muros); let L = 0; const r = pol[0].slice(0, -1); for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], mm = lerp(a, b, 0.5); if (c.some((p, k) => distSeg(mm, p, c[(k + 1) % c.length]) < 1)) L += dist(a, b); } return {w, L}; }).sort((x, y) => y.L - x.L)[0];
+        // pegado a un muro y estrecho (≤ 25 cm de media: una cuña, un recrecido; no un armario metido en el muro): es parte de ese
+        // muro (la medianera es un solo muro aunque en un tramo sea más gruesa); el muro lo dibuja, lo mide y lo exporta con él
+        if (pegado && pegado.L >= 300 && 2 * A / P <= 250) { (pegado.w.recrecido = pegado.w.recrecido || []).push(pol[0].slice(0, -1).map(r2)); continue; }
+        // pegado pero ancho (un machón, un armario metido en el muro): polígono aparte, pero dibujado con el muro (sin la línea
+        // entre los dos, que no estaba); su contorno sale con las líneas que tenía
+        if (pegado && pegado.L >= 300) { base.junto = pegado.w.id; if (base.linea !== "sin") { base.linea = "sin"; restoMixto.push({m, tapado}); } }
         nuevos.push(desde(Object.assign({id: nid(), t: "polilinea", cerrada: true, v: pol[0].slice(0, -1).map(r2)}, base), ej && ej.o));
         if (!tapado.length && A > 0.25e6) dudas.push({p: pol[0][0].slice(), t: "macizo de " + (A / 1e6).toFixed(2).replace(".", ",") + " m² que no se ha podido leer como muro: se deja como polígono"});
       }
@@ -645,13 +781,14 @@ const RED = (() => {
     for (const h of G.aristas) {
       const interior = interiores.has(h) || interiores.has(h.par);          // línea dentro de un macizo: se conserva salvo que sea una capa del muro
       if (interior) { if (!interioresUsadas.has(h)) libres.push(h.e); continue; }
+      if (esMacizo(h) && !cubre(h) && h.e.s.lw > lwMuro + 1e-9 && !deQuedan(h)) { libres.push(h.e); continue; }   // línea gruesa del contorno: encima del muro
       if (cubiertas.has(h) || cubiertas.has(h.par) || esMacizo(h) || usadosOtros.has(pseudo.get(h)) || deQuedan(h)) continue;
       libres.push(h.e);
     }
     const deQuedanS = s => (s.fuentes ? [...s.fuentes] : [s.o]).every(cerradoQueda);
     for (const e of G.sueltas) if (!deQuedanS(e.s) && !otrosL.some(l => l._e === e && usadosOtros.has(l))) libres.push(e);
     for (const s of T) if (!s.cont && !deQuedanS(s)) libres.push({a: s.a, b: s.b, s});
-    for (const c of cadenas(libres)) {
+    for (const c of cadenas([...new Set(libres)])) {
       if (W.usados.includes(c.e.s.o) && c.e.s.o.t === "arco") continue;
       if (c.v.reduce((t, p, i) => i ? t + dist(p, c.v[i - 1]) : 0, 0) < 1) continue;   // restos de menos de 1 mm
       // una línea que dibujaban varios objetos (duplicados fundidos) se veía si lo hacía el de más arriba: va en su sitio
