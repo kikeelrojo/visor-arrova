@@ -59,7 +59,7 @@ def abierto(ruta):
 
 
 ORDEN = '''# documento: {ruta}
-# {nombre} · app de dibujo arrova: «{titulo}» (versión {version}) a .vwx (y .ifc si tiene muros o espacios)
+# {nombre} · app de dibujo arrova: «{titulo}» (versión {version}) a .vwx
 import sys, importlib
 sys.path.insert(0, "{d}")
 import a_vwx; importlib.reload(a_vwx)
@@ -96,16 +96,27 @@ def reinicia_vw_si_toca():
         log("reiniciar: %r" % (ex,))
 
 
-# segunda orden (con el .vwx ya abierto): el IFC, que Vectorworks solo puede sacar cuando ha regenerado las puertas, ventanas y
-# espacios que creó la primera
-ORDEN_IFC = '''# documento: {ruta}
-# {nombre} · app de dibujo arrova: IFC de «{titulo}»
-import sys, importlib
-sys.path.insert(0, "{d}")
-import a_vwx; importlib.reload(a_vwx)
-resultado = a_vwx.ifc_de_json({json!r}, {ifc!r}, guardar={ruta!r})
-fin = True
-'''
+FUNCIONES = "https://ehzfnxqmvaejuxzqkofd.supabase.co/functions/v1/"
+
+
+def escribe_ifc(js, ruta_ifc, titulo):
+    """El .ifc junto al .vwx: lo escribe ifc.js (en la función «dibujo-mcp») del mismo JSON que se ha convertido, con una planta
+    por capa con BIM y sin límite de plantas. No pasa por Vectorworks."""
+    doc = json.load(open(js, encoding="utf-8"))
+    tk = subprocess.run([os.path.join(VW, "visor_claude", "token.sh")], capture_output=True, text=True, timeout=40).stdout.strip()
+    req = urllib.request.Request(FUNCIONES + "dibujo-mcp/ifc", data=json.dumps({"doc": doc, "nombre": titulo}).encode("utf-8"), method="POST",
+                                 headers={"apikey": clave(), "Authorization": "Bearer " + tk, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        datos = r.read()
+        cuenta = r.headers.get("X-Ifc-Cuenta") or ""
+    if not datos.startswith(b"ISO-10303-21"):
+        raise ValueError("respuesta inesperada: %r" % datos[:120])
+    with open(ruta_ifc + ".tmp", "wb") as f:
+        f.write(datos)
+    os.replace(ruta_ifc + ".tmp", ruta_ifc)
+    return cuenta
+
+
 ORDEN_COPIA = '''# documento: {plantilla}
 # {nombre} · app de dibujo arrova: copia de «{origen}» para importarla (el original no se abre)
 import shutil
@@ -121,16 +132,6 @@ import de_vwx; importlib.reload(de_vwx)
 resultado = de_vwx.exportar({json!r}, {titulo!r})
 fin = True
 '''
-
-
-def puente_activo():
-    """¿Está abierto el puente (una sesión de órdenes) en el Vectorworks de Claude?"""
-    try:
-        e = json.load(open(os.path.join(SALIDA, "estado.json"), encoding="utf-8"))
-        latido = time.mktime(time.strptime(e.get("latido", "")[:19], "%Y-%m-%dT%H:%M:%S"))
-        return bool(e.get("activo")) and time.time() - latido < 90       # un latido viejo: el puente se cerró mal
-    except Exception:
-        return False
 
 
 def orden(texto, sufijo):
@@ -255,21 +256,13 @@ def main():
         res_ = r.get("resultado") if isinstance(r.get("resultado"), dict) else {}
         avisos = (res_.get("avisos") or [])
         avisos = [a for a in avisos if "creada" not in a]          # crear una trama o clase de la biblioteca no es un problema
-        # con muros o espacios: segunda orden para el IFC (junto al .vwx, mismo nombre)
-        if r.get("ok") and e.get("fase", "vwx") == "vwx" and res_.get("bim"):
-            # Vectorworks regenera las puertas, ventanas y espacios nuevos al cerrar el puente: el IFC va en la sesión siguiente
-            if puente_activo():
-                continue
-            n = orden(ORDEN_IFC.format(ruta=e["ruta"], nombre="{NOMBRE}", titulo=e.get("titulo", ""), d=D, json=os.path.join(COLA, e["id"] + ".json"), ifc=e["ruta"][:-4] + ".ifc"), "ifc_" + e["id"][:8])
-            e.update({"fase": "ifc", "orden": n, "t": time.time(), "avisos_vwx": avisos})
-            json.dump(e, open(p, "w", encoding="utf-8"))
-            log("ifc %s → %s" % (e["id"], n))
-            continue
-        if e.get("fase") == "ifc":
-            if err:
-                err = "El .vwx está hecho; el IFC no: " + err
-                r["ok"] = True
-            avisos = e.get("avisos_vwx", []) + avisos
+        # con muros o espacios: el .ifc junto al .vwx (mismo nombre)
+        if r.get("ok") and res_.get("bim"):
+            try:
+                cta = escribe_ifc(os.path.join(COLA, e["id"] + ".json"), e["ruta"][:-4] + ".ifc", e.get("titulo", ""))
+                log("ifc %s → %s %s" % (e["id"], e["ruta"][:-4] + ".ifc", cta))
+            except Exception as ex:
+                avisos.append("el .vwx está hecho pero el IFC no: %s" % (ex,))
         if not err and avisos:
             err = "Hecho, con avisos: " + "; ".join(avisos[:8])
         rpc("dib_vwx_hecho", {"p_id": e["id"], "p_ruta": None if not r.get("ok") else e["ruta"], "p_error": err})

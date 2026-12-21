@@ -109,12 +109,15 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - En .vwx (`a_vwx.py`): muros reales (`vs.Wall`, espesor, alturas, uniones con `JoinWalls`: 2 en L, 1 en T), puertas y ventanas
   como objetos Door y Window metidos en el muro (`AddSymToWall`), huecos como Door con «Opening», espacios como Space.
   Cada uno lleva su entidad IFC (IfcWallStandardCase, IfcDoor, IfcWindow, IfcSpace).
-- IFC: si el dibujo tiene muros o espacios, `dib_cola.py` pide una segunda orden (`a_vwx.ifc_de_json`) cuando se ha cerrado el puente
-  (Vectorworks solo regenera las puertas, ventanas y espacios nuevos al acabar la sesión que los crea) y deja el `.ifc` junto al `.vwx`.
-  La exportación IFC guardada en la plantilla asigna a las plantas Planta baja / primera / segunda / Cubierta las capas
-  «BIM-0 baja» … «BIM-3 cubierta»: por eso el .vwx lleva los muros, puertas, ventanas y espacios en esas capas (de la capa de la app
-  más baja a la más alta, con su escala y cota) y cada viewport muestra la capa BIM de su capa. Así el IFC sale completo también
-  exportándolo a mano desde Vectorworks, sin tocar los ajustes.
+- IFC: lo escribe `ifc.js` directamente del dibujo (IFC 2x3, Coordination View 2.0), sin pasar por Vectorworks: una planta
+  (IfcBuildingStorey) por cada capa de diseño con muros o espacios, con su nombre y su cota, **sin límite de plantas**; muros
+  (IfcWall con sus uniones), huecos (IfcOpeningElement), puertas y ventanas (IfcDoor, IfcWindow, metidas en su hueco), espacios
+  (IfcSpace), material si el muro lo tiene (`muro.material`) y cantidades base para mediciones. GUID estables entre exportaciones.
+  Sale desde la app (File o AEC › Export IFC), desde Claude (`export_ifc`) y junto al `.vwx` cuando se pasa a Vectorworks
+  (`dib_cola.py` lo pide a la función «dibujo-mcp», ruta `/ifc`, con el mismo JSON que se ha convertido).
+- En el `.vwx`, las cuatro primeras plantas con BIM van en las capas «BIM-0 baja» … «BIM-3 cubierta», que son las que la
+  exportación IFC guardada en la plantilla asigna a sus plantas; las demás, en «BIM-n <capa>». Cada viewport muestra la capa BIM
+  de su capa.
 - Los espacios (clase BIM-recintos) no salen en las láminas salvo que el viewport active la clase.
 - `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
   comprobaciones ni el .vwx.

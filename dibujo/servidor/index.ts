@@ -3,16 +3,23 @@
 // Dirección: https://<proyecto>.supabase.co/functions/v1/dibujo-mcp/<clave>   (la clave: config_privada «mcp_dibujo»)
 // El motor es el mismo código que usa la app: se carga del repositorio (rama main) al arrancar y cada 15 min
 const FUENTE = "https://raw.githubusercontent.com/kikeelrojo/visor-arrova/main/dibujo/";
-let Ops: any = null, cargado = 0;
+let Ops: any = null, IFCm: any = null, cargado = 0;
 async function motor() {
   if (Ops && Date.now() - cargado < 15 * 60e3) return Ops;
   try {
-    const t = await Promise.all(["lib2d.js", "nucleo.js", "muros.js", "ops.js", "biblioteca.json"].map(async f => { const r = await fetch(FUENTE + f + "?t=" + Date.now()); if (!r.ok) throw new Error(f + " " + r.status); return r.text(); }));
-    const src = "const window = globalThis; const document = {getElementById: () => null}; const localStorage = {getItem: () => null, setItem() {}, removeItem() {}};\n" + t.slice(0, 4).map(x => x.replace(/^"use strict";/m, "")).join("\n;\n") + "\n;BIB = " + t[4].trim() + ";\nreturn Ops;";
-    Ops = new Function(src)(); cargado = Date.now();
+    const t = await Promise.all(["lib2d.js", "nucleo.js", "muros.js", "ops.js", "ifc.js", "biblioteca.json"].map(async f => { const r = await fetch(FUENTE + f + "?t=" + Date.now()); if (!r.ok) throw new Error(f + " " + r.status); return r.text(); }));
+    const src = "const window = globalThis; const document = {getElementById: () => null}; const localStorage = {getItem: () => null, setItem() {}, removeItem() {}};\n" + t.slice(0, 5).map(x => x.replace(/^"use strict";/m, "")).join("\n;\n") + "\n;BIB = " + t[5].trim() + ";\nreturn {Ops, IFC};";
+    const m = new Function(src)(); Ops = m.Ops; IFCm = m.IFC; cargado = Date.now();
   } catch (e) { console.error("motor", e); if (!Ops) throw new Error("could not load the drawing engine: " + (e as Error).message); }
   return Ops;
 }
+async function ifcDe(doc: any, nombre: string, id?: string) {
+  await motor();
+  const r = IFCm.exportar(sinImagenes(doc), { nombre, id });
+  if (!r) throw new Error("the drawing has no walls or spaces: there is nothing for an IFC");
+  return r;
+}
+const nombreArchivo = (n: string) => (n || "dibujo").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim() || "dibujo";
 
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
 const SERVICIO = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -71,7 +78,8 @@ const HERR = [
   { name: "operations_help", description: "The operations for apply_operations and the object fields.", inputSchema: { type: "object", properties: {} } },
   { name: "underlay_segments", description: "Lines, arcs and texts of an underlay layer (DXF or PDF imported as vectors), to redraw on top: walls, axes… Filter by area.", inputSchema: { type: "object", properties: { drawing: { type: "string" }, layer: { type: "string", description: "Underlay layer (default: all underlay layers)" }, box: { type: "array", description: "[[x0,y0],[x1,y1]] mm" }, max: { type: "number" } }, required: ["drawing"] } },
   { name: "create_drawing", description: "Create a new empty drawing (one design layer «1.50 planos generales» at 1:50).", inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
-  { name: "export_to_vectorworks", description: "Ask Claude's Vectorworks on Enrique's Mac to build the .vwx (walls, doors, windows and spaces become real Vectorworks objects) and, if there are walls or spaces, the .ifc next to it (layers by elevation: Planta baja, primera, segunda, Cubierta). They appear in Claude › Vworks › dibujo › salida.", inputSchema: { type: "object", properties: { drawing: { type: "string" } }, required: ["drawing"] } },
+  { name: "export_to_vectorworks", description: "Ask Claude's Vectorworks on Enrique's Mac to build the .vwx (walls, doors, windows and spaces become real Vectorworks objects) and, if there are walls or spaces, the .ifc next to it (one storey per design layer with BIM, any number of storeys). They appear in Claude › Vworks › dibujo › salida.", inputSchema: { type: "object", properties: { drawing: { type: "string" } }, required: ["drawing"] } },
+  { name: "export_ifc", description: "IFC 2x3 (Coordination View 2.0) of the drawing, written directly from the app data (no Vectorworks needed): one storey per design layer with walls or spaces (name and elevation of the layer, any number of storeys), walls with their joins, openings, doors, windows, spaces, material when the wall has one, and base quantities for measurements. Returns the counts and a download link.", inputSchema: { type: "object", properties: { drawing: { type: "string" } }, required: ["drawing"] } },
 ];
 const texto = (t: string) => ({ content: [{ type: "text", text: t }] });
 async function llama(nombre: string, a: any) {
@@ -118,6 +126,11 @@ async function llama(nombre: string, a: any) {
       const g = await sb("/rest/v1/rpc/dib_guardar_ops", "POST", { p_id: null, p_doc: doc, p_version: 0, p_ops: [], p_autor: AUTOR_CLAUDE, p_nombre: doc.nombre, p_nota: "nuevo" });
       return texto(JSON.stringify(g));
     }
+    case "export_ifc": {
+      const d = await leeDibujo(a.drawing), r = await ifcDe(d.doc, d.nombre, d.id);
+      const c = r.cuenta;
+      return texto("IFC of «" + d.nombre + "» v" + d.version + ": " + c.plantas + " storeys, " + c.muros + " walls, " + c.puertas + " doors, " + c.ventanas + " windows, " + c.huecos + " openings, " + c.espacios + " spaces (" + Math.round(r.texto.length / 1024) + " KB).\nDownload: " + URL_SB + "/functions/v1/dibujo-mcp/" + (await clave()) + "/ifc/" + d.id);
+    }
     case "export_to_vectorworks": {
       const d = await leeDibujo(a.drawing);
       await sb("/rest/v1/dibujos?id=eq." + d.id, "PATCH", { vwx_pedido: new Date().toISOString(), vwx_hecho: null, vwx_error: null });
@@ -145,9 +158,27 @@ async function rpc(m: any) {
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-  const u = new URL(req.url), k = u.searchParams.get("k") || u.pathname.split("/").filter(Boolean).pop();
-  const ck = await clave();
-  if (!ck || k !== ck) return new Response("not found", { status: 404, headers: CORS });
+  const u = new URL(req.url), partes = u.pathname.split("/").filter(Boolean), i = partes.indexOf("dibujo-mcp");
+  const resto = i >= 0 ? partes.slice(i + 1) : partes.slice(-1);
+  try {
+    // POST …/dibujo-mcp/ifc  {doc, nombre}: el IFC de ese JSON, para la app y para el paso a Vectorworks (con la sesión del usuario)
+    if (resto.length === 1 && resto[0] === "ifc") {
+      if (req.method !== "POST") return new Response("method not allowed", { status: 405, headers: CORS });
+      const auth = req.headers.get("Authorization") || "";
+      const us = await fetch(URL_SB + "/auth/v1/user", { headers: { apikey: SERVICIO, Authorization: auth } });
+      if (!auth || !us.ok) return new Response("sign in first", { status: 401, headers: CORS });
+      const b = await req.json();
+      const r = await ifcDe(b.doc, b.nombre || (b.doc && b.doc.nombre) || "dibujo", b.id);
+      return new Response(r.texto, { headers: { ...CORS, "Content-Type": "application/x-step; charset=utf-8", "X-Ifc-Cuenta": JSON.stringify(r.cuenta), "Access-Control-Expose-Headers": "X-Ifc-Cuenta", "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nombreArchivo(b.nombre || (b.doc && b.doc.nombre)) + ".ifc") } });
+    }
+    const ck = await clave();
+    if (!ck || resto[0] !== ck && u.searchParams.get("k") !== ck) return new Response("not found", { status: 404, headers: CORS });
+    // GET …/dibujo-mcp/<clave>/ifc/<id>: descarga del IFC (el enlace que da export_ifc)
+    if (resto[1] === "ifc" && resto[2]) {
+      const d = await leeDibujo(decodeURIComponent(resto[2])), r = await ifcDe(d.doc, d.nombre, d.id);
+      return new Response(r.texto, { headers: { ...CORS, "Content-Type": "application/x-step; charset=utf-8", "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(nombreArchivo(d.nombre) + " v" + d.version + ".ifc") } });
+    }
+  } catch (e) { return new Response("error: " + ((e as Error).message || e), { status: 400, headers: CORS }); }
   if (req.method !== "POST") return new Response("method not allowed", { status: 405, headers: CORS });
   let cuerpo: any; try { cuerpo = await req.json(); } catch (_) { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, { status: 400, headers: CORS }); }
   const lote = Array.isArray(cuerpo), res = (await Promise.all((lote ? cuerpo : [cuerpo]).map(rpc))).filter(Boolean);

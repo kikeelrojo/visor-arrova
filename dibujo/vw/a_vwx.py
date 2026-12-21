@@ -473,17 +473,15 @@ class Conv:
             vs.Layer("_base")
 
     def capas_bim(self):
-        """Muros, puertas, ventanas y espacios en sus propias capas de diseño, «BIM-0 baja» … «BIM-3 cubierta» (de la capa más baja
-        a la más alta, con su escala y su cota): son las que la exportación IFC guardada en la plantilla asigna a Planta baja,
-        primera, segunda y Cubierta, así que el IFC sale completo también exportándolo a mano. Los viewports de cada capa de la
-        app muestran también su capa BIM."""
+        """Muros, puertas, ventanas y espacios en sus propias capas de diseño, «BIM-0 baja» … «BIM-3 cubierta» y luego «BIM-n <capa>»
+        (de la capa más baja a la más alta, con su escala y su cota). Las cuatro primeras son las que la exportación IFC guardada en
+        la plantilla asigna a sus plantas. Los viewports de cada capa de la app muestran también su capa BIM."""
         self.capa_bim = {}
         for i, (c, muros, espacios, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
             if i < len(NIVELES_IFC):
                 n = NIVELES_IFC[i]
             else:
                 n = "BIM-%d %s" % (i, c["n"])
-                _aviso("más de %d plantas con muros: «%s» no entra en las plantas del IFC de la plantilla" % (len(NIVELES_IFC), c["n"]))
             vs.Layer(n)
             L = vs.GetLayerByName(n)
             vs.SetLScale(L, float(c.get("escala", 100)))
@@ -741,44 +739,10 @@ def k_long(T):
     return getattr(T, "k_long", 1.0)
 
 
-# La exportación IFC guardada en plantilla_arrova.vwx asigna a las plantas del IFC (Planta baja, primera, segunda y Cubierta)
-# las capas con estos nombres (vienen del BIM de Lodosa): el BIM de la app va en ellas (Conv.capas_bim).
+# Las cuatro primeras plantas con BIM van en las capas que la exportación IFC guardada en plantilla_arrova.vwx asigna a Planta
+# baja, primera, segunda y Cubierta (vienen de Lodosa): así también sale bien exportando el IFC a mano desde Vectorworks.
+# El .ifc de la app no depende de eso: lo escribe ifc.js directamente del dibujo, con todas las plantas (dib_cola.py lo deja junto al .vwx).
 NIVELES_IFC = ["BIM-0 baja", "BIM-1 primera", "BIM-2 segunda", "BIM-3 cubierta"]
-
-
-def exportar_ifc(doc, ruta):
-    """IFC del archivo abierto con la exportación guardada en la plantilla (las capas BIM-0 baja … BIM-3 cubierta). Devuelve lo que lleva."""
-    import os
-    if not any(vs.GetLayerByName(n) for n in NIVELES_IFC):
-        return None
-    # las puertas, ventanas y espacios recién creados no tienen aún su geometría: sin redibujar no salen en el IFC
-    hs = []
-    vs.ForEachObject(lambda h: hs.append(h), "((T=WALL) | (PON='Door') | (PON='Window') | (PON='Space'))")
-    for h in hs:
-        vs.ResetObject(h)
-    vs.ReDrawAll()
-    vs.Layer(next(n for n in NIVELES_IFC if vs.GetLayerByName(n)))
-    if os.path.exists(ruta):
-        os.remove(ruta)
-    ok = vs.IFC_ExportNoUI(ruta)
-    t = open(ruta, encoding="utf-8", errors="ignore").read() if os.path.exists(ruta) else ""
-    cuenta = dict((k.lower(), t.count(k + "(")) for k in ("IFCWALLSTANDARDCASE", "IFCDOOR", "IFCWINDOW", "IFCSPACE", "IFCOPENINGELEMENT"))
-    if not ok or not sum(cuenta.values()):
-        _aviso("el IFC ha salido vacío")
-    return {"ruta": ruta, "cuenta": cuenta}
-
-
-def ifc_de_json(ruta_json, ruta_ifc, guardar=None):
-    """Segunda orden tras convertir (con el .vwx ya abierto): Vectorworks solo regenera las puertas, ventanas y espacios
-    nuevos al acabar la orden que los crea, así que el IFC se exporta en una orden aparte."""
-    del AVISOS[:]
-    with open(ruta_json, encoding="utf-8") as f:
-        doc = json.load(f)
-    r = {"ifc": exportar_ifc(doc, ruta_ifc)}
-    if guardar:
-        vs.SaveActiveDocument(guardar)
-    r["avisos"] = list(AVISOS)
-    return r
 
 
 def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
@@ -802,5 +766,5 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     r = {"cuenta": c.cuenta, "avisos": list(AVISOS)}
     if guardar:
         r["guardado"] = vs.SaveActiveDocument(guardar)
-    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios"))    # entonces dib_cola pide el IFC en otra orden
+    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios"))    # entonces dib_cola deja también el .ifc (ifc.js)
     return r

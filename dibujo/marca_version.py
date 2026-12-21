@@ -4,6 +4,6 @@ import re, time, os
 v = time.strftime("%Y%m%d%H%M")
 p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html"); s = open(p, encoding="utf-8").read()
 s = re.sub(r'(href="estilo\.css)(\?v=\d+)?"', r'\1?v=%s"' % v, s)
-s = re.sub(r'(src="(?:nucleo|muros|ops|bim|app|lib2d|lib3d|tresd)\.js)(\?v=\d+)?"', r'\1?v=%s"' % v, s)
+s = re.sub(r'(src="(?:nucleo|muros|ops|ifc|bim|app|lib2d|lib3d|tresd)\.js)(\?v=\d+)?"', r'\1?v=%s"' % v, s)
 open(p, "w", encoding="utf-8").write(s)
 print(v)
