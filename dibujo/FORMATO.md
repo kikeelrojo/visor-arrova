@@ -155,6 +155,12 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
     Con tipo, el muro dibuja sus capas y las juntas de sus piezas, y se quitan las que el autor había dibujado a mano dentro
     (acabados a menos de 2,5 cm de una cara, juntas de pieza con su resalte, la junta corta de un encuentro); las líneas de corte
     de dentro y lo que no es del muro (el marco de una ventana) se quedan.
+  · Si los muros van a línea de corte, esa línea es el límite: lo del otro lado (caja de ventana, rellano, encimera) no se une al
+    muro, y un hueco cuya única línea de corte es la de los muros vecinos no es muro. Una franja con las juntas de las piezas de
+    Ytong es muro aunque sus caras vayan a línea fina; un tabique fino (60-85) solo si sus dos caras van a línea de corte.
+  · Las medianeras se leen desde la línea del vecino (línea de corte con vecino a un lado y macizo al otro): un solo muro de punta
+    a punta, de 220, aunque lleve pegados armarios, cuñas u otros muros. Los demás tramos alineados del mismo espesor con macizo
+    entre ellos se funden, y cada muro llega hasta el fondo de su encuentro.
 - `muro.recrecido: [[x, y]…]`: anillos (mm, absolutos) de la parte de espesor variable del muro (la cuña de una medianera, un
   machón: lo macizo pegado al muro sin nada dibujado dentro). Se dibuja con el muro sin línea entre los dos (salvo la junta fina con la hoja), se trama con su hoja
   principal, va en el IFC dentro del mismo IfcWall y en Vectorworks como sólido extruido con la clase y la altura del muro.

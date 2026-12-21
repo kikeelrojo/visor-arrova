@@ -207,7 +207,8 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
     const gu = guionesDe(at.linea);
     if (gu !== "sin") for (const pol of g.poli) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
     // junta entre el muro y su recrecido (la cara de la hoja contra la cuña): línea fina, como estaba dibujada
-    if (gu !== "sin") for (const w of g.muros) if (w.recrecido && w.recrecido.length) {
+    // (en «sencillo» no: ahí el muro es solo su perímetro)
+    if (gu !== "sin") for (const w of g.muros) if (w.recrecido && w.recrecido.length && !(typeof detalleDe === "function" && detalleDe(w, e) === "sencillo")) {
       const c = cuerpoMuro(w, G.grupos.flatMap(x => x.muros));
       for (const r of w.recrecido) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], mm = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (c.some((q, j) => distSeg(mm, q, c[(j + 1) % c.length]) < 1)) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(0.05 * k * FAC.grosor, null, col); } }
     }
