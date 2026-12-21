@@ -1,0 +1,392 @@
+"use strict";
+/* ops.js · operaciones de la app de dibujo arrova. La misma lista la usan las herramientas de la app (muros, aberturas,
+   espacios) y Claude (servidor MCP en Supabase, que carga nucleo.js + muros.js + ops.js). Cada lote de operaciones se aplica
+   entero o no se aplica; nunca se toca un objeto bloqueado. Además: describir, comprobar, SVG y segmentos del plano de fondo. */
+const Ops = (() => {
+  const LISTA_OPS = {
+    add: "Add an object {target, object} → its id. target: {layer} (design layer name or id), {sheet} (sheet layer), or {sheet, viewport} (annotation of that viewport). Object fields as in FORMATO.md (mm).",
+    update: "Change fields {id, set: {...}, unset: [fields]}.",
+    delete: "Delete objects {ids}.",
+    move: "Move objects {ids, dx, dy}.",
+    rotate: "Rotate objects {ids, center: [x,y], angle (degrees, counter-clockwise)}.",
+    mirror: "Mirror objects {ids, p1, p2, duplicate?}.",
+    scale: "Scale objects {ids, center, fx, fy}.",
+    duplicate: "Duplicate objects {ids, dx, dy} → new ids.",
+    group: "Group objects {ids, name?} → group id.",
+    ungroup: "Ungroup {id}.",
+    set_class: "Set the class {ids, class}.",
+    move_to_layer: "Move objects to another design layer {ids, layer}.",
+    set_study: "Mark objects as study only {ids, on}: drawn dashed and faint, left out of PDF, areas, checks and .vwx.",
+    add_wall: "Add a wall {layer, a, b, thickness?, align? (center|left|right), height? (empty = layer wall height), class?, fill?} → id.",
+    add_walls: "Add a chain of joined walls {layer, points: [[x,y],…], closed?, thickness?, align?, height?, class?, fill?} → ids.",
+    add_opening: "Insert a door, window or opening in a wall {wall, type: door|window|opening, position (mm from wall start a to the centre) or point [x,y], width?, height?, sill?, hinge? (a|b), opens? (1 left of a→b, -1 right), leaves? (1|2)} → id.",
+    update_opening: "Change an opening {wall, id, set: {...}}.",
+    delete_opening: "Delete an opening {wall, id}.",
+    walls_from_drawing: "Convert closed polylines/rectangles of a layer (the structure, thick line or hatched) into walls, with doors (from swing arcs), windows (glass lines in gaps) and openings (dashed lintel lines) {layer, ids? (default: closed objects with line ≥ 0.13 mm or hatched), keep_source? (default false)} → wall ids.",
+    spaces_from_walls: "Create spaces (class BIM-recintos, become Vectorworks Space objects) in the rooms enclosed by walls {layer, names?: [..] in order, point?: [x,y] only the room containing it} → ids.",
+    add_layer: "Add a design layer {name, scale, elevation?, wall_height?} → id.",
+    update_layer: "Change a design layer {layer, set: {n, escala, cota, altMuro, vis}}.",
+    add_sheet: "Add a sheet layer {name, title?, paper?: [w,h] mm} → id.",
+    update_sheet: "Change a sheet layer {sheet, set: {...}}.",
+    add_viewport: "Add a viewport {sheet, name, scale, layers: [names], crop: [[x,y],[x,y]] model mm (rectangle), center: [x,y] paper mm} → id.",
+    update_viewport: "Change a viewport {sheet, viewport, set: {...}}.",
+    define_class: "Create or edit a class {name, lw?, linea?, pluma?, relleno?}.",
+  };
+  const fallo = m => { throw new Error(m); };
+  const num = (v, n) => { const x = +v; if (!isFinite(x)) fallo((n || "value") + " must be a number"); return x; };
+  const pt = (v, n) => { if (!Array.isArray(v) || v.length < 2) fallo((n || "point") + " must be [x, y]"); return [num(v[0], n), num(v[1], n)]; };
+
+  /* ---- buscar en el documento */
+  function todasListas(doc) {
+    const out = [];
+    for (const c of doc.capas || []) out.push({lista: c.objetos, capa: c});
+    for (const h of doc.hojas || []) { out.push({lista: h.objetos = h.objetos || [], hoja: h}); for (const v of h.viewports || []) out.push({lista: v.anotaciones = v.anotaciones || [], hoja: h, vp: v}); }
+    return out;
+  }
+  function busca(doc, id) {
+    for (const L of todasListas(doc)) {
+      const r = (lista, padres) => { for (const o of lista) { if (o.id === id) return Object.assign({o, lista, padres}, L); if (o.t === "grupo") { const x = r(o.objetos, padres.concat([o])); if (x) return x; } } return null; };
+      const x = r(L.lista, []); if (x) return x;
+    }
+    return null;
+  }
+  function capaDe(doc, ref) {
+    if (ref === undefined || ref === null || ref === "") return (doc.capas || [])[0] || fallo("the drawing has no design layers");
+    return (doc.capas || []).find(c => c.id === ref || c.n === ref) || fallo("design layer «" + ref + "» not found");
+  }
+  function hojaDe(doc, ref) { return (doc.hojas || []).find(h => h.id === ref || h.n === ref) || fallo("sheet layer «" + ref + "» not found"); }
+  function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
+  const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
+  function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "solido", "muro", "imagen"];
+  function compruebaObj(o) {
+    if (!o || typeof o !== "object") fallo("object missing");
+    if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
+    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], locus: ["p"]}[o.t] || [];
+    for (const k of req) pt(o[k], o.t + "." + k);
+    if (o.t === "polilinea" || o.t === "extrusion") { if (!Array.isArray(o.v) || o.v.length < 2) fallo(o.t + ".v needs 2+ vertices"); o.v.forEach(v => pt(v, o.t + ".v")); }
+    if (o.t === "grupo") { if (!Array.isArray(o.objetos)) fallo("grupo.objetos must be a list"); o.objetos.forEach(compruebaObj); }
+    if (o.t === "muro") { if (o.e !== undefined) num(o.e, "thickness"); for (const ab of o.aberturas || []) { num(ab.pos, "opening position"); num(ab.ancho, "opening width"); } }
+    const ids = x => { x.id = x.id || nid(); if (x.t === "grupo") x.objetos.forEach(ids); if (x.t === "muro") for (const ab of x.aberturas || []) ab.id = ab.id || nid(); };
+    ids(o); return o;
+  }
+  function destino(doc, t) {
+    t = t || {};
+    if (t.sheet !== undefined) { const h = hojaDe(doc, t.sheet); if (t.viewport !== undefined) { const v = vpDe(h, t.viewport); return v.anotaciones = v.anotaciones || []; } return h.objetos = h.objetos || []; }
+    return capaDe(doc, t.layer).objetos;
+  }
+
+  /* ---- muros */
+  const ALIN = {center: "centro", centre: "centro", left: "izq", right: "der", centro: "centro", izq: "izq", der: "der"};
+  function nuevoMuro(op, a, b) {
+    const w = {id: nid(), t: "muro", a: pt(a, "a"), b: pt(b, "b"), e: op.thickness !== undefined ? num(op.thickness, "thickness") : MURO.e, alin: ALIN[op.align || "center"] || "centro", clase: op.class || "l-0.13", aberturas: []};
+    if (op.height) w.alt = num(op.height, "height");
+    if (op.fill !== undefined) w.relleno = op.fill; else if (typeof BIB !== "undefined" && BIB.tramas && BIB.tramas["arv-fab2"]) w.relleno = {trama: "arv-fab2"};
+    if (dist(w.a, w.b) < 1) fallo("wall too short");
+    return w;
+  }
+  const TIPO_AB = {door: "puerta", window: "ventana", opening: "hueco", puerta: "puerta", ventana: "ventana", hueco: "hueco"};
+  function nuevaAbertura(w, op) {
+    const tipo = TIPO_AB[op.type || "door"] || fallo("type must be door, window or opening"), def = MURO[tipo];
+    let pos = op.position; if (pos === undefined && op.point) pos = proyEje(w, pt(op.point)).t; pos = num(pos, "position");
+    const ab = {id: nid(), tipo, pos, ancho: op.width !== undefined ? num(op.width, "width") : def.ancho, alto: op.height !== undefined ? num(op.height, "height") : def.alto};
+    if (tipo === "ventana") ab.antepecho = op.sill !== undefined ? num(op.sill, "sill") : def.antepecho;
+    if (tipo === "puerta") { ab.bisagra = op.hinge === "b" ? "b" : "a"; ab.abre = +op.opens === -1 ? -1 : 1; ab.hojas = +op.leaves === 2 ? 2 : 1; }
+    validaAbertura(w, ab);
+    return ab;
+  }
+  function validaAbertura(w, ab) {
+    const L = ejeMuro(w).L;
+    if (ab.pos - ab.ancho / 2 < -0.5 || ab.pos + ab.ancho / 2 > L + 0.5) fallo("the opening does not fit in the wall (wall " + Math.round(L) + " mm, opening " + Math.round(ab.pos - ab.ancho / 2) + "–" + Math.round(ab.pos + ab.ancho / 2) + ")");
+    for (const x of w.aberturas || []) if (x !== ab && x.id !== ab.id && Math.min(x.pos + x.ancho / 2, ab.pos + ab.ancho / 2) - Math.max(x.pos - x.ancho / 2, ab.pos - ab.ancho / 2) > 0.5) fallo("the opening overlaps another one in the same wall");
+  }
+
+  /* ---- las operaciones */
+  function aplicaUna(doc, op, res) {
+    const ids = () => (op.ids || (op.id ? [op.id] : [])).map(i => editable(doc, i));
+    switch (op.op) {
+      case "add": { const o = compruebaObj(clon(op.object)); destino(doc, op.target).push(o); return o.id; }
+      case "update": {
+        const x = editable(doc, op.id), o = x.o;
+        const s = op.set || {}; if ("id" in s || "t" in s && s.t !== o.t) fallo("id and type cannot change");
+        Object.assign(o, clon(s)); for (const k of op.unset || []) delete o[k];
+        compruebaObj(o); if (o.t === "muro") for (const ab of o.aberturas || []) validaAbertura(o, ab);
+        return o.id;
+      }
+      case "delete": { for (const x of ids()) { const i = x.lista.indexOf(x.o); if (i >= 0) x.lista.splice(i, 1); } return null; }
+      case "move": case "rotate": case "mirror": case "scale": {
+        const m = op.op === "move" ? M.mover(num(op.dx || 0), num(op.dy || 0)) : op.op === "rotate" ? M.girar(pt(op.center, "center"), num(op.angle, "angle")) : op.op === "mirror" ? M.simetria(pt(op.p1), pt(op.p2)) : M.escalar(pt(op.center, "center"), num(op.fx, "fx"), num(op.fy, "fy"));
+        const nuevos = [];
+        for (const x of ids()) {
+          if (op.duplicate) { const c = transformar(clon(x.o), m); const ren = y => { y.id = nid(); if (y.t === "grupo") y.objetos.forEach(ren); }; ren(c); delete c.bloq; x.lista.push(c); nuevos.push(c.id); }
+          else { const i = x.lista.indexOf(x.o), r = transformar(x.o, m); if (r !== x.o) x.lista[i] = r; }
+        }
+        return op.duplicate ? nuevos : null;
+      }
+      case "duplicate": { const out = []; for (const x of ids()) { const c = clon(x.o); const ren = y => { y.id = nid(); if (y.t === "grupo") y.objetos.forEach(ren); if (y.t === "muro") (y.aberturas || []).forEach(ab => ab.id = nid()); }; ren(c); delete c.bloq; transformar(c, M.mover(num(op.dx || 0), num(op.dy || 0))); x.lista.push(c); out.push(c.id); } return out; }
+      case "group": {
+        const xs = ids(); if (!xs.length) fallo("nothing to group"); const lista = xs[0].lista; if (xs.some(x => x.lista !== lista)) fallo("the objects must be in the same layer and group");
+        const g = {id: nid(), t: "grupo", clase: "None", objetos: xs.map(x => x.o)}; if (op.name) g.nombre = op.name;
+        const i = Math.max(...xs.map(x => lista.indexOf(x.o))); lista.splice(i + 1, 0, g); for (const x of xs) lista.splice(lista.indexOf(x.o), 1);
+        return g.id;
+      }
+      case "ungroup": { const x = editable(doc, op.id); if (x.o.t !== "grupo") fallo("not a group"); x.lista.splice(x.lista.indexOf(x.o), 1, ...x.o.objetos); return null; }
+      case "set_class": { for (const x of ids()) x.o.clase = String(op.class); return null; }
+      case "move_to_layer": { const c = capaDe(doc, op.layer); for (const x of ids()) { if (!x.capa) fallo("only objects of design layers can change layer"); x.lista.splice(x.lista.indexOf(x.o), 1); c.objetos.push(x.o); } return null; }
+      case "set_study": { for (const x of ids()) { if (op.on === false) delete x.o.estudio; else x.o.estudio = true; } return null; }
+      case "add_wall": { const w = nuevoMuro(op, op.a, op.b); capaDe(doc, op.layer).objetos.push(w); return w.id; }
+      case "add_walls": {
+        const P = (op.points || []).map(p => pt(p)); if (P.length < 2) fallo("points needs 2+ points");
+        const c = capaDe(doc, op.layer), out = [];
+        for (let i = 0; i < P.length - 1; i++) { const w = nuevoMuro(op, P[i], P[i + 1]); c.objetos.push(w); out.push(w.id); }
+        if (op.closed && P.length > 2 && dist(P[0], P[P.length - 1]) > 1) { const w = nuevoMuro(op, P[P.length - 1], P[0]); c.objetos.push(w); out.push(w.id); }
+        return out;
+      }
+      case "add_opening": { const x = editable(doc, op.wall); if (x.o.t !== "muro") fallo(op.wall + " is not a wall"); const ab = nuevaAbertura(x.o, op); (x.o.aberturas = x.o.aberturas || []).push(ab); return ab.id; }
+      case "update_opening": {
+        const x = editable(doc, op.wall), ab = (x.o.aberturas || []).find(a => a.id === op.id) || fallo("opening " + op.id + " not found");
+        const s = Object.assign({}, op.set || {}); const map = {type: "tipo", position: "pos", width: "ancho", height: "alto", sill: "antepecho", hinge: "bisagra", opens: "abre", leaves: "hojas"};
+        for (const k of Object.keys(s)) { const kk = map[k] || k; ab[kk] = kk === "tipo" ? (TIPO_AB[s[k]] || fallo("bad type")) : ["pos", "ancho", "alto", "antepecho", "abre", "hojas"].includes(kk) ? num(s[k], k) : s[k]; }
+        validaAbertura(x.o, ab); return ab.id;
+      }
+      case "delete_opening": { const x = editable(doc, op.wall); const i = (x.o.aberturas || []).findIndex(a => a.id === op.id); if (i < 0) fallo("opening not found"); x.o.aberturas.splice(i, 1); return null; }
+      case "walls_from_drawing": {
+        const c = capaDe(doc, op.layer); escalaPintado = c.escala || 50;
+        const fuentes = op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio && (o.t === "rect" || (o.t === "polilinea" && o.cerrada)) && (atrib(o).lw >= 0.12 || (atrib(o).relleno && atrib(o).relleno.trama)));
+        if (!fuentes.length) fallo("no closed structure objects found (thick line or hatched)");
+        const otros = c.objetos.filter(o => !fuentes.includes(o) && !o.bloq);
+        const r = murosDesdeDibujo(fuentes, otros);
+        if (!r.muros.length) fallo("no walls recognised: the structure must be closed polylines whose opposite sides are parallel");
+        for (const w of r.muros) { w.id = nid(); for (const ab of w.aberturas) ab.id = ab.id || nid(); c.objetos.unshift(w); }
+        if (!op.keep_source) for (const o of r.origen.concat(r.usados)) { const i = c.objetos.indexOf(o); if (i >= 0) c.objetos.splice(i, 1); }
+        res.avisos.push(r.muros.length + " walls, " + r.muros.reduce((s, w) => s + w.aberturas.length, 0) + " openings recognised");
+        return r.muros.map(w => w.id);
+      }
+      case "spaces_from_walls": {
+        const c = capaDe(doc, op.layer), rec = recintosMuros(c.objetos), out = [];
+        const yaHay = q => c.objetos.some(o => o.espacio && o.t === "polilinea" && o.cerrada && dentro(q, poliAprox(o)));
+        let i = 0;
+        for (const r of rec) {
+          const g = centroAnillo(r); if (op.point && !dentro(pt(op.point), r)) continue; if (yaHay(g)) continue;
+          const nombre = (op.names || [])[i] || ("Room " + (c.objetos.filter(o => o.clase === "BIM-recintos").length + 1)); i++;
+          const o = {id: nid(), t: "polilinea", cerrada: true, clase: "BIM-recintos", v: r, espacio: nombre};
+          c.objetos.push(o); out.push(o.id);
+        }
+        if (!doc.clases) doc.clases = {}; if (!doc.clases["BIM-recintos"]) doc.clases["BIM-recintos"] = {lw: 0.05, linea: (typeof BIB !== "undefined" && BIB.lineas && Object.keys(BIB.lineas).find(n => /dot|punt/i.test(n))) || null, pluma: [0, 0, 0], relleno: null};
+        if (!out.length) res.avisos.push("no new enclosed rooms found");
+        return out;
+      }
+      case "add_layer": { const c = {id: nid(), n: String(op.name || fallo("name needed")), escala: num(op.scale || 50, "scale"), vis: 0, objetos: []}; if (op.elevation !== undefined) c.cota = num(op.elevation); if (op.wall_height !== undefined) c.altMuro = num(op.wall_height); if ((doc.capas || []).some(x => x.n === c.n)) fallo("a layer with that name exists"); (doc.capas = doc.capas || []).push(c); return c.id; }
+      case "update_layer": { const c = capaDe(doc, op.layer); const s = op.set || {}; for (const k of ["n", "escala", "cota", "altMuro", "vis"]) if (k in s) c[k] = k === "n" ? String(s[k]) : num(s[k], k); return c.id; }
+      case "add_sheet": { const h = {id: nid(), n: String(op.name || fallo("name needed")), viewports: [], objetos: []}; if (op.title) h.titulo = op.title; if (op.paper) h.papel = pt(op.paper, "paper"); (doc.hojas = doc.hojas || []).push(h); return h.id; }
+      case "update_sheet": { const h = hojaDe(doc, op.sheet); Object.assign(h, clon(op.set || {})); return h.id; }
+      case "add_viewport": {
+        const h = hojaDe(doc, op.sheet), cr = op.crop || fallo("crop needed"), a = pt(cr[0]), b = pt(cr[1]);
+        const v = {id: nid(), n: op.name || "Viewport", escala: num(op.scale || 50, "scale"), centro: pt(op.center, "center"), recorte: [[Math.min(a[0], b[0]), Math.min(a[1], b[1])], [Math.max(a[0], b[0]), Math.min(a[1], b[1])], [Math.max(a[0], b[0]), Math.max(a[1], b[1])], [Math.min(a[0], b[0]), Math.max(a[1], b[1])]], capas: op.layers || (doc.capas || []).map(c => c.n), anotaciones: []};
+        (h.viewports = h.viewports || []).push(v); return v.id;
+      }
+      case "update_viewport": { const h = hojaDe(doc, op.sheet), v = vpDe(h, op.viewport); Object.assign(v, clon(op.set || {})); return v.id; }
+      case "define_class": { doc.clases = doc.clases || {}; const n = String(op.name || fallo("name needed")), c = doc.clases[n] || {}; for (const k of ["lw", "linea", "pluma", "relleno"]) if (k in op) c[k] = op[k]; c.editada = true; doc.clases[n] = c; return n; }
+    }
+    fallo("unknown operation «" + op.op + "». Operations: " + Object.keys(LISTA_OPS).join(", "));
+  }
+  // aplica un lote: todo o nada. Devuelve {doc, resultados, avisos} o lanza el error con el número de operación
+  function aplicar(doc, ops) {
+    if (!Array.isArray(ops)) ops = [ops];
+    const copia = JSON.parse(JSON.stringify(doc, (k, v) => k === "imagenes" ? undefined : v)), antes = D; D = copia;
+    if (doc.imagenes) copia.imagenes = doc.imagenes;                                   // las imágenes no se copian (no cambian)
+    const res = {resultados: [], avisos: []};
+    try {
+      ops.forEach((op, i) => { try { res.resultados.push(aplicaUna(copia, op, res)); } catch (e) { throw new Error("operation " + (i + 1) + " (" + op.op + "): " + e.message); } });
+    } finally { D = antes; }
+    res.doc = copia; return res;
+  }
+
+  /* ---- describir: resumen para leer de un vistazo */
+  function centroAnillo(r) { let A = 0, x = 0, y = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length], c = p[0] * q[1] - q[0] * p[1]; A += c; x += (p[0] + q[0]) * c; y += (p[1] + q[1]) * c; } return Math.abs(A) > 1e-9 ? [x / (3 * A), y / (3 * A)] : r[0]; }
+  function areaAnillo(r) { let A = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; A += p[0] * q[1] - q[0] * p[1]; } return Math.abs(A) / 2; }
+  function describir(doc) {
+    const antes = D; D = doc; const L = [];
+    try {
+      L.push("Drawing «" + (doc.nombre || "") + "» · units mm · template " + (doc.plantilla || "-"));
+      for (const c of doc.capas || []) {
+        const n = {}; let bloq = 0, est = 0; const r = l => { for (const o of l) { n[o.t] = (n[o.t] || 0) + 1; if (o.bloq) bloq++; if (o.estudio) est++; if (o.t === "grupo") r(o.objetos); } }; r(c.objetos);
+        escalaPintado = c.escala || 50; const cj = c.objetos.length ? cajaPts(c.objetos.map(cajaObj).filter(b => isFinite(b[0])).flatMap(b => [[b[0], b[1]], [b[2], b[3]]])) : null;
+        L.push("\nDesign layer «" + c.n + "» (id " + c.id + ") 1:" + c.escala + (c.cota ? " · elevation " + c.cota : "") + " · wall height " + (c.altMuro || MURO.alt) + " · " + (Object.entries(n).map(([t, k]) => k + " " + t).join(", ") || "empty") + (bloq ? " · " + bloq + " locked" : "") + (est ? " · " + est + " study" : "") + (cj && isFinite(cj[0]) ? " · extent [" + cj.map(Math.round).join(", ") + "]" : ""));
+        for (const w of c.objetos.filter(o => o.t === "muro")) L.push("  wall " + w.id + " " + w.a.map(Math.round) + " → " + w.b.map(Math.round) + " e " + w.e + " " + (w.alin || "centro") + (w.alt ? " h " + w.alt : "") + (w.bloq ? " LOCKED" : "") + ((w.aberturas || []).length ? " · " + w.aberturas.map(a => a.tipo + " " + a.id + " @" + Math.round(a.pos) + " w" + a.ancho + (a.tipo === "puerta" ? " hinge " + a.bisagra + " opens " + a.abre + (a.hojas === 2 ? " double" : "") : a.tipo === "ventana" ? " sill " + a.antepecho + " h " + a.alto : "")).join("; ") : ""));
+        for (const o of c.objetos.filter(o => o.espacio)) L.push("  space «" + o.espacio + "» " + o.id + " " + (areaNeta(o) / 1e6).toFixed(2) + " m²" + (o.estudio ? " (study)" : ""));
+      }
+      for (const h of doc.hojas || []) {
+        L.push("\nSheet layer «" + h.n + "» (id " + h.id + ")" + (h.titulo ? " «" + h.titulo + "»" : "") + " paper " + papelDe(h).join("×") + " · " + (h.objetos || []).length + " objects");
+        for (const v of h.viewports || []) L.push("  viewport «" + (v.n || "") + "» " + v.id + " 1:" + v.escala + " layers [" + (v.capas || []).join(", ") + "] centre " + v.centro.map(Math.round) + " · " + (v.anotaciones || []).length + " annotations");
+      }
+      const cl = new Set(); recorre(doc, o => cl.add(o.clase)); L.push("\nClasses in use: " + [...cl].filter(Boolean).sort().join(", "));
+      const p = comprobar(doc); L.push("Checks: " + p.filter(x => x.nivel === "error").length + " errors, " + p.filter(x => x.nivel === "aviso").length + " warnings");
+    } finally { D = antes; }
+    return L.join("\n");
+  }
+  function recorre(doc, f) { const r = l => { for (const o of l || []) { f(o); if (o.t === "grupo") r(o.objetos); } }; for (const c of doc.capas || []) r(c.objetos); for (const h of doc.hojas || []) { r(h.objetos); for (const v of h.viewports || []) r(v.anotaciones); } }
+
+  /* ---- comprobaciones: errores y avisos (las medidas son orientativas y se ajustan en doc.comprobar) */
+  const AJ = {puertaMin: 700, pasoMin: 900, cotaPtMax: 6, grosores: [0.03, 0.05, 0.07, 0.10, 0.13, 0.18, 0.25, 0.35, 0.50, 0.70], apagadas: []};
+  function comprobar(doc) {
+    const antes = D; D = doc; const out = [], aj = Object.assign({}, AJ, doc.comprobar || {}), off = new Set(aj.apagadas || []);
+    const pon = (nivel, regla, txt, x) => { if (!off.has(regla)) out.push(Object.assign({nivel, regla, txt}, x)); };
+    try {
+      for (const c of doc.capas || []) {
+        escalaPintado = c.escala || 50;
+        const objs = c.objetos.filter(o => !o.estudio), muros = objs.filter(o => o.t === "muro");
+        for (const o of objs) {
+          if ((o.t === "cota" || o.t === "cadena" || (o.t === "texto" && !o.en_modelo))) pon("aviso", "anotacion-en-capa", (o.t === "texto" ? "Text" : "Dimension") + " on the design layer: it should be a viewport annotation", {capa: c.id, ids: [o.id]});
+          if ((o.t === "cota" || o.t === "cadena") && (o.pt || 6) > aj.cotaPtMax) pon("aviso", "cota-pt", "Dimension text " + o.pt + " pt (max " + aj.cotaPtMax + ")", {capa: c.id, ids: [o.id]});
+          if (o.lw != null && !aj.grosores.some(g => Math.abs(g - o.lw) < 1e-6)) pon("aviso", "grosor", "Line weight " + o.lw + " mm is not in the ISO series", {capa: c.id, ids: [o.id]});
+          if (o.t === "polilinea" && !o.cerrada && o.v.length > 2 && dist(o.v[0], o.v[o.v.length - 1]) < 5) pon("aviso", "casi-cerrada", "Polyline almost closed (" + dist(o.v[0], o.v[o.v.length - 1]).toFixed(1) + " mm gap): close it", {capa: c.id, ids: [o.id]});
+        }
+        // duplicados
+        const vistos = new Map();
+        for (const o of objs) { if (o.t === "grupo" || o.t === "imagen") continue; const k = JSON.stringify(o, (key, v) => key === "id" || key === "nombre" ? undefined : (typeof v === "number" ? Math.round(v * 10) / 10 : v)); if (vistos.has(k)) pon("aviso", "duplicado", "Duplicated object (same geometry twice)", {capa: c.id, ids: [vistos.get(k), o.id]}); else vistos.set(k, o.id); }
+        // muros
+        for (const w of muros) {
+          for (const ext of ["a", "b"]) {
+            const P = w[ext], f = finCaras(w, ext, muros), [oL, oR] = carasMuro(w), {n} = ejeMuro(w);
+            const libre = dist(f.L, masN(P, n, oL)) < 0.01 && dist(f.R, masN(P, n, oR)) < 0.01;
+            if (!libre) continue;
+            for (const x of muros) { if (x === w) continue; const r = rectMuro(x); let d = Infinity; for (let i = 0; i < 4; i++) d = Math.min(d, distSeg(P, r[i], r[(i + 1) % 4])); if (dentro(P, r)) d = 0; const enUnion = dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO; if (!enUnion && d > 0.5 && d < 150) { pon("aviso", "muro-no-llega", "Wall end " + Math.round(d) + " mm from another wall: join them", {capa: c.id, ids: [w.id, x.id], p: P}); break; } }
+          }
+          const L = ejeMuro(w).L, abs = (w.aberturas || []).slice().sort((a, b) => a.pos - b.pos);
+          abs.forEach((ab, i) => {
+            if (ab.pos - ab.ancho / 2 < -0.5 || ab.pos + ab.ancho / 2 > L + 0.5) pon("error", "abertura-fuera", "Opening outside its wall", {capa: c.id, ids: [w.id]});
+            if (i && abs[i - 1].pos + abs[i - 1].ancho / 2 > ab.pos - ab.ancho / 2 + 0.5) pon("error", "abertura-solape", "Two openings overlap", {capa: c.id, ids: [w.id]});
+            if (ab.tipo === "puerta" && ab.ancho / (ab.hojas === 2 ? 2 : 1) < aj.puertaMin && ab.hojas !== 2) pon("aviso", "puerta-estrecha", "Door " + ab.ancho + " mm (less than " + aj.puertaMin + ")", {capa: c.id, ids: [w.id]});
+          });
+          for (const x of muros) if (x !== w && w.id < x.id) {
+            const {u} = ejeMuro(w), {u: v} = ejeMuro(x);
+            if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 1e-3 && proyEje(w, x.a).d < 1 && proyEje(w, x.b).d < 1) { const t0 = proyEje(w, x.a).t, t1 = proyEje(w, x.b).t; if (Math.min(L, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1)) > 1) pon("aviso", "muro-solape", "Two walls overlap", {capa: c.id, ids: [w.id, x.id]}); }
+          }
+        }
+        // barrido de puertas: lo que lo invade (muebles, otras puertas)
+        const barridos = [];
+        for (const w of muros) for (const ab of w.aberturas || []) if (ab.tipo === "puerta") for (const s of simbolosAbertura(w, ab)) if (s.t === "arco") barridos.push({w, ab, sector: [s.c].concat(ptsArco(s.c, s.r * 0.98, s.ini + 2, s.barrido - 4, 12))});
+        for (const b of barridos) {
+          for (const o of objs) {
+            if (o.t === "muro" || o.t === "texto" || o.t === "cota" || o.t === "cadena" || o.t === "imagen" || o.t === "locus" || o.espacio) continue;
+            const P = poliAprox(o.t === "grupo" || o.t === "simbolo" ? {t: "polilinea", cerrada: true, v: (() => { const k = cajaObj(o); return [[k[0], k[1]], [k[2], k[1]], [k[2], k[3]], [k[0], k[3]]]; })()} : o);
+            if (!P.length) continue;
+            if (P.some(q => dentro(q, b.sector)) || b.sector.some(q => dentro(q, P) && recorrido(o).cerrado)) pon("aviso", "barrido-puerta", "Something is in the swing of a door (" + b.ab.ancho + " mm)", {capa: c.id, ids: [b.w.id, o.id], p: b.sector[0]});
+          }
+          for (const b2 of barridos) if (b2 !== b && b.ab.id < b2.ab.id && (b2.sector.some(q => dentro(q, b.sector)) || b.sector.some(q => dentro(q, b2.sector)))) pon("aviso", "barrido-puerta", "Two door swings clash", {capa: c.id, ids: [b.w.id, b2.w.id], p: b.sector[0]});
+        }
+        // pasos estrechos entre caras de muros enfrentadas
+        const caras = []; for (const w of muros) { const [oL, oR] = carasMuro(w), {n, u} = ejeMuro(w); caras.push({w, p: masN(w.a, n, oL), q: masN(w.b, n, oL), nf: n, u}, {w, p: masN(w.a, n, oR), q: masN(w.b, n, oR), nf: [-n[0], -n[1]], u}); }
+        const cuerpos = muros.map(w => cuerpoMuro(w, muros));
+        for (let i = 0; i < caras.length; i++) for (let j = i + 1; j < caras.length; j++) {
+          const A = caras[i], B = caras[j]; if (A.w === B.w) continue;
+          if (A.nf[0] * B.nf[0] + A.nf[1] * B.nf[1] > -0.999) continue;
+          const d = (B.p[0] - A.p[0]) * A.nf[0] + (B.p[1] - A.p[1]) * A.nf[1]; if (d < 300 || d >= aj.pasoMin) continue;
+          const t = q => (q[0] - A.p[0]) * A.u[0] + (q[1] - A.p[1]) * A.u[1], LA = dist(A.p, A.q) * Math.sign(t(A.q) || 1);
+          const a0 = Math.min(0, LA), a1 = Math.max(0, LA), b0 = Math.min(t(B.p), t(B.q)), b1 = Math.max(t(B.p), t(B.q)), s0 = Math.max(a0, b0), s1 = Math.min(a1, b1);
+          if (s1 - s0 < 600) continue;
+          const m = [A.p[0] + A.u[0] * (s0 + s1) / 2 + A.nf[0] * d / 2, A.p[1] + A.u[1] * (s0 + s1) / 2 + A.nf[1] * d / 2];
+          if (cuerpos.some(cp => dentro(m, cp))) continue;
+          pon("aviso", "paso-estrecho", "Passage " + Math.round(d) + " mm wide (less than " + aj.pasoMin + ")", {capa: c.id, ids: [A.w.id, B.w.id], p: m});
+        }
+        // espacios
+        const esp = objs.filter(o => o.clase === "BIM-recintos");
+        for (const o of esp) if (!o.espacio) pon("aviso", "espacio-sin-nombre", "Space without a name", {capa: c.id, ids: [o.id]});
+        for (let i = 0; i < esp.length; i++) for (let j = i + 1; j < esp.length; j++) { try { const I = window.PC.intersection(poligonoSimple(esp[i]), poligonoSimple(esp[j])); const A = I.reduce((s, pol) => s + areaAnillo(pol[0]) - pol.slice(1).reduce((t, h) => t + areaAnillo(h), 0), 0); if (A > 1e4) pon("aviso", "espacio-solape", "Two spaces overlap (" + (A / 1e6).toFixed(2) + " m²)", {capa: c.id, ids: [esp[i].id, esp[j].id]}); } catch (e) { /* */ } }
+      }
+      // hojas
+      const posVP = new Map();
+      for (const h of doc.hojas || []) {
+        const P = papelDe(h); escalaPintado = 1;
+        for (const o of h.objetos || []) { if (o.caj) continue; const b = cajaObj(o); if (isFinite(b[0]) && (b[0] < -0.5 || b[1] < -0.5 || b[2] > P[0] + 0.5 || b[3] > P[1] + 0.5)) pon("error", "fuera-de-papel", "Object outside the paper", {hoja: h.id, ids: [o.id]}); }
+        const vps = h.viewports || [];
+        for (const v of vps) {
+          const g = geoVP(v), [m0, m1] = g.marco, x0 = Math.min(m0[0], m1[0]), x1 = Math.max(m0[0], m1[0]), y0 = Math.min(m0[1], m1[1]), y1 = Math.max(m0[1], m1[1]);
+          if (x0 < -0.5 || y0 < -0.5 || x1 > P[0] + 0.5 || y1 > P[1] + 0.5) pon("error", "fuera-de-papel", "Viewport «" + (v.n || "") + "» goes off the paper", {hoja: h.id, ids: [v.id]});
+          const k = (v.capas || []).slice().sort().join("|") + "@" + v.escala;
+          if (posVP.has(k)) { const o = posVP.get(k); if (o.h !== h && dist(o.v.centro, v.centro) > 0.5) pon("aviso", "misma-posicion", "Viewports at 1:" + v.escala + " of the same layers are not in the same place on «" + o.h.n + "» and «" + h.n + "»", {hoja: h.id, ids: [v.id]}); } else posVP.set(k, {h, v});
+        }
+        for (let i = 0; i < vps.length; i++) for (let j = i + 1; j < vps.length; j++) { const a = geoVP(vps[i]).marco, b = geoVP(vps[j]).marco; const ix = Math.min(Math.max(a[0][0], a[1][0]), Math.max(b[0][0], b[1][0])) - Math.max(Math.min(a[0][0], a[1][0]), Math.min(b[0][0], b[1][0])), iy = Math.min(Math.max(a[0][1], a[1][1]), Math.max(b[0][1], b[1][1])) - Math.max(Math.min(a[0][1], a[1][1]), Math.min(b[0][1], b[1][1])); if (ix > 1 && iy > 1) pon("aviso", "vp-solape", "Viewports «" + (vps[i].n || "") + "» and «" + (vps[j].n || "") + "» overlap", {hoja: h.id, ids: [vps[i].id, vps[j].id]}); }
+        for (const v of vps) for (const o of v.anotaciones || []) if ((o.t === "cota" || o.t === "cadena") && (o.pt || 6) > aj.cotaPtMax) pon("aviso", "cota-pt", "Dimension text " + o.pt + " pt (max " + aj.cotaPtMax + ")", {hoja: h.id, ids: [o.id]});
+      }
+    } finally { D = antes; }
+    return out;
+  }
+  function poligonoSimple(o) { const r = poliAprox(o); return [[r.concat([r[0]])]]; }
+
+  /* ---- SVG (vectorial; lo usa Claude para ver el dibujo) */
+  function lienzoSvg() {
+    const partes = [], pila = []; let d = "", nclip = 0;
+    const f = x => Math.round(x * 100) / 100, col = c => "rgb(" + c.join(",") + ")";
+    return {
+      partes,
+      moveTo(p) { d += "M" + f(p[0]) + " " + f(p[1]); }, lineTo(p) { if (!d) d = "M" + f(p[0]) + " " + f(p[1]); else d += "L" + f(p[0]) + " " + f(p[1]); },
+      bez(a, b, c) { d += "C" + [a, b, c].map(q => f(q[0]) + " " + f(q[1])).join(" "); }, close() { d += "Z"; },
+      stroke(w, dash, c) { if (d) partes.push('<path d="' + d + '" fill="none" stroke="' + col(c) + '" stroke-width="' + f(Math.max(w, 0.25)) + '"' + (dash ? ' stroke-dasharray="' + dash.map(f).join(" ") + '"' : "") + ' stroke-linecap="' + (dash ? "butt" : "round") + '" stroke-linejoin="round"/>'); d = ""; },
+      fillSolid(c) { if (d) partes.push('<path d="' + d + '" fill="' + col(c) + '"/>'); d = ""; },
+      discard() { d = ""; }, clip() { const id = "c" + (++nclip); partes.push('<clipPath id="' + id + '"><path d="' + d + '"/></clipPath><g clip-path="url(#' + id + ')">'); pila[pila.length - 1] = (pila[pila.length - 1] || 0) + 1; d = ""; },
+      save() { pila.push(0); }, restore() { const n = pila.pop() || 0; for (let i = 0; i < n; i++) partes.push("</g>"); d = ""; },
+      texto(p, txt, h, negrita, alin, giro, c, sup) { if (!txt) return; partes.push('<text x="' + f(p[0]) + '" y="' + f(p[1]) + '" font-family="Helvetica, Arial, sans-serif" font-size="' + f(h) + '"' + (negrita ? ' font-weight="bold"' : "") + ' fill="' + col(c) + '" text-anchor="' + (alin === "centro" ? "middle" : alin === "der" ? "end" : "start") + '"' + (giro ? ' transform="rotate(' + f(-giro) + " " + f(p[0]) + " " + f(p[1]) + ')"' : "") + '>' + esc(txt) + (sup ? '<tspan font-size="' + f(h * 0.6) + '" dy="' + f(-h * 0.4) + '">' + esc(sup) + '</tspan>' : "") + '</text>'); },
+    };
+  }
+  // vista de una capa (con todas las visibles en gris detrás) o de una hoja; ancho en px
+  function svg(doc, op) {
+    op = op || {}; const antes = D; D = doc;
+    try {
+      const W = Math.min(4000, Math.max(200, +op.width || 1600)), L = lienzoSvg();
+      let caja, pinta;
+      if (op.sheet !== undefined) {
+        const h = hojaDe(doc, op.sheet), P = papelDe(h); caja = [0, 0, P[0], P[1]];
+        pinta = (T, s) => { L.moveTo(T([0, 0])); L.lineTo(T([P[0], 0])); L.lineTo(T([P[0], P[1]])); L.lineTo(T([0, P[1]])); L.close(); L.stroke(0.5, null, [120, 120, 120]); pintaHojaSvg(L, h, T, s); };
+      } else {
+        const c = capaDe(doc, op.layer), otras = op.only ? [] : (doc.capas || []).filter(x => x !== c && x.vis !== false && x.vis !== 2);
+        const cs = [c].concat(otras); caja = null;
+        for (const x of cs) { escalaPintado = x.escala || 50; for (const o of x.objetos) { const b = cajaObj(o); if (isFinite(b[0])) caja = caja ? [Math.min(caja[0], b[0]), Math.min(caja[1], b[1]), Math.max(caja[2], b[2]), Math.max(caja[3], b[3])] : b; } }
+        if (op.box) caja = op.box.flat ? [op.box[0][0], op.box[0][1], op.box[1][0], op.box[1][1]] : caja;
+        if (!caja) caja = [0, 0, 10000, 7000];
+        pinta = (T, s) => { for (const x of otras.concat([c])) pintaListaSvg(L, x.objetos, T, s * (x.escala || 50), x.escala || 50, x === c ? null : [170, 170, 170]); };
+      }
+      const m = Math.max(caja[2] - caja[0], caja[3] - caja[1]) * 0.03 + 1, X0 = caja[0] - m, Y1 = caja[3] + m, s = W / (caja[2] - caja[0] + 2 * m), H = Math.round((caja[3] - caja[1] + 2 * m) * s);
+      const T = p => [(p[0] - X0) * s, (Y1 - p[1]) * s];
+      pinta(T, s);
+      return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '"><rect width="100%" height="100%" fill="#fff"/>' + L.partes.join("") + "</svg>";
+    } finally { D = antes; FAC = facVP(null); }
+  }
+  function pintaListaSvg(L, lista, T, k, e, gris) {
+    const vis = lista.filter(o => !o.estudio);
+    pintaMuros(L, vis, T, k, e, () => ({color: gris}));
+    for (const o of vis) if (o.t !== "muro") pintaObj(L, o, T, k, e, {color: gris});
+  }
+  function pintaHojaSvg(L, h, T, k) {
+    for (const v of h.viewports || []) {
+      const g = geoVP(v), Tm = p => T(g.S(p)); FAC = facVP(v);
+      L.save(); const m0 = g.marco[0], m1 = g.marco[1]; L.moveTo(T(m0)); L.lineTo(T([m1[0], m0[1]])); L.lineTo(T(m1)); L.lineTo(T([m0[0], m1[1]])); L.close(); L.clip();
+      for (const c of capasDeVP(v)) { const l = c.objetos.filter(o => !(v.clases && v.clases[o.clase] === false)); pintaListaSvg(L, l, Tm, k, v.escala, null); }
+      L.restore();
+      for (const o of v.anotaciones || []) if (!o.estudio) pintaObj(L, o, Tm, k, v.escala, {});
+      FAC = facVP(null);
+    }
+    for (const o of h.objetos || []) if (!o.estudio) pintaObj(L, o, T, k, 1, {});
+  }
+
+  /* ---- segmentos del plano de fondo (DXF/PDF importado): para redibujar encima */
+  function segmentosFondo(doc, op) {
+    op = op || {}; const antes = D; D = doc; const out = [];
+    try {
+      const capas = (doc.capas || []).filter(c => op.layer !== undefined ? (c.id === op.layer || c.n === op.layer) : c.fondo);
+      const b = op.box ? [Math.min(op.box[0][0], op.box[1][0]), Math.min(op.box[0][1], op.box[1][1]), Math.max(op.box[0][0], op.box[1][0]), Math.max(op.box[0][1], op.box[1][1])] : null;
+      const dentroC = q => !b || (q[0] >= b[0] && q[0] <= b[2] && q[1] >= b[1] && q[1] <= b[3]);
+      for (const c of capas) {
+        escalaPintado = c.escala || 50;
+        const r = (l, capaDxf) => { for (const o of l) { if (o.t === "grupo") { r(o.objetos, o.nombre || capaDxf); continue; } if (o.t === "texto") { if (dentroC(o.p)) out.push({texto: o.txt, p: o.p.map(r3), capa: capaDxf}); continue; } for (const [p, q] of segmentosObj(o)) if (dentroC(p) || dentroC(q)) out.push({a: p.map(r3), b: q.map(r3), capa: capaDxf}); if (o.t === "circulo" || o.t === "arco") if (dentroC(o.c)) out.push({arco: {c: o.c.map(r3), r: r3(o.r), ini: o.ini || 0, barrido: o.barrido || 360}, capa: capaDxf}); } };
+        r(c.objetos, c.n);
+      }
+    } finally { D = antes; }
+    const max = op.max || 3000;
+    return {total: out.length, segmentos: out.slice(0, max), cortado: out.length > max};
+  }
+
+  return {LISTA_OPS, aplicar, describir, comprobar, svg, segmentosFondo, busca, recorre, areaAnillo, centroAnillo, AJ};
+})();
+if (typeof window !== "undefined") window.Ops = Ops;

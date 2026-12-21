@@ -431,13 +431,158 @@ class Conv:
             vs.Layer(c["n"])
             L = vs.GetLayerByName(c["n"])
             vs.SetLScale(L, float(c.get("escala", 100)))
+            alt = float(c.get("altMuro") or 2700)
+            try:
+                vs.SetLayerElevation(L, float(c.get("cota") or 0), alt)
+            except Exception:
+                _aviso("no se pudo poner la cota de la capa %s" % c["n"])
             self.ctx = float(c.get("escala", 100))
+            muros, espacios = [], []
             for o in c.get("objetos", []):
+                if o.get("estudio"):
+                    continue                                   # de estudio: no sale
+                if o.get("t") == "muro":
+                    muros.append(o)
+                    continue
+                if o.get("clase") == "BIM-recintos" and o.get("espacio") and o.get("t") == "polilinea":
+                    espacios.append(o)
+                    continue
                 if o.get("t") in ("cota", "cadena") or (o.get("t") == "texto" and not o.get("en_modelo")):
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
                 self.objeto(o, lambda p: (float(p[0]), float(p[1])))
+            if muros:
+                self.muros(muros, alt)
+            for i, o in enumerate(espacios):
+                self.espacio(o, i + 1, alt)
         if not self.doc.get("capas"):
             vs.Layer("_base")
+
+    # ---------------------------------------------------------- BIM: muros, puertas, ventanas, huecos y espacios reales de VW
+    @staticmethod
+    def _eje(o):
+        a, b = o["a"], o["b"]
+        L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1e-9
+        u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        return L, u, (-u[1], u[0])
+
+    @staticmethod
+    def _caras(o):
+        e = float(o.get("e") or 300)
+        al = o.get("alin")
+        return (e, 0.0) if al == "izq" else (0.0, -e) if al == "der" else (e / 2.0, -e / 2.0)
+
+    def muros(self, lista, alt_capa):
+        """Muros de Vectorworks (eje centrado en el cuerpo), unidos en L y en T como en la app, con sus aberturas."""
+        hechos = []
+        for o in lista:
+            L, u, n = self._eje(o)
+            if L < 1:
+                continue
+            oL, oR = self._caras(o)
+            m = (oL + oR) / 2.0
+            A = (o["a"][0] + n[0] * m, o["a"][1] + n[1] * m)
+            B = (o["b"][0] + n[0] * m, o["b"][1] + n[1] * m)
+            vs.Wall(A, B)
+            w = vs.LNewObj()
+            vs.SetWallThickness(w, float(o.get("e") or 300))
+            zb = float(o.get("z0") or 0)
+            vs.SetWallOverallHeights(w, 0, 0, "", zb, 0, 0, "", zb + float(o.get("alt") or alt_capa))
+            vs.ResetObject(w)
+            try:                                               # el eje donde toca aunque la línea de control de las preferencias no sea el centro
+                c = vs.Get3DCntr(w)[0]
+                dx, dy = (A[0] + B[0]) / 2.0 - c[0], (A[1] + B[1]) / 2.0 - c[1]
+                if math.hypot(dx, dy) > 0.5:
+                    vs.HMove(w, dx, dy)
+            except Exception:
+                pass
+            self._atributos(w, o)
+            hechos.append((o, w, A, B))
+            self.cuenta["muros"] = self.cuenta.get("muros", 0) + 1
+        # uniones: L (extremos que coinciden) y T (extremo sobre el otro muro)
+        hechas = set()
+        for i, (o, w, A, B) in enumerate(hechos):
+            for ext, P, Pc in (("a", o["a"], A), ("b", o["b"], B)):
+                L, u, n = self._eje(o)
+                for j, (x, wx, Ax, Bx) in enumerate(hechos):
+                    if i == j:
+                        continue
+                    Lx, ux, nx = self._eje(x)
+                    if abs(u[0] * ux[1] - u[1] * ux[0]) < 1e-3:
+                        continue
+                    for extx, Q, Qc in (("a", x["a"], Ax), ("b", x["b"], Bx)):
+                        if math.hypot(P[0] - Q[0], P[1] - Q[1]) < 2 and (min(i, j), max(i, j)) not in hechas:
+                            hechas.add((min(i, j), max(i, j)))
+                            if not vs.JoinWalls(w, wx, Pc, Qc, 2, False, False):
+                                _aviso("no se pudo unir en L %s con %s" % (o.get("id"), x.get("id")))
+                    t = (P[0] - x["a"][0]) * ux[0] + (P[1] - x["a"][1]) * ux[1]
+                    s = (P[0] - x["a"][0]) * nx[0] + (P[1] - x["a"][1]) * nx[1]
+                    xL, xR = self._caras(x)
+                    if 2 < t < Lx - 2 and xR - 2 <= s <= xL + 2 and (i, j, "T") not in hechas:
+                        hechas.add((i, j, "T"))
+                        mx = (xL + xR) / 2.0
+                        Qp = (x["a"][0] + ux[0] * t + nx[0] * mx, x["a"][1] + ux[1] * t + nx[1] * mx)
+                        if not vs.JoinWalls(w, wx, Pc, Qp, 1, False, False):
+                            _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
+        for o, w, A, B in hechos:
+            for ab in o.get("aberturas") or []:
+                self.abertura(w, ab)
+            vs.ResetObject(w)
+
+    def abertura(self, w, ab):
+        tipo = ab.get("tipo", "puerta")
+        pio = "Window" if tipo == "ventana" else "Door"
+        flip_v = (ab.get("abre", 1) == -1)
+        flip_h = (ab.get("bisagra") == "b")
+        vs.AddSymToWall(w, float(ab.get("pos", 0)), 0, flip_h, flip_v, pio)
+        h = vs.LNewObj()
+        if not h or vs.GetTypeN(h) != 86:
+            _aviso("no se pudo meter %s en el muro" % tipo)
+            return None
+        ancho, alto = int(round(float(ab.get("ancho", 800)))), int(round(float(ab.get("alto", 2100))))
+        if pio == "Door":
+            vs.SetRField(h, "Door", "DoorWidth", str(ancho))
+            vs.SetRField(h, "Door", "DoorHeight", str(alto))
+            conf = "Swing Double" if ab.get("hojas") == 2 else ("Opening" if tipo == "hueco" else None)
+            if conf:
+                vs.SetRField(h, "Door", "Config", conf)
+                if vs.GetRField(h, "Door", "Config") != conf:
+                    _aviso("la puerta no aceptó la configuración «%s»" % conf)
+        else:
+            vs.SetRField(h, "Window", "OverallWidth", str(ancho))
+            vs.SetRField(h, "Window", "OverallHeight", str(alto))
+            vs.SetRField(h, "Window", "ElevationSetAt", "Head of Window")
+            vs.SetRField(h, "Window", "Elevation", str(int(round(float(ab.get("antepecho", 900)) + alto))))
+        if ab.get("nombre"):
+            try:
+                vs.SetName(h, ab["nombre"])
+            except Exception:
+                pass
+        vs.ResetObject(h)
+        self.cuenta["puertas" if pio == "Door" else "ventanas"] = self.cuenta.get("puertas" if pio == "Door" else "ventanas", 0) + 1
+        return h
+
+    def espacio(self, o, numero, alt):
+        """Espacio de Vectorworks (IfcSpace) con el contorno, el nombre y la altura libre."""
+        vs.ClosePoly()
+        vs.BeginPoly()
+        for v in o["v"]:
+            vs.AddPoint(float(v[0]), float(v[1]))
+        vs.EndPoly()
+        pol = vs.LNewObj()
+        h = vs.CreateCustomObjectPath("Space", pol, None)
+        if not h:
+            _aviso("no se pudo crear el espacio «%s»" % o.get("espacio"))
+            return None
+        vs.SetRField(h, "Space", "Name", str(o.get("espacio")))
+        vs.SetRField(h, "Space", "Number", str(o.get("numero") or numero))
+        try:
+            vs.SetRField(h, "Space", "Extrusion Height", str(int(round(float(o.get("alt") or alt)))))
+        except Exception:
+            pass
+        vs.SetClass(h, "BIM-recintos")
+        vs.ResetObject(h)
+        self.cuenta["espacios"] = self.cuenta.get("espacios", 0) + 1
+        return h
 
     # ---------------------------------------------------------- hojas y viewports
     def hojas(self):
@@ -467,7 +612,8 @@ class Conv:
             HS = lambda p, O=O: (O[0] + float(p[0]), O[1] + float(p[1]))
             self.ctx = 1.0
             for o in hj.get("objetos", []):
-                self.objeto(o, HS, 1.0)
+                if not o.get("estudio"):
+                    self.objeto(o, HS, 1.0)
             for v in hj.get("viewports", []):
                 if modelo:
                     self.viewport(v, S, PC, O, modelo, disenio, todas_clases)
@@ -530,6 +676,8 @@ class Conv:
         A.k_long = 1.0                                        # en el espacio ampliado las longitudes de modelo no cambian
         self.ctx = e
         for o in v.get("anotaciones", []):
+            if o.get("estudio"):
+                continue
             hs = self.objeto(o, A, e)
             for h in (hs if isinstance(hs, list) else [hs]):
                 if h:

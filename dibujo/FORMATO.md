@@ -73,6 +73,7 @@ Clases del documento (Navigation › Classes: New / Edit / Duplicate / Delete): 
 | `cadena` | `pts: [[x,y], …]`, `d`, `estilo` → cadena de cotas de VW |
 | `grupo` | `objetos: […]` |
 | `simbolo` | `def`, `p`, `giro`, `esc` |
+| `muro` | `a`, `b` (línea de control), `e` (espesor), `alin` ("centro"/"izq"/"der": el cuerpo centrado, a la izquierda o a la derecha de a→b), `alt` (vacío = `altMuro` de la capa), `z0`, `aberturas` |
 
 Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport**, nunca en la capa de diseño
 (regla de Enrique). Las cotas son siempre objetos cota de la clase `Dimension`.
@@ -95,3 +96,28 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - `D.simbolos[nombre] = {objetos, pagina}` (objetos alrededor del punto de inserción 0,0; `pagina`: tamaño en mm de papel). Instancia `simbolo`: `{nombre, p, giro?, escala?, espejo?}`. En .vwx, los de página se crean a la escala de la capa donde se usan.
 - `imagen` (plano de fondo): `{img, p (esquina inferior izquierda), w, h, opacidad}`; los datos en `D.imagenes[img]` (dataURL). No sale en el PDF vectorial.
 - Importar .vwx: `vw/de_vwx.py` (lo lanza `dib_cola.py` sobre una copia del archivo).
+
+## BIM: muros, puertas, ventanas y espacios (dic 2026)
+
+- `muro`: ver la tabla. Las uniones no se guardan: se calculan al dibujar (L a inglete, T hasta la cara del otro, nudos de 3+);
+  el contorno se dibuja una vez por clase y relleno, así que no hay líneas entre muros de la misma clase.
+- `muro.aberturas[]`: `{id, tipo: "puerta" | "ventana" | "hueco", pos (mm desde a hasta el centro), ancho, alto, antepecho (ventana),
+  bisagra: "a" | "b" (jamba con las bisagras), abre: 1 | -1 (hacia la izquierda o la derecha de a→b), hojas: 1 | 2}`.
+- Capa de diseño: `cota` (elevación, mm) y `altMuro` (altura de muro por defecto, 2700).
+- Espacios: polilíneas cerradas de la clase `BIM-recintos` con `espacio` (nombre). En .vwx son objetos Space de Vectorworks.
+  Las demás polilíneas con `espacio` (esquemas de superficies) siguen siendo polilíneas.
+- En .vwx (`a_vwx.py`): muros reales (`vs.Wall`, espesor, alturas, uniones con `JoinWalls`: 2 en L, 1 en T), puertas y ventanas
+  como objetos Door y Window metidos en el muro (`AddSymToWall`), huecos como Door con «Opening», espacios como Space.
+  Desde ahí Vectorworks exporta el IFC (IfcWall, IfcDoor, IfcWindow, IfcSpace).
+- `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
+  comprobaciones ni el .vwx.
+- `capa.fondo: true`: capa de plano de fondo importada (DXF o PDF vectorial), con un grupo bloqueado por cada capa del DXF.
+- `doc.comprobar`: ajustes de las comprobaciones (`puertaMin`, `pasoMin`, `cotaPtMax`, `apagadas: [reglas]`).
+
+## Operaciones (ops.js)
+
+Lo que cambia el dibujo desde las herramientas de muros/aberturas/espacios y desde Claude pasa por `Ops.aplicar(doc, ops)`:
+una lista de operaciones que se aplica entera o no se aplica y que nunca toca un objeto bloqueado (`Ops.LISTA_OPS` las describe).
+Claude las manda por el servidor MCP (`servidor/index.ts`, función «dibujo-mcp» de Supabase, que carga estos mismos archivos de la
+rama main). Cada lote queda en `dibujos_ops` con la versión a la que lleva el dibujo; si la app tiene cambios sin guardar, aplica
+esos lotes encima en vez de guardar una copia.

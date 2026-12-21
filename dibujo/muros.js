@@ -1,0 +1,306 @@
+"use strict";
+/* muros.js · muros, puertas, ventanas y huecos (BIM) de la app de dibujo arrova. Geometría y pintado, compartidos por la
+   pantalla, el PDF, el SVG del servidor (Claude) y el paso a .vwx (que los convierte en muros, puertas, ventanas y
+   espacios reales de Vectorworks).
+
+   Muro: {t: "muro", a, b (eje), e (espesor), alin: "centro" | "izq" | "der" (el cuerpo a la izquierda o a la derecha de la
+   línea dibujada, como la línea de control de Vectorworks), alt (altura; vacío = la de la capa), clase, relleno,
+   aberturas: [{id, tipo: "puerta" | "ventana" | "hueco", pos (mm desde a hasta el centro), ancho, alto, antepecho,
+   bisagra: "a" | "b" (lado de la jamba con las bisagras), abre: 1 | -1 (hacia la izquierda o la derecha de a→b), hojas: 1 | 2}]}
+   Las uniones se resuelven solas: en L a inglete, en T hasta la cara del otro muro; el contorno se dibuja una vez por clase. */
+
+const MURO = {alt: 2700, e: 300, puerta: {ancho: 800, alto: 2100}, ventana: {ancho: 1200, alto: 1200, antepecho: 900}, hueco: {ancho: 900, alto: 2100}};
+const TOL_MURO = 2;                                           // mm: extremos que se tocan
+
+/* ---- ejes y caras */
+function ejeMuro(w) { const L = dist(w.a, w.b) || 1e-9, u = [(w.b[0] - w.a[0]) / L, (w.b[1] - w.a[1]) / L]; return {L, u, n: [-u[1], u[0]]}; }
+// desplazamientos de las dos caras respecto a la línea dibujada (izquierda, derecha), con la normal izquierda de a→b
+function carasMuro(w) { const e = +w.e || MURO.e; return w.alin === "izq" ? [e, 0] : w.alin === "der" ? [0, -e] : [e / 2, -e / 2]; }
+const masN = (p, n, o) => [p[0] + n[0] * o, p[1] + n[1] * o];
+function cruceRectas(p, u, q, v) { const den = u[0] * v[1] - u[1] * v[0]; if (Math.abs(den) < 1e-9) return null; const t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den; return [p[0] + u[0] * t, p[1] + u[1] * t]; }
+function proyEje(w, p) { const {u, L} = ejeMuro(w); const t = (p[0] - w.a[0]) * u[0] + (p[1] - w.a[1]) * u[1]; return {t, L, d: Math.abs((p[0] - w.a[0]) * u[1] - (p[1] - w.a[1]) * u[0])}; }
+// rectángulo del cuerpo sin uniones (selección, caja, imán)
+function rectMuro(w, t0, t1) {
+  const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w); if (t0 === undefined) { t0 = 0; t1 = L; }
+  const A = [w.a[0] + u[0] * t0, w.a[1] + u[1] * t0], B = [w.a[0] + u[0] * t1, w.a[1] + u[1] * t1];
+  return [masN(A, n, oR), masN(B, n, oR), masN(B, n, oL), masN(A, n, oL)];
+}
+
+/* ---- uniones: para cada extremo, el punto donde acaba cada cara */
+function finCaras(w, extremo, lista) {
+  const P = extremo === "a" ? w.a : w.b, {u: u0, n} = ejeMuro(w), u = extremo === "a" ? u0 : [-u0[0], -u0[1]];   // u: de P hacia dentro del muro
+  const [oL, oR] = carasMuro(w), FL = masN(P, n, oL), FR = masN(P, n, oR);
+  const otros = lista.filter(x => x !== w && x.t === "muro" && dist(x.a, x.b) > 1e-6);
+  // en L: otro muro que acaba en el mismo punto
+  const enL = otros.filter(x => dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO);
+  if (enL.length === 1) {
+    const x = enL[0], Q = dist(x.a, P) < TOL_MURO ? "a" : "b", {u: ux0, n: nx} = ejeMuro(x), ux = Q === "a" ? ux0 : [-ux0[0], -ux0[1]];
+    const par = Math.abs(u[0] * ux[1] - u[1] * ux[0]) < 1e-3;
+    if (!par) {
+      const [xL, xR] = carasMuro(x);
+      // cara interior: la que mira hacia el otro muro
+      const izqDentro = n[0] * ux[0] + n[1] * ux[1] > 0, xIzqDentro = nx[0] * u[0] + nx[1] * u[1] > 0;
+      const caraX = dentro_ => masN(P, nx, (dentro_ === xIzqDentro) ? xL : xR);
+      const pL = cruceRectas(FL, u, caraX(izqDentro), ux), pR = cruceRectas(FR, u, caraX(!izqDentro), ux);
+      if (pL && pR && dist(pL, P) < 20 * Math.max(+w.e || 0, +x.e || 0, 1) && dist(pR, P) < 20 * Math.max(+w.e || 0, +x.e || 0, 1)) return {L: pL, R: pR};
+    }
+    return {L: FL, R: FR};
+  }
+  if (enL.length > 1) {
+    // tres o más muros en un punto: se alarga hasta la cara más lejana de los demás (la unión de cuerpos cierra el nudo)
+    let tmax = 0; for (const x of enL) { const r = rectMuro(x); for (const q of r) { const t = -((q[0] - P[0]) * u[0] + (q[1] - P[1]) * u[1]); if (t > tmax) tmax = t; } }
+    tmax = Math.min(tmax, Math.max(...enL.map(x => +x.e || 0)));
+    return {L: [FL[0] - u[0] * tmax, FL[1] - u[1] * tmax], R: [FR[0] - u[0] * tmax, FR[1] - u[1] * tmax]};
+  }
+  // en T (o dibujado hasta la cara de otro): se alarga hasta la cara más lejana de ese muro
+  for (const x of otros) {
+    const pr = proyEje(x, P), [xL, xR] = carasMuro(x), {n: nx} = ejeMuro(x);
+    if (pr.t < -TOL_MURO || pr.t > pr.L + TOL_MURO) continue;
+    const s = (P[0] - x.a[0]) * nx[0] + (P[1] - x.a[1]) * nx[1];       // distancia con signo desde la línea de x
+    if (s > xL + TOL_MURO || s < xR - TOL_MURO) continue;
+    const cosA = Math.abs(u[0] * nx[0] + u[1] * nx[1]); if (cosA < 0.05) continue;   // paralelos: no es una T
+    const {u: ux} = ejeMuro(x);
+    const cara = (nx[0] * u[0] + nx[1] * u[1]) > 0 ? xR : xL;             // la cara del otro lado (hacia fuera de nuestro muro)
+    const Q = masN(x.a, nx, cara);
+    const pL = cruceRectas(FL, u, Q, ux), pR = cruceRectas(FR, u, Q, ux);
+    if (pL && pR) return {L: pL, R: pR};
+  }
+  return {L: FL, R: FR};
+}
+// cuerpo del muro con sus uniones (polígono de 4 vértices)
+function cuerpoMuro(w, lista) {
+  lista = lista || [w];
+  const A = finCaras(w, "a", lista), B = finCaras(w, "b", lista);
+  return [A.R, B.R, B.L, A.L];
+}
+// huecos de las aberturas (rectángulos un poco más gruesos que el muro, para que corten limpio)
+function rectAbertura(w, ab) {
+  const {u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), t0 = (+ab.pos || 0) - (+ab.ancho || 0) / 2, t1 = t0 + (+ab.ancho || 0), m = 1;
+  const A = [w.a[0] + u[0] * t0, w.a[1] + u[1] * t0], B = [w.a[0] + u[0] * t1, w.a[1] + u[1] * t1];
+  return [masN(A, n, oR - m), masN(B, n, oR - m), masN(B, n, oL + m), masN(A, n, oL + m)];
+}
+
+/* ---- símbolos de puertas, ventanas y huecos (líneas finas, como en una planta 1:50) */
+function simbolosAbertura(w, ab) {
+  const {u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), an = +ab.ancho || 0, t0 = (+ab.pos || 0) - an / 2, t1 = t0 + an;
+  const P = (t, o) => [w.a[0] + u[0] * t + n[0] * o, w.a[1] + u[1] * t + n[1] * o], out = [];
+  const lin = (a, b, extra) => out.push(Object.assign({t: "linea", clase: "l-0.05", a, b}, extra || {}));
+  if (ab.tipo === "ventana") {
+    lin(P(t0, oL), P(t1, oL)); lin(P(t0, oR), P(t1, oR));                       // alféizar visto (bajo el corte)
+    const m = (oL + oR) / 2, g = Math.min(15, Math.abs(oL - oR) / 6);
+    lin(P(t0, m + g), P(t1, m + g)); lin(P(t0, m - g), P(t1, m - g));           // carpintería y vidrio
+  } else if (ab.tipo === "hueco") {
+    lin(P(t0, oL), P(t1, oL), {linea: "_dintel"}); lin(P(t0, oR), P(t1, oR), {linea: "_dintel"});   // dintel (por encima del corte)
+  } else {
+    const abre = ab.abre === -1 ? -1 : 1, cara = abre > 0 ? oL : oR, hojas = ab.hojas === 2 ? 2 : 1, r = an / hojas;
+    const hoja = (tb, haciaT) => {          // bisagra en la jamba tb; la hoja barre hacia haciaT
+      const H = P(tb, cara), sgn = haciaT > tb ? 1 : -1, dirH = [n[0] * abre, n[1] * abre];
+      const F = [H[0] + dirH[0] * r, H[1] + dirH[1] * r];
+      lin(H, F);
+      const a0 = grad(Math.atan2(dirH[1], dirH[0])), a1 = grad(Math.atan2(u[1] * sgn, u[0] * sgn));
+      let ba = ((a1 - a0) % 360 + 540) % 360 - 180;
+      out.push({t: "arco", clase: "l-0.05", c: H, r, ini: ba >= 0 ? a0 : a0 + ba, barrido: Math.abs(ba)});
+    };
+    if (hojas === 2) { hoja(t0, t1); hoja(t1, t0); }
+    else if (ab.bisagra === "b") hoja(t1, t0); else hoja(t0, t1);
+  }
+  return out;
+}
+
+/* ---- geometría de una lista de muros: cuerpos unidos por clase y relleno, menos los huecos */
+const CACHE_MUROS = new Map();
+function geoMuros(lista, conEstudio) {
+  const muros = lista.filter(o => o.t === "muro" && !o._oculto && (conEstudio || !o.estudio) && dist(o.a, o.b) > 1e-6);
+  if (!muros.length) return {grupos: [], simbolos: []};
+  const clave = JSON.stringify(muros.map(w => [w.id, w.estudio, w.a, w.b, w.e, w.alin, w.clase, w.relleno, w.lw, w.linea, w.pluma, w.aberturas]));
+  if (CACHE_MUROS.has(clave)) return CACHE_MUROS.get(clave);
+  const grupos = new Map(), simbolos = [];
+  for (const w of muros) {
+    const k = JSON.stringify([w.clase, w.relleno, w.lw, w.linea, w.pluma]);
+    if (!grupos.has(k)) grupos.set(k, {ej: w, cuerpos: [], huecos: [], muros: []});
+    const g = grupos.get(k); g.muros.push(w);
+    const cp = cuerpoMuro(w, muros); g.cuerpos.push([cp.concat([cp[0]])]);
+    for (const ab of w.aberturas || []) { const ra = rectAbertura(w, ab); g.huecos.push([ra.concat([ra[0]])]); simbolos.push(...simbolosAbertura(w, ab).map(s => (s._de = w, s))); }
+  }
+  const out = {grupos: [], simbolos};
+  // los huecos cortan todos los grupos (una puerta en un muro corta también el trozo del muro que lo cruza)
+  const todosHuecos = [...grupos.values()].flatMap(g => g.huecos);
+  for (const g of grupos.values()) {
+    let poli = null;
+    try { poli = window.PC.union(...g.cuerpos); if (todosHuecos.length) poli = window.PC.difference(poli, ...todosHuecos); } catch (e) { poli = g.cuerpos; }
+    out.grupos.push({ej: g.ej, muros: g.muros, poli});
+  }
+  if (CACHE_MUROS.size > 60) CACHE_MUROS.clear();
+  CACHE_MUROS.set(clave, out);
+  return out;
+}
+// polígonos de las estancias cerradas por los muros (sin contar los huecos): los agujeros de la unión de los cuerpos
+function recintosMuros(lista) {
+  const muros = lista.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6); if (!muros.length) return [];
+  let u; try { u = window.PC.union(...muros.map(w => [cuerpoMuro(w, muros).concat([cuerpoMuro(w, muros)[0]])])); } catch (e) { return []; }
+  const out = []; for (const pol of u) for (const r of pol.slice(1)) out.push(r.slice(0, -1).map(q => [r3(q[0]), r3(q[1])]));
+  return out;
+}
+
+/* ---- 3D: los muros como extrusiones (la masa unida con sus huecos, más los antepechos y dinteles de las aberturas) */
+function extrusionesMuros(lista, capa) {
+  const muros = lista.filter(o => o.t === "muro" && !o.estudio && dist(o.a, o.b) > 1e-6); if (!muros.length) return [];
+  const zc = +(capa && capa.cota) || 0, altC = +(capa && capa.altMuro) || MURO.alt, grupos = new Map(), out = [];
+  for (const w of muros) { const k = (+w.alt || altC) + "|" + (+w.z0 || 0); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(w); }
+  for (const [k, ws] of grupos) {
+    const [alt, z0] = k.split("|").map(Number);
+    let poli; try { poli = window.PC.union(...ws.map(w => { const c = cuerpoMuro(w, muros); return [c.concat([c[0]])]; })); const hs = ws.flatMap(w => (w.aberturas || []).map(ab => { const r = rectAbertura(w, ab); return [r.concat([r[0]])]; })); if (hs.length) poli = window.PC.difference(poli, ...hs); } catch (e) { continue; }
+    for (const pol of poli) out.push({t: "extrusion", v: pol[0].slice(0, -1), huecos: pol.slice(1).map(r => r.slice(0, -1)), z0: zc + z0, h: alt, _muro: true});
+    for (const w of ws) for (const ab of w.aberturas || []) {
+      const {u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), t0 = ab.pos - ab.ancho / 2, t1 = ab.pos + ab.ancho / 2;
+      const A = [w.a[0] + u[0] * t0, w.a[1] + u[1] * t0], B = [w.a[0] + u[0] * t1, w.a[1] + u[1] * t1], v = [masN(A, n, oR), masN(B, n, oR), masN(B, n, oL), masN(A, n, oL)];
+      const bajo = ab.tipo === "ventana" ? +ab.antepecho || 0 : 0, arriba = bajo + (+ab.alto || 0);
+      if (bajo > 0) out.push({t: "extrusion", v, z0: zc + z0, h: Math.min(bajo, alt), _muro: true});
+      if (arriba < alt) out.push({t: "extrusion", v, z0: zc + z0 + arriba, h: alt - arriba, _muro: true});
+    }
+  }
+  return out;
+}
+
+/* ---- pintado */
+function caminoAnillos(L, pol, T) { for (const anillo_ of pol) { anillo_.forEach((q, i) => i ? L.lineTo(T(q)) : L.moveTo(T(q))); L.close(); } }
+function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
+  const G = geoMuros(lista, conEstudio); if (!G.grupos.length) return;
+  escalaPintado = e;
+  for (const g of G.grupos) {
+    const op = (opDe && opDe(g.ej)) || {}, at = atrib(g.ej), col = op.color || at.pluma;
+    if (op.oculto) continue;
+    const r = at.relleno;
+    if (r && !op.sinRelleno) {
+      if (r.trama) {
+        const caja = cajaPts(g.poli.flat(2)), lin = lineasTrama(r.trama, caja, e);
+        for (const pol of g.poli) {
+          caminoAnillos(L, pol, T); L.save(); L.clip();
+          if (lin === null) L.fillSolid(op.color ? [150, 170, 255] : [205, 205, 205]);
+          else for (const [a, b, lw, c] of lin) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(lw || 0.05, 0.05) * k * FAC.grosor, null, op.color || (c && c.length ? c : [0, 0, 0]), true); }
+          L.restore();
+        }
+      } else if (r.color) for (const pol of g.poli) { caminoAnillos(L, pol, T); L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); }
+    }
+    const gu = guionesDe(at.linea);
+    if (gu !== "sin") for (const pol of g.poli) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
+  }
+  for (const s of G.simbolos) {
+    const op = (opDe && opDe(s._de)) || {}; if (op.oculto) continue;
+    const at = atrib(s), col = op.color || at.pluma;
+    caminoObj(L, s, T);
+    L.stroke(at.lw * k * FAC.grosor, s.linea === "_dintel" ? [1.2 * k * FAC.tipo, 0.8 * k * FAC.tipo] : null, col);
+  }
+}
+
+/* ---- muros desde el dibujo 2D: parejas de aristas paralelas y enfrentadas de los polígonos cerrados (la «estructura»);
+   los arcos de puerta y las líneas de vidrio que hay en los huecos se convierten en puertas y ventanas */
+function murosDesdeDibujo(objs, otros, op) {
+  op = Object.assign({emin: 50, emax: 800, solapeMin: 60}, op || {});
+  const anillos = [];
+  for (const o of objs) {
+    let A = null;
+    if (o.t === "rect") A = esquinasRect(o);
+    else if (o.t === "polilinea" && o.cerrada) A = poliAprox(o);
+    if (!A || A.length < 3) continue;
+    if (dist(A[0], A[A.length - 1]) < 1e-6) A = A.slice(0, -1);
+    let s = 0; for (let i = 0; i < A.length; i++) { const p = A[i], q = A[(i + 1) % A.length]; s += p[0] * q[1] - q[0] * p[1]; }
+    if (s < 0) A = A.slice().reverse();                                     // antihorario: el interior a la izquierda
+    anillos.push({o, A});
+  }
+  const aristas = [];
+  for (const {o, A} of anillos) for (let i = 0; i < A.length; i++) { const p = A[i], q = A[(i + 1) % A.length], L = dist(p, q); if (L < 20) continue; aristas.push({o, p, q, L, u: [(q[0] - p[0]) / L, (q[1] - p[1]) / L]}); }
+  const cand = [];
+  for (let i = 0; i < aristas.length; i++) for (let j = i + 1; j < aristas.length; j++) {
+    const A = aristas[i], B = aristas[j];
+    if (A.u[0] * B.u[0] + A.u[1] * B.u[1] > -0.9998) continue;               // antiparalelas
+    const nA = [-A.u[1], A.u[0]], d = (B.p[0] - A.p[0]) * nA[0] + (B.p[1] - A.p[1]) * nA[1];
+    if (d < op.emin || d > op.emax) continue;                               // B a la izquierda de A (dentro del polígono)
+    const tB0 = (B.q[0] - A.p[0]) * A.u[0] + (B.q[1] - A.p[1]) * A.u[1], tB1 = (B.p[0] - A.p[0]) * A.u[0] + (B.p[1] - A.p[1]) * A.u[1];
+    const t0 = Math.max(0, Math.min(tB0, tB1)), t1 = Math.min(A.L, Math.max(tB0, tB1));
+    if (t1 - t0 < op.solapeMin) continue;
+    cand.push({A, B, d, t0, t1});
+  }
+  cand.sort((x, y) => x.d - y.d);
+  const cubierto = new Map(), libre = (ar, a, b) => !(cubierto.get(ar) || []).some(([x, y]) => Math.min(b, y) - Math.max(a, x) > 10);
+  const segs = [];
+  for (const c of cand) {
+    const tb = q => (q[0] - c.B.p[0]) * c.B.u[0] + (q[1] - c.B.p[1]) * c.B.u[1];
+    const pa = [c.A.p[0] + c.A.u[0] * c.t0, c.A.p[1] + c.A.u[1] * c.t0], pb = [c.A.p[0] + c.A.u[0] * c.t1, c.A.p[1] + c.A.u[1] * c.t1];
+    const sb0 = Math.min(tb(pa), tb(pb)), sb1 = Math.max(tb(pa), tb(pb));
+    if (!libre(c.A, c.t0, c.t1) || !libre(c.B, sb0, sb1)) continue;
+    cubierto.set(c.A, (cubierto.get(c.A) || []).concat([[c.t0, c.t1]])); cubierto.set(c.B, (cubierto.get(c.B) || []).concat([[sb0, sb1]]));
+    const nA = [-c.A.u[1], c.A.u[0]], h = c.d / 2;
+    segs.push({a: masN(pa, nA, h), b: masN(pb, nA, h), e: Math.round(c.d), o: c.A.o});
+  }
+  // fundir tramos alineados del mismo espesor que se tocan
+  const alineados = (s, x) => { const {u} = ejeMuro(s), {u: v} = ejeMuro(x); if (Math.abs(u[0] * v[1] - u[1] * v[0]) > 1e-3) return false; return proyEje(s, x.a).d < 3 && Math.abs(s.e - x.e) < 3; };
+  let cambio = true;
+  while (cambio) {
+    cambio = false;
+    for (let i = 0; i < segs.length && !cambio; i++) for (let j = i + 1; j < segs.length && !cambio; j++) {
+      const s = segs[i], x = segs[j]; if (!alineados(s, x)) continue;
+      const ts = [0, ejeMuro(s).L, proyEje(s, x.a).t, proyEje(s, x.b).t], ix = [Math.min(ts[2], ts[3]), Math.max(ts[2], ts[3])];
+      if (ix[0] > ts[1] + 1 || ix[1] < -1) continue;
+      const t0 = Math.min(0, ix[0]), t1 = Math.max(ts[1], ix[1]), {u} = ejeMuro(s), a0 = s.a.slice();
+      s.a = [a0[0] + u[0] * t0, a0[1] + u[1] * t0]; s.b = [a0[0] + u[0] * t1, a0[1] + u[1] * t1]; segs.splice(j, 1); cambio = true;
+    }
+  }
+  // uniones: alargar los extremos hasta el eje del otro (L y T)
+  for (const s of segs) for (const ext of ["a", "b"]) {
+    let mejor = null;
+    for (const x of segs) {
+      if (x === s) continue; const {u} = ejeMuro(s), {u: v} = ejeMuro(x); if (Math.abs(u[0] * v[1] - u[1] * v[0]) < 0.05) continue;
+      const X = cruceRectas(s.a, u, x.a, v); if (!X) continue;
+      const P = s[ext], d = dist(P, X), lim = Math.max(s.e, x.e) * 0.75 + 5; if (d > lim) continue;
+      const tx = proyEje(x, X).t; if (tx < -x.e || tx > ejeMuro(x).L + x.e) continue;
+      // no alargar hacia dentro del propio muro más de lo razonable
+      if (!mejor || d < mejor.d) mejor = {d, X, x, tx};
+    }
+    if (mejor) {
+      s[ext] = [r3(mejor.X[0]), r3(mejor.X[1])];
+      // si el otro acaba cerca del cruce, también se alarga (L)
+      const x = mejor.x, Lx = ejeMuro(x).L;
+      if (mejor.tx < x.e * 0.75 + 5 && mejor.tx > -x.e - 5) x.a = s[ext].slice(); else if (mejor.tx > Lx - x.e * 0.75 - 5 && mejor.tx < Lx + x.e + 5) x.b = s[ext].slice();
+    }
+  }
+  // huecos entre tramos alineados: puerta (arco), ventana (líneas a lo largo), hueco (líneas discontinuas); si no, se quedan separados
+  const usados = new Set(), muros = segs.map(s => ({t: "muro", a: s.a.map(r3), b: s.b.map(r3), e: s.e, alin: "centro", clase: s.o.clase, relleno: s.o.relleno, aberturas: []}));
+  for (const s of muros) { if (s.relleno === undefined) delete s.relleno; }
+  cambio = true;
+  while (cambio) {
+    cambio = false;
+    for (let i = 0; i < muros.length && !cambio; i++) for (let j = 0; j < muros.length && !cambio; j++) {
+      if (i === j) continue; const s = muros[i], x = muros[j]; if (!alineados(s, x)) continue;
+      const Ls = ejeMuro(s).L, ta = proyEje(s, x.a).t, tb = proyEje(s, x.b).t, xi = Math.min(ta, tb), xf = Math.max(ta, tb);
+      if (xi < Ls - 1) continue; const g = xi - Ls; if (g < 400 || g > 5000) continue;
+      const {u, n} = ejeMuro(s), [oL, oR] = carasMuro(s), J0 = s.b, J1 = [s.a[0] + u[0] * xi, s.a[1] + u[1] * xi];
+      const enBanda = q => { const pr = proyEje(s, q); const sd = (q[0] - s.a[0]) * n[0] + (q[1] - s.a[1]) * n[1]; return pr.t > Ls - 5 && pr.t < xi + 5 && sd < oL + 5 && sd > oR - 5; };
+      const cerca = q => { const pr = proyEje(s, q); return pr.t > Ls - s.e && pr.t < xi + s.e && pr.d < g + s.e; };
+      let ab = null; const usar = [];
+      const arcos = otros.filter(o => o.t === "arco" && !usados.has(o) && cerca(o.c) && (Math.abs(o.r - g) < 80 || Math.abs(o.r - g / 2) < 60) && Math.abs(o.barrido - 90) < 15);
+      if (arcos.length) {
+        const dos = arcos.length >= 2 && arcos.every(a_ => Math.abs(a_.r - g / 2) < 60), a0 = arcos[0];
+        const mid = [a0.c[0] + a0.r * Math.cos(rad(a0.ini + a0.barrido / 2)), a0.c[1] + a0.r * Math.sin(rad(a0.ini + a0.barrido / 2))];
+        const lado = (mid[0] - s.a[0]) * n[0] + (mid[1] - s.a[1]) * n[1] > 0 ? 1 : -1;
+        ab = {tipo: "puerta", ancho: Math.round(g), alto: MURO.puerta.alto, abre: lado, hojas: dos ? 2 : 1, bisagra: dist(a0.c, J0) < dist(a0.c, J1) ? "a" : "b"};
+        usar.push(...(dos ? arcos.slice(0, 2) : [a0]));
+        for (const a_ of usar.slice()) for (const o of otros) if (o.t === "linea" && !usados.has(o) && (dist(o.a, a_.c) < 5 || dist(o.b, a_.c) < 5)) usar.push(o);
+      } else {
+        const lin = otros.filter(o => !usados.has(o) && (o.t === "linea" || (o.t === "polilinea" && !o.cerrada && o.v.length === 2)) && (() => { const a_ = o.a || o.v[0], b_ = o.b || o.v[1]; if (!enBanda(a_) || !enBanda(b_)) return false; const {u: v} = ejeMuro({a: a_, b: b_}); return Math.abs(u[0] * v[1] - u[1] * v[0]) < 0.02 && dist(a_, b_) > g * 0.8; })());
+        if (lin.length) {
+          const disc = lin.every(o => o.linea && o.linea !== "sin" && /dash|disc|dotted|punt|guion/i.test(String(o.linea) + " " + (o.clase || ""))) || lin.every(o => /dash/i.test(o.clase || ""));
+          ab = disc ? {tipo: "hueco", ancho: Math.round(g), alto: MURO.hueco.alto} : {tipo: "ventana", ancho: Math.round(g), alto: MURO.ventana.alto, antepecho: MURO.ventana.antepecho};
+          usar.push(...lin);
+        }
+      }
+      if (!ab) continue;
+      ab.id = nid(); ab.pos = r3(Ls + g / 2);
+      const mismo = tb > ta;                                  // x va en el mismo sentido que s
+      s.b = (mismo ? x.b : x.a).slice();
+      s.aberturas.push(ab, ...(x.aberturas || []).map(z => mismo ? Object.assign(z, {pos: r3(z.pos + xi)}) : Object.assign(z, {pos: r3(xf - z.pos), abre: -(z.abre || 1), bisagra: z.bisagra === "b" ? "a" : "b"})));
+      usar.forEach(o => usados.add(o)); muros.splice(j, 1); cambio = true;
+    }
+  }
+  return {muros, usados: [...usados], origen: [...new Set(segs.map(s => s.o))]};
+}

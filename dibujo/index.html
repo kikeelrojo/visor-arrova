@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Dibujo arrova">
 <meta name="theme-color" content="#ffffff">
-<link rel="stylesheet" href="estilo.css?v=202612141309">
+<link rel="stylesheet" href="estilo.css?v=202612211222">
 <script src="../lib/jspdf.umd.min.js"></script>
 </head>
 <body>
@@ -25,9 +25,11 @@
     <div class="menu" data-m="texto">Text</div>
     <div class="menu" data-m="modificar">Modify</div>
     <div class="menu" data-m="modelo">Model</div>
+    <div class="menu" data-m="aec">AEC</div>
     <div class="menu" data-m="herramientas">Tools</div>
     <input class="nombre" id="nombre" value="Untitled" spellcheck="false">
     <span class="estado" id="estado"></span>
+    <button class="chkBtn" id="bChecks" title="Checks">✓</button>
   </div>
   <div class="barra" id="barra">
     <button class="btn ico" id="bPaletas" title="Palettes">☰</button>
@@ -63,10 +65,14 @@
   </div>
 </div>
 <div id="desplegable" class="desplegable" hidden></div>
-<script src="nucleo.js?v=202612141309"></script>
-<script src="app.js?v=202612141309"></script>
-<script src="lib2d.js?v=202612141309"></script>
-<script src="lib3d.js?v=202612141309"></script>
-<script src="tresd.js?v=202612141309"></script>
+<div id="panelChecks" class="panelChecks" hidden></div>
+<script src="nucleo.js?v=202612211222"></script>
+<script src="muros.js?v=202612211222"></script>
+<script src="ops.js?v=202612211222"></script>
+<script src="bim.js?v=202612211222"></script>
+<script src="app.js?v=202612211222"></script>
+<script src="lib2d.js?v=202612211222"></script>
+<script src="lib3d.js?v=202612211222"></script>
+<script src="tresd.js?v=202612211222"></script>
 </body>
 </html>

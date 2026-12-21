@@ -50,6 +50,7 @@ function recorrido(o) {
     case "arco": return {T: [{a: {c: o.c, r: o.r, a0: o.ini, ba: o.barrido}}], cerrado: false};
     case "ovalo": return {T: [{e: o}], cerrado: true};
     case "polilinea": return recorridoPoli(o.v, !!o.cerrada);
+    case "muro": { const p = rectMuro(o); for (let i = 0; i < 4; i++) T.push({l: [p[i], p[(i + 1) % 4]]}); return {T, cerrado: true}; }
   }
   return {T, cerrado: false};
 }
@@ -128,6 +129,7 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "grupo": return o.objetos.flatMap(puntosObj);
     case "extrusion": return o.v.map(v => [v[0], v[1]]);
     case "solido": return (o.plano || []).flat();
+    case "muro": return [o.a, o.b].concat(rectMuro(o));
   }
   return [];
 }
@@ -137,6 +139,7 @@ function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; 
   if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
   if (o.t === "solido") return o.plano || [];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena") return [];
+  if (o.t === "muro") { const r = rectMuro(o); return [[o.a, o.b], [r[0], r[1]], [r[3], r[2]]]; }
   const s = recorrido(o).T.filter(t => t.l).map(t => t.l);
   for (const h of o.huecos || []) s.push(...recorrido({t: "polilinea", v: h, cerrada: true}).T.filter(t => t.l).map(t => t.l));
   return s;
@@ -173,6 +176,7 @@ function distObj(p, o) {
   if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
   if (o.t === "solido") { let m = Infinity; for (const [a, b] of (o.plano || [])) m = Math.min(m, distSeg(p, a, b)); return m; }
+  if (o.t === "muro") { const r = rectMuro(o); if (dentro(p, r)) return 0; let m = Infinity; for (let i = 0; i < 4; i++) m = Math.min(m, distSeg(p, r[i], r[(i + 1) % 4])); for (const s of (o.aberturas || []).flatMap(ab => simbolosAbertura(o, ab))) m = Math.min(m, distObj(p, s)); return m; }
   const pol = o.t === "extrusion" ? o.v : poliAprox(o); let m = Infinity;
   for (let i = 0; i < pol.length - 1; i++) m = Math.min(m, distSeg(p, pol[i], pol[i + 1]));
   const cerr = o.t === "extrusion" || recorrido(o).cerrado;
@@ -214,6 +218,7 @@ function transformar(o, m) {
     case "texto": P(o.p); if (!I.espejo) o.giro = ((o.giro || 0) + I.ang) % 360; if (!I.uniforme || I.sx !== 1) o.pt = r3((o.pt || 6) * Math.sqrt(I.sx * I.sy)); return o;
     case "cota": { P(o.a); P(o.b); if (I.sx !== 1 || I.sy !== 1) o.d *= Math.sqrt(I.sx * I.sy); if (Math.abs(I.ang % 180) > 1e-6) { o.orient = "a"; } return o; }
     case "cadena": o.pts.forEach(P); return o;
+    case "muro": { P(o.a); P(o.b); if (I.espejo) { if (o.alin === "izq") o.alin = "der"; else if (o.alin === "der") o.alin = "izq"; for (const ab of o.aberturas || []) ab.abre = -(ab.abre || 1); } return o; }
     case "grupo": o.objetos = o.objetos.map(x => transformar(x, m)); return o;
     case "solido": o.a = transformar(o.a, m); o.b = transformar(o.b, m); if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o;
   }
@@ -338,7 +343,9 @@ function mezcla(c, k) { return c.map(x => Math.round(255 - (255 - x) * k)); }
 function pintaObj(L, o, T, k, e, op) {
   op = op || {};
   if (o._oculto) return;
+  if (o.estudio && !op._est) { if (op.sinEstudio) return; pintaObj(lienzoEstudio(L, k), o, T, k, e, Object.assign({}, op, {_est: true, color: op.color || [150, 150, 150]})); return; }
   escalaPintado = e;
+  if (o.t === "muro") { pintaMuros(L, [o], T, k, e, () => op, true); return; }
   if (o.t === "grupo") { for (const x of o.objetos) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "simbolo") { for (const x of expandeSimbolo(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "tabla") { for (const x of expandeTabla(o, e)) pintaObj(L, x, T, k, e, op); return; }
@@ -373,6 +380,8 @@ function pintaObj(L, o, T, k, e, op) {
   L.stroke(at.lw * k * FAC.grosor, g ? g.map(x => x * k * FAC.tipo) : null, col);
 }
 
+/* ---- objetos de estudio: a trazos, en gris claro (no salen en el PDF, las superficies, las comprobaciones ni el .vwx) */
+function lienzoEstudio(L, k) { return Object.assign(Object.create(L), {stroke(w, dash, col, fina) { L.stroke(w, dash || [1.5 * k, 1 * k], col, fina); }, fillSolid(c) { L.fillSolid(mezcla(c, 0.35)); }}); }
 /* ---- lienzo de pantalla (canvas 2D) */
 function lienzoCanvas(ctx) {
   const css = c => "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
@@ -432,11 +441,27 @@ function geoVP(v) {
 }
 function capasDeVP(v) { const s = new Set(v.capas && v.capas.length ? v.capas : D.capas.map(c => c.n)); return D.capas.filter(c => s.has(c.n)); }
 
+/* ---- longitud y área de un objeto */
+function longitudObj(o) {
+  let L = 0;
+  for (const t of recorrido(o).T) { if (t.l) L += dist(t.l[0], t.l[1]); else if (t.a) L += t.a.r * Math.abs(rad(t.a.ba)); else if (t.b) L += largoBez(t.b); else if (t.e) { const a = t.e.rx, b = t.e.ry, h = ((a - b) / (a + b)) ** 2; L += Math.PI * (a + b) * (1 + 3 * h / (10 + Math.sqrt(4 - 3 * h))); } }
+  return L;
+}
+function areaObj(o) {
+  if (o.t === "circulo") return Math.PI * o.r * o.r;
+  if (o.t === "ovalo") return Math.PI * o.rx * o.ry;
+  if (o.t === "rect") { const w = Math.abs(o.b[0] - o.a[0]), h = Math.abs(o.b[1] - o.a[1]), r = Math.min(o.r || 0, w / 2, h / 2); return w * h - (4 - Math.PI) * r * r; }
+  const {T, cerrado} = recorrido(o); if (!cerrado) return null;
+  const P = [];
+  for (const t of T) { if (t.l) { if (!P.length) P.push(t.l[0]); P.push(t.l[1]); } else if (t.a) { const q = ptsArco(t.a.c, t.a.r, t.a.a0, t.a.ba, Math.max(8, Math.ceil(Math.abs(t.a.ba) * 2))); if (P.length) q.shift(); P.push(...q); } else if (t.b) { const q = ptsBez(t.b, 48); if (P.length) q.shift(); P.push(...q); } }
+  let A = 0; for (let i = 0; i < P.length; i++) { const p1 = P[i], p2 = P[(i + 1) % P.length]; A += p1[0] * p2[1] - p2[0] * p1[1]; }
+  return Math.abs(A) / 2;
+}
 /* ---- superficies: polilíneas cerradas, rectángulos, círculos… con nombre de estancia (o.espacio) */
 function areaNeta(o) { let A = areaObj(o) || 0; for (const h of o.huecos || []) A -= areaObj({t: "polilinea", v: h, cerrada: true}) || 0; return A; }
 function espaciosDoc(capasN) {
   const out = []; if (!D) return out;
-  for (const c of D.capas) { if (capasN && capasN.length && !capasN.includes(c.n)) continue; const r = l => { for (const o of l) { if (o.t === "grupo") r(o.objetos); else if (o.espacio) out.push({capa: c.n, nombre: o.espacio, area: areaNeta(o)}); } }; r(c.objetos); }
+  for (const c of D.capas) { if (capasN && capasN.length && !capasN.includes(c.n)) continue; const r = l => { for (const o of l) { if (o.t === "grupo") r(o.objetos); else if (o.espacio && !o.estudio) out.push({capa: c.n, nombre: o.espacio, area: areaNeta(o)}); } }; r(c.objetos); }
   return out;
 }
 // cuadro de superficies vivo: se recalcula al pintar; al guardar se congela en o.objetos para el paso a .vwx

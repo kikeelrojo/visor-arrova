@@ -10,7 +10,9 @@ const Tres = (() => {
   /* ---- geometría de un sólido */
   function geoExtrusion(o) {
     const v = o.v.map(q => new THREE.Vector2(q[0], q[1])); if (THREE.ShapeUtils.isClockWise(v)) v.reverse();
-    const g = new THREE.ExtrudeGeometry(new THREE.Shape(v), {depth: o.h, bevelEnabled: false, curveSegments: 1});
+    const forma = new THREE.Shape(v);
+    for (const h of o.huecos || []) { const hv = h.map(q => new THREE.Vector2(q[0], q[1])); if (!THREE.ShapeUtils.isClockWise(hv)) hv.reverse(); forma.holes.push(new THREE.Path(hv)); }
+    const g = new THREE.ExtrudeGeometry(forma, {depth: o.h, bevelEnabled: false, curveSegments: 1});
     g.translate(0, 0, o.z0 || 0); g.deleteAttribute("uv");
     return g;
   }
@@ -165,7 +167,7 @@ const Tres = (() => {
   }
   function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); pinta(); }
   function pinta() { if (ren && abiertoYa) ren.render(escena, cam); }
-  function solidosVisibles() { const out = []; for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) solidosDe(c.objetos, out); return out; }
+  function solidosVisibles() { const out = []; for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) { solidosDe(c.objetos, out); out.push(...extrusionesMuros(c.objetos, c)); } return out; }
   function construye() {
     if (grupo) { escena.remove(grupo); grupo.traverse(x => { if (x.geometry) x.geometry.dispose(); }); }
     grupo = new THREE.Group();
@@ -186,7 +188,7 @@ const Tres = (() => {
     "Right Isometric": [1, -1, 1], "Left Isometric": [-1, -1, 1], "Right Rear Isometric": [1, 1, 1], "Left Rear Isometric": [-1, 1, 1]};
   let vistaAct = "Right Isometric";
   function abrir(v) {
-    if (!solidosVisibles().length) { toast("No solids: select a closed shape and Model › Extrude"); return; }
+    if (!solidosVisibles().length) { toast("No solids or walls: draw walls (AEC › Wall) or select a closed shape and Model › Extrude"); return; }
     const yaAbierto = abiertoYa;
     prepara(); abiertoYa = true; div.hidden = false; cv.style.visibility = "hidden"; $("axoEd").hidden = false;
     if (!yaAbierto) construye();
