@@ -127,8 +127,8 @@ const BIM = (() => {
     p.querySelectorAll("[data-mrec]").forEach(bt => bt.onclick = () => {          // separar el recrecido: pasa a polilíneas cerradas sueltas
       const w = [...selec][0]; if (!w || !w.recrecido) return; marca();
       const c = capaAct(), i = c.objetos.indexOf(w);
-      const nuevas = w.recrecido.map(r => ({id: nid(), t: "polilinea", cerrada: true, v: r.map(q => q.slice()), clase: w.clase}));
-      delete w.recrecido; c.objetos.splice(i + 1, 0, ...nuevas); pintaPaletas(); pedir();
+      const nuevas = w.recrecido.map(r => ({id: nid(), t: "polilinea", cerrada: true, v: r.map(q => q.slice()), clase: w.clase, junto: w.id}));
+      delete w.recrecido; c.objetos.splice(i + 1, 0, ...nuevas); cambiado();
     });
     p.querySelectorAll("[data-mcapa]").forEach(bt => bt.onclick = () => {
       marca(); const l = propiasDe(o);

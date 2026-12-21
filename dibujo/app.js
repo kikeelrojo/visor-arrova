@@ -1582,9 +1582,25 @@ let vSel = 0, vSelDe = null;
 /* ---- material, acabado y nivel de detalle de un polígono cerrado (materiales.js) */
 const opcionesMat = (m, vacio) => (vacio ? '<option value="">' + vacio + '</option>' : "") + Object.entries(MAT.materiales).filter(([k]) => k !== "otro").sort((x, y) => x[1].n.localeCompare(y[1].n)).map(([k, v]) => '<option value="' + k + '"' + (k === m ? " selected" : "") + '>' + esc(v.n) + '</option>').join("") + (m && !MAT.materiales[m] ? '<option selected>' + esc(m) + '</option>' : "");
 const opcionesDetalle = d => { d = {simple: "sencillo", completo: "intermedio"}[d] || d || ""; return [["", "Auto (by scale)"], ["sencillo", "Simple · outline"], ["intermedio", "Intermediate · layers"], ["detallado", "Detailed · materials"]].map(([k, t]) => '<option value="' + k + '"' + (d === k ? " selected" : "") + '>' + t + '</option>').join(""); };
+// muro al que se puede unir un polígono cerrado (un machón, un armario, una cuña): el que dice «junto», o el que comparte con él
+// al menos 30 cm de contorno
+function muroParaUnir(o) {
+  const c = D.capas.find(x => x.objetos.includes(o)); if (!c) return null;
+  const muros = c.objetos.filter(x => x.t === "muro" && !x.estudio);
+  if (o.junto) { const w = muros.find(x => x.id === o.junto); if (w) return w; }
+  const P = poliAprox(o); if (!P || P.length < 3) return null;
+  let mejor = null, Lm = 300;
+  for (const w of muros) {
+    const cp = cuerpoMuro(w, muros); let L = 0;
+    for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (cp.some((q, j) => distSeg(m, q, cp[(j + 1) % cp.length]) < 2)) L += dist(a, b); }
+    if (L >= Lm) { Lm = L; mejor = w; }
+  }
+  return mejor;
+}
 function filasMaterial(o) {
   const ac = o.acabado || {};
-  return fila("Material", ['<select data-k="pmat">' + opcionesMat(o.material || "", "None") + '</select>']) +
+  const unir = o.t === "polilinea" && o.cerrada && muroParaUnir(o) ? fila("Wall", ['<button class="btn" data-unir="1">Join to Wall</button>']) : "";
+  return unir + fila("Material", ['<select data-k="pmat">' + opcionesMat(o.material || "", "None") + '</select>']) +
     fila("Finish · Thickness", ['<select data-k="pacm">' + opcionesMat(ac.m || "", "None") + '</select>', inp("pace", +ac.e || 0)]) +
     fila("Detail", ['<select data-k="pdet">' + opcionesDetalle(o.detalle) + '</select>']);
 }
@@ -1663,6 +1679,13 @@ function pintaInfo() {
   p.querySelectorAll("[data-k]").forEach(i => i.onchange = () => cambiaInfo(i.dataset.k, i.type === "checkbox" ? i.checked : i.value, s, {W_, H_, c, R}));
   p.querySelectorAll("[data-ref]").forEach(i => i.onclick = () => { opt.ref = +i.dataset.ref; guardaOpt(); pintaInfo(); });
   p.querySelectorAll("[data-tcapa]").forEach(i => i.onchange = () => { marca(); const todas = D.capas.map(c => c.n), st = new Set(o.capas && o.capas.length ? o.capas : todas); i.checked ? st.add(i.dataset.tcapa) : st.delete(i.dataset.tcapa); o.capas = todas.filter(n => st.has(n)); if (o.capas.length === todas.length) delete o.capas; cambiado(); });
+  // unir al muro: el polígono pasa a ser parte del muro (su recrecido): se dibuja, se mide y se exporta con él
+  p.querySelectorAll("[data-unir]").forEach(b => b.onclick = () => {
+    const w = muroParaUnir(o); if (!w) return; marca();
+    const c = D.capas.find(x => x.objetos.includes(o)), P = poliAprox(o).map(q => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]);
+    (w.recrecido = w.recrecido || []).push(P); c.objetos.splice(c.objetos.indexOf(o), 1);
+    selec.clear(); selec.add(w); cambiado();
+  });
   p.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { vSel = (vSel + (+b.dataset.v) + o.v.length) % o.v.length; pintaInfo(); pedir(); });
   if ($("bVIns")) $("bVIns").onclick = () => { marca(); const n = o.v.length, a = o.v[vSel], b2 = o.v[(vSel + 1) % n], nx = vSel === n - 1 && !(o.cerrada || o.t === "extrusion") ? [a[0] + (a[0] - o.v[vSel - 1][0]) / 2, a[1] + (a[1] - o.v[vSel - 1][1]) / 2] : [(a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2]; o.v.splice(vSel + 1, 0, nx); vSel++; cambiado(); };
   if ($("bVDel")) $("bVDel").onclick = () => { if (o.v.length <= 2) return; marca(); o.v.splice(vSel, 1); vSel = Math.max(0, vSel - 1); cambiado(); };

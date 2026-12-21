@@ -746,11 +746,15 @@ const RED = (() => {
         // resto pegado a un muro (la cuña de una medianera, el recrecido de una fachada): es parte de ese muro, se apunta en «muro»
         // para que cuente con él en las mediciones
         const pegado = tapado.map(w => { const c = cuerpoMuro(w, W.muros); let L = 0; const r = pol[0].slice(0, -1); for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], mm = lerp(a, b, 0.5); if (c.some((p, k) => distSeg(mm, p, c[(k + 1) % c.length]) < 1)) L += dist(a, b); } return {w, L}; }).sort((x, y) => y.L - x.L)[0];
-        // pegado a un muro y estrecho (≤ 25 cm de media: una cuña, un recrecido; no un armario metido en el muro): es parte de ese
-        // muro (la medianera es un solo muro aunque en un tramo sea más gruesa); el muro lo dibuja, lo mide y lo exporta con él
-        if (pegado && pegado.L >= 300 && 2 * A / P <= 250) { (pegado.w.recrecido = pegado.w.recrecido || []).push(pol[0].slice(0, -1).map(r2)); continue; }
-        // pegado pero ancho (un machón, un armario metido en el muro): polígono aparte, pero dibujado con el muro (sin la línea
-        // entre los dos, que no estaba); su contorno sale con las líneas que tenía
+        // pegado a un muro y macizo (una cuña, un recrecido, un machón): es parte de ese muro (la medianera es un solo muro aunque
+        // en un tramo sea más gruesa); el muro lo dibuja, lo mide y lo exporta con él
+        // un armario metido en el muro es un hueco del muro, no masa: se distingue porque lleva cosas dibujadas dentro (el mueble,
+        // las baldas); un machón es macizo, sin nada dentro
+        const r0 = pol[0].slice(0, -1), Ldentro = m.interiores.reduce((t, h) => { const q = lerp(h.desde.p, h.hacia.p, 0.5); if (!dentro(q, r0) || r0.some((a, i) => distSeg(q, a, r0[(i + 1) % r0.length]) < 5)) return t; return t + dist(h.desde.p, h.hacia.p); }, 0);
+        const armario = 2 * A / P > 250 && Ldentro >= 0.3 * P;
+        if (pegado && pegado.L >= 300 && !armario) { (pegado.w.recrecido = pegado.w.recrecido || []).push(r0.map(r2)); continue; }
+        // armario metido en el muro: polígono aparte, pero dibujado con el muro (sin la línea entre los dos, que no estaba); su
+        // contorno sale con las líneas que tenía. Con «Join to Wall» pasa a ser del muro.
         if (pegado && pegado.L >= 300) { base.junto = pegado.w.id; if (base.linea !== "sin") { base.linea = "sin"; restoMixto.push({m, tapado}); } }
         nuevos.push(desde(Object.assign({id: nid(), t: "polilinea", cerrada: true, v: pol[0].slice(0, -1).map(r2)}, base), ej && ej.o));
         if (!tapado.length && A > 0.25e6) dudas.push({p: pol[0][0].slice(), t: "macizo de " + (A / 1e6).toFixed(2).replace(".", ",") + " m² que no se ha podido leer como muro: se deja como polígono"});
