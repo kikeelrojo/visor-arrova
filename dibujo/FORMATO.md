@@ -115,9 +115,12 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   (IfcSpace), material si el muro lo tiene (`muro.material`) y cantidades base para mediciones. GUID estables entre exportaciones.
   Sale desde la app (File o AEC › Export IFC), desde Claude (`export_ifc`) y junto al `.vwx` cuando se pasa a Vectorworks
   (`dib_cola.py` lo pide a la función «dibujo-mcp», ruta `/ifc`, con el mismo JSON que se ha convertido).
-- En el `.vwx`, las cuatro primeras plantas con BIM van en las capas «BIM-0 baja» … «BIM-3 cubierta», que son las que la
-  exportación IFC guardada en la plantilla asigna a sus plantas; las demás, en «BIM-n <capa>». Cada viewport muestra la capa BIM
-  de su capa.
+- En el `.vwx`, el BIM de cada capa va en su capa «BIM <capa>» (misma escala y cota), asociada a un piso de Vectorworks
+  («Nivel <capa>», a la cota de la capa). `plantilla_arrova.vwx` se rehízo el 21-dic-2026 desde la plantilla en blanco de
+  Vectorworks (Blank Metric) con los recursos, clases, preferencias de documento y viewport modelo de la anterior, pero **sin la
+  configuración IFC guardada de Lodosa**: al exportar el IFC a mano desde Vectorworks, este hace una planta IFC por piso, con su
+  capa BIM ya asignada, sin límite de plantas. (Sin configuración guardada, `IFC_ExportNoUI` no exporta: por script el IFC es
+  siempre el de `ifc.js`.)
 - Los espacios (clase BIM-recintos) no salen en las láminas salvo que el viewport active la clase.
 - `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
   comprobaciones ni el .vwx.

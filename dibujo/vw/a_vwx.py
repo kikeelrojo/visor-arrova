@@ -473,20 +473,23 @@ class Conv:
             vs.Layer("_base")
 
     def capas_bim(self):
-        """Muros, puertas, ventanas y espacios en sus propias capas de diseño, «BIM-0 baja» … «BIM-3 cubierta» y luego «BIM-n <capa>»
-        (de la capa más baja a la más alta, con su escala y su cota). Las cuatro primeras son las que la exportación IFC guardada en
-        la plantilla asigna a sus plantas. Los viewports de cada capa de la app muestran también su capa BIM."""
+        """Muros, puertas, ventanas y espacios en su propia capa de diseño, «BIM <capa>» (con la escala y la cota de su capa), y un
+        piso de Vectorworks (story) por planta, con el nombre de la capa y su cota, al que va asociada esa capa BIM. La plantilla no
+        lleva configuración IFC guardada, así que al exportar el IFC a mano Vectorworks hace una planta IFC por piso: sin límite de
+        plantas y sin tener que asignar capas. Los viewports de cada capa de la app muestran también su capa BIM."""
         self.capa_bim = {}
+        self.pisos = []
         for i, (c, muros, espacios, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
-            if i < len(NIVELES_IFC):
-                n = NIVELES_IFC[i]
-            else:
-                n = "BIM-%d %s" % (i, c["n"])
+            n = "BIM " + c["n"]
+            while vs.GetObject(n) and vs.GetTypeN(vs.GetObject(n)) != 31:
+                n += "_"
             vs.Layer(n)
             L = vs.GetLayerByName(n)
             vs.SetLScale(L, float(c.get("escala", 100)))
+            cota = float(c.get("cota") or 0)
+            self._piso(c["n"], i, L, cota, alt)
             try:
-                vs.SetLayerElevation(L, float(c.get("cota") or 0), alt)
+                vs.SetLayerElevation(L, cota, alt)
             except Exception:
                 pass
             self.ctx = float(c.get("escala", 100))
@@ -495,6 +498,35 @@ class Conv:
             for k, o in enumerate(espacios):
                 self.espacio(o, k + 1, alt)
             self.capa_bim[c["n"]] = n
+
+    def _piso(self, nombre, i, L, cota, alt):
+        """Piso de Vectorworks para la planta: «Nivel <capa>» (el nombre de la capa solo no puede ser: en Vectorworks los nombres
+        son únicos y ya lo lleva la capa de diseño)."""
+        for nom in ("Nivel " + nombre, "Nivel %d %s" % (i, nombre)):
+            if vs.GetObject(nom):
+                continue
+            try:
+                if not vs.CreateStory(nom, "N%d" % i):
+                    continue
+            except Exception:
+                continue
+            st = vs.GetObject(nom)
+            if not st:
+                continue
+            try:
+                vs.SetStoryElevation(st, cota)
+            except Exception:
+                _aviso("no se pudo poner la cota del piso %s" % nom)
+            try:
+                vs.SetLayerLevelType(L, "Top of Slab")
+                if not vs.AssociateLayerWithStory(L, st):
+                    _aviso("la capa BIM de %s no se ha podido asociar a su piso" % nombre)
+            except Exception as e:
+                _aviso("la capa BIM de %s no se ha podido asociar a su piso: %s" % (nombre, e))
+            self.pisos.append(nom)
+            return st
+        _aviso("no se ha podido crear el piso de %s" % nombre)
+        return None
 
     # ---------------------------------------------------------- BIM: muros, puertas, ventanas, huecos y espacios reales de VW
     @staticmethod
@@ -739,12 +771,6 @@ def k_long(T):
     return getattr(T, "k_long", 1.0)
 
 
-# Las cuatro primeras plantas con BIM van en las capas que la exportación IFC guardada en plantilla_arrova.vwx asigna a Planta
-# baja, primera, segunda y Cubierta (vienen de Lodosa): así también sale bien exportando el IFC a mano desde Vectorworks.
-# El .ifc de la app no depende de eso: lo escribe ifc.js directamente del dibujo, con todas las plantas (dib_cola.py lo deja junto al .vwx).
-NIVELES_IFC = ["BIM-0 baja", "BIM-1 primera", "BIM-2 segunda", "BIM-3 cubierta"]
-
-
 def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     del AVISOS[:]
     with open(ruta_json, encoding="utf-8") as f:
@@ -767,4 +793,5 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     if guardar:
         r["guardado"] = vs.SaveActiveDocument(guardar)
     r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios"))    # entonces dib_cola deja también el .ifc (ifc.js)
+    r["pisos"] = getattr(c, "pisos", [])
     return r
