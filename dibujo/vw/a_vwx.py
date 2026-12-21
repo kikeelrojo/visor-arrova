@@ -542,17 +542,62 @@ class Conv:
         al = o.get("alin")
         return (e, 0.0) if al == "izq" else (0.0, -e) if al == "der" else (e / 2.0, -e / 2.0)
 
+    def _extremos_eje(self, lista):
+        """Extremos del eje centrado de cada muro en VW. En la app los muros se unen por su línea de referencia, que no siempre
+        es el eje (la medianera va por la cara del vecino): en una esquina (L) o un encuentro (T) donde alguno no va centrado,
+        el extremo del eje se lleva al cruce de los ejes, que es como VW une los muros."""
+        def eje_c(o):
+            L, u, n = self._eje(o); oL, oR = self._caras(o); m = (oL + oR) / 2.0
+            return (o["a"][0] + n[0] * m, o["a"][1] + n[1] * m), (o["b"][0] + n[0] * m, o["b"][1] + n[1] * m), u, m
+        def cruce(p, u, q, v):
+            den = u[0] * v[1] - u[1] * v[0]
+            if abs(den) < 1e-9:
+                return None
+            t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den
+            return (p[0] + u[0] * t, p[1] + u[1] * t)
+        val = [o for o in lista if self._eje(o)[0] >= 1]
+        out = {}
+        for o in val:
+            A, B, u, m = eje_c(o)
+            ext = {"a": A, "b": B}
+            for k in ("a", "b"):
+                P = o[k]
+                for x in val:
+                    if x is o:
+                        continue
+                    Ax, Bx, ux, mx = eje_c(x)
+                    if abs(m) < 1e-6 and abs(mx) < 1e-6:
+                        continue                                   # los dos centrados: como siempre
+                    if abs(u[0] * ux[1] - u[1] * ux[0]) < 1e-3:
+                        continue
+                    Lx, _, nx = self._eje(x); xL, xR = self._caras(x)
+                    t = (P[0] - x["a"][0]) * ux[0] + (P[1] - x["a"][1]) * ux[1]
+                    s = (P[0] - x["a"][0]) * nx[0] + (P[1] - x["a"][1]) * nx[1]
+                    en_l = min(math.hypot(P[0] - x["a"][0], P[1] - x["a"][1]), math.hypot(P[0] - x["b"][0], P[1] - x["b"][1])) < 2
+                    en_t = -2 < t < Lx + 2 and xR - 2 <= s <= xL + 2
+                    if not (en_l or en_t):
+                        continue
+                    X = cruce(ext[k], u, Ax, ux)
+                    if X and math.hypot(X[0] - ext[k][0], X[1] - ext[k][1]) < float(o.get("e") or 300) + float(x.get("e") or 300):
+                        ext[k] = X
+                    break
+            out[id(o)] = (ext["a"], ext["b"])
+        return out
+
     def muros(self, lista, alt_capa):
         """Muros de Vectorworks (eje centrado en el cuerpo), unidos en L y en T como en la app, con sus aberturas."""
         hechos = []
+        ejes = self._extremos_eje(lista)
+        desfase = {}
         for o in lista:
             L, u, n = self._eje(o)
             if L < 1:
                 continue
             oL, oR = self._caras(o)
             m = (oL + oR) / 2.0
-            A = (o["a"][0] + n[0] * m, o["a"][1] + n[1] * m)
-            B = (o["b"][0] + n[0] * m, o["b"][1] + n[1] * m)
+            A0 = (o["a"][0] + n[0] * m, o["a"][1] + n[1] * m)
+            A, B = ejes.get(id(o)) or (A0, (o["b"][0] + n[0] * m, o["b"][1] + n[1] * m))
+            desfase[id(o)] = (A0[0] - A[0]) * u[0] + (A0[1] - A[1]) * u[1]      # si el arranque se ha movido, los huecos van igual
             vs.Wall(A, B)
             w = vs.LNewObj()
             con_estilo = False
@@ -631,17 +676,17 @@ class Conv:
                             _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
         for o, w, A, B in hechos:
             for ab in o.get("aberturas") or []:
-                self.abertura(w, ab)
+                self.abertura(w, ab, desfase.get(id(o), 0.0))
             vs.ResetObject(w)
 
-    def abertura(self, w, ab):
+    def abertura(self, w, ab, desfase=0.0):
         tipo = ab.get("tipo", "puerta")
         pio = "Window" if tipo == "ventana" else "Door"
         # volteos de AddSymToWall (comprobado en VW 2025, 21-dic): flipV abre hacia la derecha de a→b; la bisagra va al lado
         # de b cuando flipH y flipV son distintos
         flip_v = (ab.get("abre", 1) == -1)
         flip_h = (ab.get("bisagra") == "b") != flip_v
-        vs.AddSymToWall(w, float(ab.get("pos", 0)), 0, flip_h, flip_v, pio)
+        vs.AddSymToWall(w, float(ab.get("pos", 0)) + desfase, 0, flip_h, flip_v, pio)
         h = vs.LNewObj()
         if not h or vs.GetTypeN(h) != 86:
             _aviso("no se pudo meter %s en el muro" % tipo)
