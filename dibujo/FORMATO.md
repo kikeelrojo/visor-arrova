@@ -147,7 +147,7 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   · Tipo de muro por su papel: fachada (un lado da al exterior), medianera (un lado da a un recinto grande dibujado que no
     contiene al muro: el vecino), muro interior de carga o tabique (por espesor); dentro de ese papel, el tipo de la biblioteca
     con el mismo espesor total (±4 mm), con la capa de fuera (revoco, junta de contacto) del lado que toca. La medianera de
-    una hoja de Ytong es siempre de 220 (junta 10 + Ytong 195 + yeso 15), mida lo que mida en el dibujo: se queda la cara del
+    una hoja de Ytong es siempre de 220 (junta 10 + Ytong 200 + mortero 10), mida lo que mida en el dibujo: se queda la cara del
     vecino, la línea del muro pasa a esa cara (`alin: "der"`) y la cara de dentro va a 220; lo que sobra es recrecido y la
     estancia gana o pierde la diferencia. Un tramo en línea con una medianera que solo no se lee (al lado hay un armario) es
     la misma medianera. El grosor de las
@@ -161,6 +161,14 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   · Las medianeras se leen desde la línea del vecino (línea de corte con vecino a un lado y macizo al otro): un solo muro de punta
     a punta, de 220, aunque lleve pegados armarios, cuñas u otros muros. Los demás tramos alineados del mismo espesor con macizo
     entre ellos se funden, y cada muro llega hasta el fondo de su encuentro.
+  · Cuartos húmedos (baño, aseo…): la cara que da a uno lleva cerámico, 5 de cola + 10 de pieza en vez de 10 de mortero: 5 mm más.
+    Medianera 220 → 225, tabique 90 → 95 (100 si lo son los dos lados), interior de carga 220 → 225. Es húmedo donde hay aparatos
+    sanitarios junto a la cara, o donde el autor ya dibujó 15 de acabado. La medianera se parte en tramos donde llega el tabique.
+    Cocina y lavandería no se deducen: se elige el tipo en Object Info o se dibuja el acabado de 15.
+  · Lo pegado a una medianera es un trasdosado: hoja de Ytong de 70 con su acabado (`recrecido`) y cámara hueca (`camaras`).
+  · Al cerrar huecos, un extremo solo corre por su propia dirección: nunca se tuerce una línea.
+- `muro.camaras: [[x, y]…]`: cámaras de los trasdosados del muro (anillos en mm). No se miden como masa ni se traman; en
+  «sencillo» no se dibujan. En el IFC quedan huecas y en Vectorworks solo sale la hoja.
 - `muro.recrecido: [[x, y]…]`: anillos (mm, absolutos) de la parte de espesor variable del muro (la cuña de una medianera, un
   machón: lo macizo pegado al muro sin nada dibujado dentro). Se dibuja con el muro sin línea entre los dos (salvo la junta fina con la hoja), se trama con su hoja
   principal, va en el IFC dentro del mismo IfcWall y en Vectorworks como sólido extruido con la clase y la altura del muro.

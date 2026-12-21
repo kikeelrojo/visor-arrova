@@ -75,8 +75,8 @@ const IFC = (() => {
 
     // ---- geometría
     const poli2 = pts => ref("IFCPOLYLINE((" + pts.concat([pts[0]]).map(pt2).join(",") + "))");
-    const perfil = pts => ref("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$," + poli2(pts) + ")");
-    const extr = (pts, h) => ref("IFCEXTRUDEDAREASOLID(" + perfil(pts) + "," + ejes(O) + "," + Z + "," + num(h) + ")");
+    const perfil = (pts, huecos) => huecos && huecos.length ? ref("IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$," + poli2(pts) + ",(" + huecos.map(poli2).join(",") + "))") : ref("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$," + poli2(pts) + ")");
+    const extr = (pts, h, huecos) => ref("IFCEXTRUDEDAREASOLID(" + perfil(pts, huecos) + "," + ejes(O) + "," + Z + "," + num(h) + ")");
     const forma = (solido, eje) => {
       const reps = [];
       if (eje) reps.push(ref("IFCSHAPEREPRESENTATION(" + cAxis + ",'Axis','Curve2D',(" + ref("IFCPOLYLINE((" + eje.map(pt2).join(",") + "))") + "))"));
@@ -123,11 +123,12 @@ const IFC = (() => {
 
       for (const w of muros) {
         const kw = "muro|" + (w.id || JSON.stringify([w.a, w.b])), alt = +w.alt || altC, z0 = +w.z0 || 0;
-        const cuerpo = ccw(limpia(typeof cuerpoCompleto === "function" ? cuerpoCompleto(w, muros) : cuerpoMuro(w, muros)));   // con su recrecido
+        const entero = typeof cuerpoCompleto === "function" ? cuerpoCompleto(w, muros) : cuerpoMuro(w, muros);   // con su recrecido
+        const cuerpo = ccw(limpia(entero)), vacios = (entero.huecos || []).map(r => ccw(limpia(r)).reverse()).filter(r => r.length > 2), areaC = areaP(cuerpo) - vacios.reduce((t, r) => t + areaP(r), 0);   // la cámara de un trasdosado va hueca
         if (cuerpo.length < 3) continue;
         const lpW = situa(lpP, z0);
         const {L: largo, u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), e = Math.abs(oL - oR), m = (oL + oR) / 2;
-        const muro = ref("IFCWALL('" + guid(raiz + "|" + kw) + "'," + OH + "," + cad("Muro " + Math.round(e) + " mm") + ",$," + cad(w.material || null) + "," + lpW + "," + forma(extr(cuerpo, alt), [w.a, w.b]) + "," + cad(w.id || null) + ")");
+        const muro = ref("IFCWALL('" + guid(raiz + "|" + kw) + "'," + OH + "," + cad("Muro " + Math.round(e) + " mm") + ",$," + cad(w.material || null) + "," + lpW + "," + forma(extr(cuerpo, alt, vacios), [w.a, w.b]) + "," + cad(w.id || null) + ")");
         contenido.push(muro); cuenta.muros++;
         const cps = typeof capasMuro === "function" ? capasMuro(w) : null;
         if (cps) conCapas(cps, w.comp, muro);                              // composición: IfcMaterialLayerSet (de la cara izquierda a la derecha)
@@ -158,8 +159,8 @@ const IFC = (() => {
         }
         const bruto = largo * alt;
         cantidades(kw, muro, [["L", "Length", largo], ["L", "Width", e], ["L", "Height", alt],
-          ["A", "GrossFootprintArea", areaP(cuerpo) / 1e6], ["A", "GrossSideArea", bruto / 1e6], ["A", "NetSideArea", (bruto - huecoA) / 1e6],
-          ["V", "GrossVolume", areaP(cuerpo) * alt / 1e9], ["V", "NetVolume", (areaP(cuerpo) * alt - huecoA * e) / 1e9]]);
+          ["A", "GrossFootprintArea", areaC / 1e6], ["A", "GrossSideArea", bruto / 1e6], ["A", "NetSideArea", (bruto - huecoA) / 1e6],
+          ["V", "GrossVolume", areaC * alt / 1e9], ["V", "NetVolume", (areaC * alt - huecoA * e) / 1e9]]);
         propiedades(kw, muro, "Pset_WallCommon", [["Reference", "Muro " + Math.round(e) + " mm"]]);
       }
 

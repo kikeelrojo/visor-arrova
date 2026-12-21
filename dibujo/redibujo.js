@@ -149,6 +149,8 @@ const RED = (() => {
           if (deg[i][k]) continue;
           const P = k ? s.b : s.a, Q = k ? s.a : s.b, L = dist(P, Q); if (L < EPS) continue;
           let mejor = null;
+          // nunca se tuerce una línea para cerrar: el extremo corre por su propia dirección (de lado, como mucho 1 mm o un 0,2 % de su largo)
+          const us = [(P[0] - Q[0]) / L, (P[1] - Q[1]) / L], recta = E => Math.abs(cruz(us, sub(E, P))) <= Math.max(1, 0.002 * L);
           for (const j of R.cerca(P, tol * 1.5)) {
             if (j === i || !S[j].cont) continue; const x = S[j];
             const c = cruceSegs(Q, P, x.a, x.b, 0); if (!c) continue;
@@ -160,17 +162,21 @@ const RED = (() => {
             for (const j of R.cerca(P, tol)) {
               if (j === i || !S[j].cont) continue; const x = S[j], v = sub(x.b, x.a), L2 = punto(v, v); if (L2 < EPS) continue;
               const t = punto(sub(P, x.a), v) / L2; if (t < 0 || t > 1) continue;
-              const pr = lerp(x.a, x.b, t), d = dist(P, pr); if (d > tol) continue;
+              const pr = lerp(x.a, x.b, t), d = dist(P, pr); if (d > tol || !recta(pr)) continue;
               if (!mejor || d < Math.abs(mejor.d)) mejor = {d, p: pr};
             }
           }
           if (!mejor) {                                                   // a otro extremo suelto cerca
             for (const j of R.cerca(P, tol)) {
               if (j === i || !S[j].cont) continue; const x = S[j];
-              for (const [kk, E] of [[0, x.a], [1, x.b]]) { if (deg[j][kk]) continue; const d = dist(P, E); if (d > tol || d < EPS) continue; if (!mejor || d < Math.abs(mejor.d)) mejor = {d, p: E.slice()}; }
+              for (const [kk, E] of [[0, x.a], [1, x.b]]) { if (deg[j][kk]) continue; const d = dist(P, E); if (d > tol || d < EPS) continue;
+                // esquina que no llega: los dos extremos van al cruce de las dos rectas
+                const O = kk ? x.a : x.b, Lx = dist(O, E); if (Lx < EPS) continue; const ux = [(E[0] - O[0]) / Lx, (E[1] - O[1]) / Lx], X = Math.abs(cruz(us, ux)) > 0.2 ? cruceRectas(P, us, E, ux) : null;
+                if (X && dist(X, P) <= tol && dist(X, E) <= tol) { if (!mejor || d < Math.abs(mejor.d)) mejor = {d, p: X, otro: [x, kk]}; }
+                else if (recta(E) && (!mejor || d < Math.abs(mejor.d))) mejor = {d, p: E.slice()}; }
             }
           }
-          if (mejor && Math.abs(mejor.d) > 1e-3) { if (k) s.b = mejor.p; else s.a = mejor.p; n++; }
+          if (mejor && Math.abs(mejor.d) > 1e-3) { if (k) s.b = mejor.p; else s.a = mejor.p; if (mejor.otro) { const [x, kk] = mejor.otro; if (kk) x.b = mejor.p.slice(); else x.a = mejor.p.slice(); } n++; }
           else if (!mejor && s.lw >= 0.1) {                              // línea de corte que no llega a nada: ¿hueco a 1-3 tolerancias?
             for (const j of R.cerca(P, tol * 3)) { if (j === i || !S[j].cont || S[j].lw < 0.1) continue; if (distSeg(P, S[j].a, S[j].b) < tol * 3) { dudas.push({p: P.slice(), t: "línea de corte que no cierra (queda a " + Math.round(distSeg(P, S[j].a, S[j].b)) + " mm)"}); break; } }
           }
@@ -537,12 +543,13 @@ const RED = (() => {
       if (P && P.length >= 3) { const q = P.map(local), t0 = Math.min(...q.map(x => x[0])), t1 = Math.max(...q.map(x => x[0])), s0 = Math.min(...q.map(x => x[1])), s1 = Math.max(...q.map(x => x[1])); r = t1 - t0 <= 250 && s1 - s0 >= 0.6 * (oL - oR) - 60 && s0 >= oR - 2 && s1 <= oL + 2; }
       esJunta.set(o, r); return r;
     };
-    const suyas = () => m.interiores.filter(h => {
+    const suyas = () => { const U = m.interiores.filter(h => {
       if (!enCuerpo(lerp(h.desde.p, h.hacia.p, 0.5))) return false;
       const v = sub(h.hacia.p, h.desde.p), Lh = len(v); if (Lh < 1e-6) return true;
       const paralela = Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) <= 0.02, oh = punto(sub(h.desde.p, w.a), n);
       if (paralela && (Math.abs(oh - oL) < 1 || Math.abs(oh - oR) < 1) && Lh <= 350) return true;   // junta corta de un encuentro en T, sobre la cara
       if (h.e.s.lw >= 0.1 && !LIGERAS.test(h.e.s.clase)) return false;            // una línea de corte dentro (un hueco, una hornacina) se queda
+      if ((h.e.s.fuentes ? [...h.e.s.fuentes] : [h.e.s.o]).every(junta)) return true;      // la junta entera, también el quiebro de su resalte
       if (Math.abs(cruz(u, [v[0] / Lh, v[1] / Lh])) <= 0.02) {
         const o = punto(sub(h.desde.p, w.a), n);
         if (Math.abs(o - oL) < 1 || Math.abs(o - oR) < 1) return Lh <= 350;     // en la cara: solo la junta corta de un encuentro (una cara larga separa de otra cosa)
@@ -550,6 +557,16 @@ const RED = (() => {
       }
       return (h.e.s.fuentes ? [...h.e.s.fuentes] : [h.e.s.o]).every(junta);
     });
+      // juntas de pieza hechas con líneas sueltas: trozos finos que se tocan y, juntos, van de cara a cara y ocupan poco a lo largo
+      const ya = new Set(U), clave = p => Math.round(p[0]) + "," + Math.round(p[1]), nudo = new Map(), H = m.interiores.filter(h => {
+        if (ya.has(h) || h.e.s.lw >= 0.1 && !LIGERAS.test(h.e.s.clase) || !enCuerpo(lerp(h.desde.p, h.hacia.p, 0.5))) return false;
+        const p = local(h.desde.p), q = local(h.hacia.p); return !(Math.abs(p[1] - q[1]) < 1 && (p[1] >= oL - 25 || p[1] <= oR + 25)); });
+      H.forEach((h, i) => { for (const p of [h.desde.p, h.hacia.p]) { const k = clave(p); (nudo.get(k) || nudo.set(k, []).get(k)).push(i); } });
+      const visto = new Set();
+      H.forEach((_, i0) => { if (visto.has(i0)) return; const c = [i0]; visto.add(i0); for (let k = 0; k < c.length; k++) for (const p of [H[c[k]].desde.p, H[c[k]].hacia.p]) for (const j of nudo.get(clave(p))) if (!visto.has(j)) { visto.add(j); c.push(j); }
+        if (c.length < 3) return; const q = c.flatMap(i => [local(H[i].desde.p), local(H[i].hacia.p)]), t = q.map(x => x[0]), z = q.map(x => x[1]), dt = Math.max(...t) - Math.min(...t);
+        if (dt >= 15 && dt <= 250 && Math.max(...z) - Math.min(...z) >= 0.6 * (oL - oR) - 60) U.push(...c.map(i => H[i])); });
+      return U; };
     if (offs.length) {
       const cortes = [oL].concat(offs.sort((a, b) => b - a), [oR]), capas = [];
       for (let i = 0; i + 1 < cortes.length; i++) capas.push({e: Math.round((cortes[i] - cortes[i + 1]) * 10) / 10});
@@ -569,6 +586,13 @@ const RED = (() => {
       interior: x => /Interior de carga/i.test(x.n) && !/zócalo|baldosa/i.test(x.n), tabique: x => /Tabique/i.test(x.n) && !/hall|baño/i.test(x.n)}[papel];
     // la medianera de una hoja de Ytong es siempre de 220 (junta + Ytong + yeso), mida lo que mida en el dibujo (209, 227…: es
     // imprecisión del dibujo). Se queda la cara del vecino, que es la que no se mueve; lo que sobra por dentro es recrecido.
+    // (en baño y demás locales húmedos, 225: el acabado es cerámico, 5 de cola + 10 de pieza, y no 10 de mortero)
+    if (papel === "medianera" && w._humeda) { const t = MAT.muros.find(x => /Medianera en baño 225/.test(x.n)); if (t) return {comp: t.n, voltear: ext === -1, deducida: true, papel, usadas: suyas(), fijaCara: true}; }
+    // interiores y tabiques: 10 de acabado por cara, y 5 más en la cara que da a un cuarto húmedo (90 → 95 → 100; 220 → 225)
+    if (w._mojado && (papel === "interior" || papel === "tabique")) {
+      const [mi, md] = w._mojado, re = papel === "tabique" ? (e0 >= 84 && e0 <= 106 ? (mi && md ? /entre cuartos húmedos 100/ : /hall \/ baño 95/) : null) : e0 >= 214 && e0 <= 231 && !(mi && md) ? /Interior de carga con baldosa 225/ : null;
+      const t = re && MAT.muros.find(x => re.test(x.n)); if (t) return {comp: t.n, voltear: mi && !md, deducida: true, papel, usadas: suyas(), mojado: true};
+    }
     if (papel === "medianera" && e0 >= 180 && e0 <= 260) {
       const t = MAT.muros.filter(filtro).sort((a, b) => Math.abs(espesorCapas(a.capas) - ESP_MEDIANERA) - Math.abs(espesorCapas(b.capas) - ESP_MEDIANERA))[0];
       if (t && Math.abs(espesorCapas(t.capas) - ESP_MEDIANERA) <= 1) return {comp: t.n, voltear: ext === -1, deducida: true, papel, usadas: suyas(), fijaCara: true};
@@ -813,12 +837,74 @@ const RED = (() => {
           if (W.muros.some(x => { if (x === w) return false; const ex = ejeMuro(x), [xL, xR] = carasMuro(x), q = sub(P(0, om), x.a), t = punto(q, ex.u), o = punto(q, ex.n); return Math.abs(cruz(u, ex.u)) > 0.05 && t > -xL + xR && t < ex.L + xL - xR && o < xL + 5 && o > xR - 5; })) continue;
           let t = 0; while (t < 1500 && [0.12, 0.5, 0.88].every(k => enMac(P(t + 20, oR + e * k)))) t += 20;
           if (t < 20) continue;
+          // un tabique se para en el trasdosado: solo lo atraviesa si sus dos caras están dibujadas hasta el fondo
+          if (w.e < 150 && ![oL, oR].every(o => { const A = P(0, o); let c = 0; for (const s of T) { if (!s.cont) continue; const p = sub(s.a, A), q = sub(s.b, A); if (Math.abs(punto(p, n)) > 18 || Math.abs(punto(q, n)) > 18) continue; const p1 = punto(p, u) * sg, q1 = punto(q, u) * sg; c += Math.max(0, Math.min(t, Math.max(p1, q1)) - Math.max(0, Math.min(p1, q1))); } return c > 0.5 * t; })) continue;
           if (ext === "a") for (const ab of w.aberturas || []) ab.pos = Math.round((ab.pos + t) * 1000) / 1000;
           w[ext] = r2(P(t, 0));
         }
       }
       unirExtremos(W.muros);
+      // locales húmedos: donde hay aparatos sanitarios junto a la cara
+      const sanit = []; { const rec = o => { if (o.t === "grupo") return o.objetos.forEach(rec); if (/sanitar|aparato/i.test(o.clase || "")) { const P = o.t === "linea" ? [o.a, o.b] : o.t === "rect" ? esquinasRect(o) : o.t === "polilinea" ? poliAprox(o) : o.c ? [o.c] : []; if (P) sanit.push(...P); } }; objs.forEach(rec); }
+      const cerca = (w, sg, t0, t1) => { const {u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), f = sg > 0 ? oL : oR;
+        return sanit.some(p => { const q = sub(p, w.a), t = punto(q, u), d = (punto(q, n) - f) * sg; if (t < t0 + 20 || t > t1 - 20 || d < -12 || d > 1600) return false;
+          for (let x = 30; x < d - 10; x += 30) if (enMac([w.a[0] + u[0] * t + n[0] * (f + sg * x), w.a[1] + u[1] * t + n[1] * (f + sg * x)])) return false; return true; }); };
+      // (en los tabiques también si el autor ya dibujó 15 de acabado en esa cara)
+      const quinceEn = (w, sg) => { const {u, n, L} = ejeMuro(w), f = carasMuro(w)[sg > 0 ? 0 : 1]; let cara = false, t = 0; for (const s of T) { if (!s.cont) continue; const d = sub(s.b, s.a), Ls = len(d); if (Ls < 100 || Math.abs(cruz(u, [d[0] / Ls, d[1] / Ls])) > 0.012) continue;
+          const o = (f - punto(sub(lerp(s.a, s.b, 0.5), w.a), n)) * sg; if (o < 13 || o > 17.5) continue; const p = punto(sub(s.a, w.a), u), q = punto(sub(s.b, w.a), u); t += Math.max(0, Math.min(L, Math.max(p, q)) - Math.max(0, Math.min(p, q))); } return t > 0.5 * L; };
+      // tabique al que el dibujo le quita unos milímetros de una cara (líneas casi superpuestas): si hay línea de corte a 90 de la otra, es de 90
+      if (op._aCorte) for (const w of W.muros) if (!w._med && w.e >= 74 && w.e < 86 && dist(w.a, w.b) >= 1000 && (w.alin || "centro") === "centro") {
+        const {u, n, L} = ejeMuro(w); let ok = null;
+        for (const sg of [1, -1]) { let t = 0; const o = sg * (90 - w.e / 2); for (const s of T) { if (!s.cont || s.lw < 0.1 || LIGERAS.test(s.clase)) continue; const p = sub(s.a, w.a), q = sub(s.b, w.a); if (Math.abs(punto(p, n) - o) > 1.5 || Math.abs(punto(q, n) - o) > 1.5) continue; t += Math.max(0, Math.min(L, Math.max(punto(p, u), punto(q, u))) - Math.max(0, Math.min(punto(p, u), punto(q, u)))); } if (t > 0.25 * L) ok = sg; }
+        if (ok) { const d = ok * (90 - w.e) / 2; w.a = r2([w.a[0] + n[0] * d, w.a[1] + n[1] * d]); w.b = r2([w.b[0] + n[0] * d, w.b[1] + n[1] * d]); w.e = 90; }
+      }
+      for (const w of W.muros) if (!w._med && (w.e >= 84 && w.e <= 106 || w.e >= 214 && w.e <= 231)) { const L = dist(w.a, w.b), f = sg => cerca(w, sg, 0, L) || (quinceEn(w, sg) && (w.e < 150 || cerca(w, sg, -600, L + 600))), i = f(1), d = f(-1); if (i || d) w._mojado = [i, d]; }
+      // la medianera cambia de acabado donde llega un tabique: cada local, el suyo. Húmedo si hay aparatos o si el autor ya dibujó
+      // 15 de acabado (cara a 15 de la hoja) en la mayor parte del tramo
+      for (const w of W.muros.filter(x => x._med)) {
+        const {u, n, L} = ejeMuro(w), par = [], perp = [];
+        for (const s of T) { if (!s.cont) continue; const d = sub(s.b, s.a), Ls = len(d), c = Math.abs(cruz(u, [d[0] / Ls, d[1] / Ls])), A = [punto(sub(s.a, w.a), u), punto(sub(s.a, w.a), n)], B = [punto(sub(s.b, w.a), u), punto(sub(s.b, w.a), n)];
+          if (c < 0.01 && Ls > 100 && !LIGERAS.test(s.clase)) { const o = (A[1] + B[1]) / 2; if (o < -190 && o > -235) par.push({o, t0: Math.min(A[0], B[0]), t1: Math.max(A[0], B[0])}); }
+          else if (c > 0.9 && Ls >= 700) { const p = A[1] > B[1] ? A : B; if (p[1] < -195 && p[1] > -245) perp.push(p[0]); } }
+        const cortes = [];
+        for (const x of W.muros) { if (x === w || x._med && Math.abs(cruz(u, ejeMuro(x).u)) < 0.05 || Math.abs(cruz(u, ejeMuro(x).u)) < 0.3) continue; for (const p of [x.a, x.b]) { const q = sub(p, w.a), t = punto(q, u), o = punto(q, n); if (o < 30 && o > -260 && t > 150 && t < L - 150) cortes.push(t); } }
+        perp.sort((p, q) => p - q); for (let i = 0; i + 1 < perp.length; i++) { const d = perp[i + 1] - perp[i]; if (d >= 55 && d <= 125) { const t = (perp[i] + perp[i + 1]) / 2; if (t > 150 && t < L - 150 && !cortes.some(c => Math.abs(c - t) < 130)) cortes.push(t); } }
+        cortes.sort((p, q) => p - q);
+        const lim = [0, ...cortes, L], tr = [];
+        for (let i = 0; i + 1 < lim.length; i++) {
+          const t0 = lim[i], t1 = lim[i + 1]; if (t1 - t0 < 1) continue; let k = 0, quince = 0;
+          for (let t = t0 + 25; t < t1; t += 50) { k++; const c = par.filter(p => p.t0 <= t && p.t1 >= t).map(p => p.o); if (c.some(a => a < -222 && a > -230 && c.some(b => b - a > 13 && b - a < 17.5))) quince++; }
+          const h = cerca(w, -1, t0, t1) || quince > 0.5 * k; const z = tr[tr.length - 1]; if (z && z.h === h) z.t1 = t1; else tr.push({t0, t1, h});
+        }
+        if (tr.length === 1) { if (tr[0].h) w._humeda = true, w.e = 225; continue; }
+        // el corte entre tramos cae dentro del tabique que los separa, un poco pasado su eje (el tabique llega a un solo tramo)
+        const P = t => r2([w.a[0] + u[0] * t, w.a[1] + u[1] * t]), sep = tr.map((z, i) => i ? z.t0 + 25 : 0).concat([L]);
+        const trozos = tr.map((z, i) => Object.assign({}, w, {a: i ? P(sep[i]) : w.a, b: i + 1 < tr.length ? P(sep[i + 1]) : w.b, e: z.h ? 225 : 220, _humeda: z.h, _med: true,
+          aberturas: (w.aberturas || []).filter(ab => ab.pos >= sep[i] && ab.pos < sep[i + 1]).map(ab => Object.assign({}, ab, {pos: Math.round((ab.pos - sep[i]) * 1000) / 1000}))}));
+        W.muros.splice(W.muros.indexOf(w), 1, ...trozos);
+      }
     }
+    // trasdosado: lo pegado a una medianera no es masa, es una hoja de Ytong de 70 con su acabado y una cámara detrás. La hoja va con el
+    // muro (se mide y se exporta) y la cámara queda hueca. El grueso de la hoja se toma del dibujo si está; si no, 70 + 10
+    const trasdosado = (w, r) => {
+      const R0 = areaC(r) > 0 ? r : r.slice().reverse(), c = cuerpoMuro(w, W.muros), N = R0.length, lados = [];
+      for (let i = 0; i < N; i++) {
+        const a = R0[i], b = R0[(i + 1) % N], L = dist(a, b); if (L < 1) continue; const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [-u[1], u[0]], q = lerp(a, b, 0.5);
+        if (c.some((p, j) => distSeg(q, p, c[(j + 1) % c.length]) < 12) || enMac([q[0] - n[0] * 15, q[1] - n[1] * 15])) continue;      // toca la medianera u otro muro: ahí no hay hoja
+        let g = null, mejor = 0; for (const s of T) { const d = sub(s.b, s.a), Ls = len(d); if (Ls < 100 || Math.abs(cruz(u, [d[0] / Ls, d[1] / Ls])) > 0.02) continue; const o = punto(sub(lerp(s.a, s.b, 0.5), a), n); if (o < 60 || o > 115) continue;
+          const t0 = punto(sub(s.a, a), u), t1 = punto(sub(s.b, a), u), sol = Math.min(L, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1)); if (sol > mejor) { mejor = sol; g = o; } }
+        lados.push({a, u, n, L, g: mejor > 0.4 * L ? g : null});
+      }
+      if (!lados.length) return null;
+      const gs = lados.filter(l => l.g).map(l => l.g).sort((p, q) => p - q), g0 = gs.length ? gs[Math.floor(gs.length / 2)] : 80;
+      const tiras = lados.map(l => { const g = l.g || g0, P = (t, o) => [l.a[0] + l.u[0] * t + l.n[0] * o, l.a[1] + l.u[1] * t + l.n[1] * o], v = [P(-g, -1), P(l.L + g, -1), P(l.L + g, g), P(-g, g)]; return [v.concat([v[0]])]; });
+      try {
+        const base = [R0.concat([R0[0]])], piel = window.PC.intersection(base, window.PC.union(...tiras)), cam = window.PC.difference(base, piel).filter(p => { const A = Math.abs(areaC(p[0].slice(0, -1))), P = p[0].slice(0, -1).reduce((t, q, i, a) => t + dist(q, a[(i + 1) % a.length]), 0); return A > 0.03e6 && 2 * A / P > 20; });
+        if (!cam.length || piel.some(p => p.length > 1)) return null;
+        const piel2 = window.PC.difference(base, ...cam);                    // las astillas de cámara se quedan en la hoja
+        return piel2.some(p => p.length > 1) ? null : {piel: piel2.map(p => p[0].slice(0, -1).map(r2)), camaras: cam.map(p => p[0].slice(0, -1).map(r2))};
+      } catch (e) { return null; }
+    };
     const nuevos = [], cubiertas = new Set(), interioresUsadas = new Set();
     // cada objeto nuevo recuerda de qué objeto original sale, para dejarlo en su sitio en el orden de dibujo (un mueble con
     // relleno tapa lo que tiene debajo: si se pone encima de todo, oculta líneas que se veían)
@@ -852,7 +938,13 @@ const RED = (() => {
       // medianera a su espesor: la cara del vecino (a la izquierda, ya volteado) pasa a ser la línea del muro
       const fija = c.fijaCara, eAntes = +w.e || 0;
       if (fija) { const {n} = ejeMuro(w), oL = carasMuro(w)[0]; w.a = r2([w.a[0] + n[0] * oL, w.a[1] + n[1] * oL]); w.b = r2([w.b[0] + n[0] * oL, w.b[1] + n[1] * oL]); w.alin = "der"; fijadas.push(w); }
+      const mojado = c.mojado; delete c.mojado;
       delete c.fijaCara; Object.assign(w, c); w.e = Math.round(espesorCapas(capasMuro(w)) * 10) / 10;
+      // si estaba dibujado sin los 5 mm del cerámico, crece hacia el cuarto húmedo (a la derecha, ya volteado): la cara seca no se mueve
+      if (mojado && Math.abs(w.e - eAntes) > 3 && (w.alin || "centro") === "centro") {
+        const {n} = ejeMuro(w), d = (eAntes - w.e) / 2, q = [w.a[0] + n[0] * eAntes / 2, w.a[1] + n[1] * eAntes / 2]; w.a = r2([w.a[0] + n[0] * d, w.a[1] + n[1] * d]); w.b = r2([w.b[0] + n[0] * d, w.b[1] + n[1] * d]);
+        carasMovidas.push(Object.assign({w, a: q, oAntes: -eAntes, oAhora: -w.e, e: w.e}, ejeMuro(w)));
+      }
       if (fija && Math.abs(w.e - eAntes) > 0.2) carasMovidas.push(Object.assign({w, a: w.a, oAntes: -eAntes, oAhora: -w.e, e: w.e}, ejeMuro(w)));
     };
     for (const w of W.muros) {
@@ -860,7 +952,7 @@ const RED = (() => {
       if (m) { const c = composicion(w, m, ladoW); if (c) aplica(w, c); }
       // las caras de dentro que había dibujadas (209, 227…) pasan a la de 220
       if (w._med) { for (const [o] of w._caras) if (Math.abs(o + w.e) > 0.2) carasMovidas.push(Object.assign({w, a: w.a, oAntes: o, oAhora: -w.e, e: w.e}, ejeMuro(w))); }
-      delete w._med; delete w._caras;
+      delete w._med; delete w._caras; delete w._humeda; delete w._mojado;
       // relleno: solo si el macizo ya estaba relleno (polígono cerrado con relleno); si eran líneas, el muro va a línea (en
       // «sencillo» se ve solo el perímetro, como estaba dibujado)
       if (m) { const ej = claseContorno(m), r = raizDe.get(ej) || ej, cerr = r && (r.t === "rect" || (r.t === "polilinea" && r.cerrada)); if (!(cerr && atrib(r).relleno)) w.relleno = null; }
@@ -929,6 +1021,16 @@ const RED = (() => {
         const r0 = pol[0].slice(0, -1), Ldentro = m.interiores.reduce((t, h) => { const q = lerp(h.desde.p, h.hacia.p, 0.5); if (!dentro(q, r0) || r0.some((a, i) => distSeg(q, a, r0[(i + 1) % r0.length]) < 5)) return t; return t + dist(h.desde.p, h.hacia.p); }, 0);
         const armario = 2 * A / P > 250 && Ldentro >= 0.3 * P;
         const deLado = pegado && pegado.L >= 0.25 * P / 2;      // un marco o un tabique que solo toca el muro de punta no es parte suya
+        if (pegado && pegado.L >= 300 && deLado && pegado.w.papel === "medianera") {
+          const v = pegaAlMuro(pegado.w, r0).map(r2), td = trasdosado(pegado.w, v), w = pegado.w;
+          w.recrecido = (w.recrecido || []).concat(td ? td.piel : [v]); if (td) {
+            w.camaras = (w.camaras || []).concat(td.camaras);
+            // las líneas de la hoja y de la cámara ya las dibuja el muro
+            const enP = (p, r) => dentro(p, r), junto2 = (p, r) => r.some((q, i) => distSeg(p, q, r[(i + 1) % r.length]) < 3);
+            for (const h of m.interiores) { const p = lerp(h.desde.p, h.hacia.p, 0.5); if (h.e.s.lw < 0.1 && (td.piel.some(r => enP(p, r) || junto2(p, r)) || td.camaras.some(r => junto2(p, r)))) interioresUsadas.add(h), interioresUsadas.add(h.par); }
+          }
+          continue;
+        }
         if (pegado && pegado.L >= 300 && deLado && !armario) { (pegado.w.recrecido = pegado.w.recrecido || []).push(pegaAlMuro(pegado.w, r0).map(r2)); continue; }
         // armario metido en el muro: polígono aparte, pero dibujado con el muro (sin la línea entre los dos, que no estaba); su
         // contorno sale con las líneas que tenía. Con «Join to Wall» pasa a ser del muro.

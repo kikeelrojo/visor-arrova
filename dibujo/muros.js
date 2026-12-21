@@ -115,7 +115,7 @@ function geoMuros(lista, conEstudio) {
   // polígonos «junto» a un muro (lo que queda de un macizo pegado al muro al redibujar: la parte irregular de una medianera, el
   // machón de una esquina): se dibujan con su muro, sin línea entre los dos
   const juntos = new Map(); for (const o of lista) if (o.junto && o.t === "polilinea" && o.cerrada && o.v && o.v.length > 2) (juntos.get(o.junto) || juntos.set(o.junto, []).get(o.junto)).push(o.v.map(q => [q[0], q[1]]));
-  const clave = JSON.stringify(muros.map(w => [w.id, w.estudio, w.a, w.b, w.e, w.alin, w.clase, w.relleno, w.lw, w.linea, w.pluma, w.aberturas, w.recrecido, juntos.get(w.id)]));
+  const clave = JSON.stringify(muros.map(w => [w.id, w.estudio, w.a, w.b, w.e, w.alin, w.clase, w.relleno, w.lw, w.linea, w.pluma, w.aberturas, w.recrecido, w.camaras, juntos.get(w.id)]));
   if (CACHE_MUROS.has(clave)) return CACHE_MUROS.get(clave);
   const grupos = new Map(), simbolos = [];
   for (const w of muros) {
@@ -142,7 +142,7 @@ function geoMuros(lista, conEstudio) {
 // polígonos de las estancias cerradas por los muros (sin contar los huecos): los agujeros de la unión de los cuerpos
 function recintosMuros(lista) {
   const muros = lista.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6); if (!muros.length) return [];
-  let u; try { u = window.PC.union(...muros.map(w => [cuerpoMuro(w, muros).concat([cuerpoMuro(w, muros)[0]])]), ...muros.flatMap(w => (w.recrecido || []).filter(r => r.length > 2).map(r => [r.concat([r[0]])]))); } catch (e) { return []; }
+  let u; try { u = window.PC.union(...muros.map(w => [cuerpoMuro(w, muros).concat([cuerpoMuro(w, muros)[0]])]), ...muros.flatMap(w => (w.recrecido || []).concat(w.camaras || []).filter(r => r.length > 2).map(r => [r.concat([r[0]])]))); } catch (e) { return []; }
   const out = []; for (const pol of u) for (const r of pol.slice(1)) out.push(r.slice(0, -1).map(q => [r3(q[0]), r3(q[1])]));
   return out;
 }
@@ -170,7 +170,7 @@ function extrusionesMuros(lista, capa) {
 // cuerpo de un muro con su recrecido (la parte de espesor variable: la cuña de una medianera): un solo contorno
 function cuerpoCompleto(w, muros) {
   const c = cuerpoMuro(w, muros); if (!w.recrecido || !w.recrecido.length) return c;
-  try { const u = window.PC.union([c.concat([c[0]])], ...w.recrecido.filter(r => r.length > 2).map(r => [r.concat([r[0]])])); if (u.length === 1) return u[0][0].slice(0, -1); } catch (e) {}
+  try { const u = window.PC.union([c.concat([c[0]])], ...w.recrecido.filter(r => r.length > 2).map(r => [r.concat([r[0]])])); if (u.length === 1) { const o = u[0][0].slice(0, -1); if (u[0].length > 1) o.huecos = u[0].slice(1).map(r => r.slice(0, -1)).filter(r => Math.abs(r.reduce((s, q, i) => s + q[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * q[1], 0)) > 2e3); return o; } } catch (e) {}      // (la cámara de un trasdosado es un hueco del cuerpo)
   return c;
 }
 
@@ -205,7 +205,10 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
       } else if (r.color) for (const pol of polR) { caminoAnillos(L, pol, T); L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); }
     }
     const gu = guionesDe(at.linea);
-    if (gu !== "sin") for (const pol of g.poli) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
+    // en «sencillo» la cámara de un trasdosado no se dibuja: solo el perímetro
+    let polS = g.poli; { const cams = g.muros.filter(w => w.camaras && w.camaras.length && typeof detalleDe === "function" && detalleDe(w, e) === "sencillo").flatMap(w => w.camaras);
+      if (cams.length) { const kc = JSON.stringify(cams); if (g._sinCam && g._sinCam.k === kc) polS = g._sinCam.p; else { try { polS = window.PC.union(g.poli, ...cams.map(c => [c.concat([c[0]])])); } catch (x) { } g._sinCam = {k: kc, p: polS}; } } }
+    if (gu !== "sin") for (const pol of polS) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
     // junta entre el muro y su recrecido (la cara de la hoja contra la cuña): línea fina, como estaba dibujada
     // (en «sencillo» no: ahí el muro es solo su perímetro)
     if (gu !== "sin") for (const w of g.muros) if (w.recrecido && w.recrecido.length && !(typeof detalleDe === "function" && detalleDe(w, e) === "sencillo")) {
@@ -224,8 +227,14 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
 function dentroPoli(p, pts) { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
 /* uniones de muros sueltos: cada extremo que queda cerca del eje de otro muro se alarga (o recorta) hasta él (L y T); si el
    otro acaba también ahí, se alarga el otro (L). Si un muro mueve su extremo «a», sus aberturas se corren lo mismo. */
+// ¿sigue el muro por ese extremo en otro alineado con él? (una medianera que cambia de acabado): ahí no hay esquina que resolver
+function sigueEn(w, ext, lista) {
+  const {u} = ejeMuro(w), P = w[ext];
+  return lista.some(x => x !== w && x.t === w.t && (dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO) && (() => { const e = ejeMuro(x), q = dist(x.a, P) < TOL_MURO ? 1 : -1; return Math.abs(u[0] * e.u[1] - u[1] * e.u[0]) < 1e-3 && (u[0] * e.u[0] + u[1] * e.u[1]) * q * (ext === "b" ? 1 : -1) > 0; })());
+}
 function unirExtremos(segs) {
   const mueve = (w, ext, P) => {
+    if (sigueEn(w, ext, segs)) return;
     if (ext === "a" && w.aberturas && w.aberturas.length) { const {u} = ejeMuro(w), dt = (w.a[0] - P[0]) * u[0] + (w.a[1] - P[1]) * u[1]; for (const ab of w.aberturas) ab.pos = r3(ab.pos + dt); }
     w[ext] = P;
   };
