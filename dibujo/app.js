@@ -1397,7 +1397,7 @@ const MENUS = {
   modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⇧⌘M"], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], "-", ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], "-", ["Divide…", dividir], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
   modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
 };
-MENUS.aec = () => [["Wall", () => ponHerr("muro"), "W"], ["Door / Window / Opening", () => ponHerr("abertura"), "O"], ["Space", () => ponHerr("espacio")], "-", ["Create Walls from Drawing", BIM.murosDesdeDibujo], ["Create Spaces from Walls", BIM.espacios], "-", ["Mark as Study", () => BIM.estudio(true)], ["Unmark Study", () => BIM.estudio(false)], "-", ["Check Drawing…", BIM.abrePanel], ["Check Settings…", BIM.ajustes], "-", ["Export IFC", exportaIfc]];
+MENUS.aec = () => [["Wall", () => ponHerr("muro"), "W"], ["Door / Window / Opening", () => ponHerr("abertura"), "O"], ["Space", () => ponHerr("espacio")], "-", ["Redraw as Polylines (walls, objects)", BIM.redibuja], ["Create Walls from Drawing", BIM.murosDesdeDibujo], ["Create Spaces from Walls", BIM.espacios], "-", ["Mark as Study", () => BIM.estudio(true)], ["Unmark Study", () => BIM.estudio(false)], "-", ["Check Drawing…", BIM.abrePanel], ["Check Settings…", BIM.ajustes], "-", ["Export IFC", exportaIfc]];
 MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Import DXF as Underlay…", BIM.importaDxf], ["Import PDF as Vectors…", BIM.importaPdfVector], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
 let menuAbierto = null;
 function cierraMenus() { $("desplegable").hidden = true; document.querySelectorAll(".menu.abierto").forEach(m => m.classList.remove("abierto")); menuAbierto = null; const s = document.querySelector(".desplegable.sub"); if (s) s.remove(); }
@@ -1579,6 +1579,15 @@ const fmtL = mm => nfmt(mm), fmtA = mm2 => (mm2 / 1e6).toFixed(2).replace(".", "
 function refDe(c) { const r = opt.ref === undefined ? 4 : opt.ref, col = r % 3, fil = Math.floor(r / 3); return [[c[0], (c[0] + c[2]) / 2, c[2]][col], [c[3], (c[1] + c[3]) / 2, c[1]][fil]]; }
 function cajaRef() { return '<div class="ref9" title="Reference point for X, Y and for changing size">' + [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => '<i data-ref="' + i + '"' + (i === (opt.ref === undefined ? 4 : opt.ref) ? ' class="on"' : '') + '></i>').join("") + '</div>'; }
 let vSel = 0, vSelDe = null;
+/* ---- material, acabado y nivel de detalle de un polígono cerrado (materiales.js) */
+const opcionesMat = (m, vacio) => (vacio ? '<option value="">' + vacio + '</option>' : "") + Object.entries(MAT.materiales).filter(([k]) => k !== "otro").sort((x, y) => x[1].n.localeCompare(y[1].n)).map(([k, v]) => '<option value="' + k + '"' + (k === m ? " selected" : "") + '>' + esc(v.n) + '</option>').join("") + (m && !MAT.materiales[m] ? '<option selected>' + esc(m) + '</option>' : "");
+const opcionesDetalle = d => { d = {simple: "sencillo", completo: "intermedio"}[d] || d || ""; return [["", "Auto (by scale)"], ["sencillo", "Simple · outline"], ["intermedio", "Intermediate · layers"], ["detallado", "Detailed · materials"]].map(([k, t]) => '<option value="' + k + '"' + (d === k ? " selected" : "") + '>' + t + '</option>').join(""); };
+function filasMaterial(o) {
+  const ac = o.acabado || {};
+  return fila("Material", ['<select data-k="pmat">' + opcionesMat(o.material || "", "None") + '</select>']) +
+    fila("Finish · Thickness", ['<select data-k="pacm">' + opcionesMat(ac.m || "", "None") + '</select>', inp("pace", +ac.e || 0)]) +
+    fila("Detail", ['<select data-k="pdet">' + opcionesDetalle(o.detalle) + '</select>']);
+}
 function fila(et, campos, ro) { return '<div class="fila' + (campos.length > 1 ? " dos" : "") + (ro ? " ro" : "") + '"><span>' + et + '</span>' + campos.join("") + '</div>'; }
 const inp = (k, v, extra) => '<input data-k="' + k + '" value="' + (typeof v === "number" ? nfmt(v) : esc(v)) + '" inputmode="decimal"' + (extra || "") + '>';
 const ro = v => '<span class="val">' + v + '</span>';
@@ -1605,6 +1614,7 @@ function pintaInfo() {
       const w = Math.abs(o.b[0] - o.a[0]), hh = Math.abs(o.b[1] - o.a[1]);
       if (o.giro) h += fila("Width · Height", [inp("rw", w), inp("rh", hh)]);
       h += fila("Rotation", [inp("giro", o.giro || 0)]) + fila("Corner Radius", [inp("rr", o.r || 0)]) + fila("Area · Perimeter", [ro(fmtA(areaObj(o))), ro(fmtL(longitudObj(o)))], true);
+      h += filasMaterial(o);
       break;
     }
     case "circulo": h += fila("Radius · Diameter", [inp("r", o.r), inp("diam", 2 * o.r)]) + fila("Center X · Y", [inp("cx", o.c[0]), inp("cy", o.c[1])]) + fila("Area · Perimeter", [ro(fmtA(areaObj(o))), ro(fmtL(longitudObj(o)))], true); break;
@@ -1620,6 +1630,7 @@ function pintaInfo() {
       if (o.t === "extrusion") h += fila("Bottom · Height", [inp("z0", o.z0 || 0), inp("eh", o.h)]);
       const A = o.t === "extrusion" || o.cerrada ? areaObj(Object.assign({}, o, {t: "polilinea", cerrada: true})) : null;
       h += fila(A !== null ? "Area · Perimeter" : "Length", A !== null ? [ro(fmtA(A)), ro(fmtL(longitudObj(Object.assign({}, o, {t: "polilinea", cerrada: true}))))] : [ro(fmtL(longitudObj(o)))], true);
+      if (o.t === "polilinea" && o.cerrada) h += filasMaterial(o);
       break;
     }
     case "texto": {
@@ -1665,7 +1676,21 @@ function cambiaInfo(k, v, s, g) {
   const o = s[0], n = pnum(v);
   if (k === "capa") { if (!confirm("Move to layer «" + D.capas.find(c => c.id === v).n + "»?")) { pintaInfo(); return; } marca(); const dest = D.capas.find(c => c.id === v); for (const x of sel()) { const l = listaEdit(); l.splice(l.indexOf(x), 1); dest.objetos.push(x); } vista.capa = dest.id; selec.clear(); cambiado(); return; }
   if (k === "estudio") { BIM.estudio(v); return; }
-  if (o.t === "muro" && ["me", "malt", "malin"].includes(k)) { const r = BIM.cambiaInfo(o, k, v); if (r) cambiado(); else pintaInfo(); return; }
+  if (o.t === "muro" && /^m(e|alt|alin|comp|det|cm\d+|ce\d+)$/.test(k)) { const r = BIM.cambiaInfo(o, k, v); if (r) { cambiado(); pintaInfo(); } else pintaInfo(); return; }
+  if (["pmat", "pacm", "pace", "pdet"].includes(k)) {
+    if (k === "pace" && !(pnum(v) >= 0)) { pintaInfo(); return; }
+    marca();
+    for (const x of s) {
+      if (k === "pmat") { if (v) x.material = v; else delete x.material; }
+      if (k === "pdet") { if (v) x.detalle = v; else delete x.detalle; }
+      if (k === "pacm" || k === "pace") {
+        const ac = Object.assign({m: "", e: 0}, x.acabado || {});
+        if (k === "pacm") { ac.m = v; if (v && !(ac.e > 0)) ac.e = 15; } else ac.e = pnum(v);
+        if (ac.m || ac.e > 0) x.acabado = ac; else delete x.acabado;
+      }
+    }
+    cambiado(); pintaInfo(); return;
+  }
   if (!["clase", "nombre", "snombre", "espacio", "ttitulo", "ctexto", "txt", "negrita", "cursiva", "alin", "cerrada", "vtipo"].includes(k) && !isFinite(n)) { pintaInfo(); return; }
   marca();
   const mov = s.filter(x => !x.bloq && !x.caj), cen = o.c ? o.c : null;

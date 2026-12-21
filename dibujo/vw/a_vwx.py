@@ -555,7 +555,25 @@ class Conv:
             B = (o["b"][0] + n[0] * m, o["b"][1] + n[1] * m)
             vs.Wall(A, B)
             w = vs.LNewObj()
-            vs.SetWallThickness(w, float(o.get("e") or 300))
+            con_estilo = False
+            comp = o.get("comp")
+            if comp:                                          # tipo de muro de la biblioteca: el estilo de muro de la plantilla, con sus componentes
+                for nombre in (comp, comp.replace("BIM ", "", 1), "BIM " + comp):
+                    try:
+                        if vs.GetObject(nombre) and vs.GetTypeN(vs.GetObject(nombre)) == 127:
+                            vs.SetWallStyle(w, nombre, 0, 0)
+                            con_estilo = True
+                            break
+                    except Exception:
+                        pass
+                if not con_estilo:
+                    _aviso("muro %s: no hay estilo de muro «%s» en la plantilla; va como muro de %s mm" % (o.get("id"), comp, o.get("e")))
+                else:
+                    self.cuenta["con_estilo"] = self.cuenta.get("con_estilo", 0) + 1
+            elif o.get("capas"):
+                _aviso("muro %s: composición a medida (%s capas); va como muro de %s mm" % (o.get("id"), len(o["capas"]), o.get("e")))
+            if not con_estilo:
+                vs.SetWallThickness(w, float(o.get("e") or 300))
             zb = float(o.get("z0") or 0)
             vs.SetWallOverallHeights(w, 0, 0, "", zb, 0, 0, "", zb + float(o.get("alt") or alt_capa))
             vs.ResetObject(w)

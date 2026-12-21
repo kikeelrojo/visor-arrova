@@ -98,8 +98,15 @@ const BIM = (() => {
   /* ---- Object Info del muro */
   const TAB = {puerta: "Door", ventana: "Window", hueco: "Opening"};
   function info(o) {
-    const [, , ] = [];
-    let h = fila("Thickness · Height", [inp("me", o.e || MURO.e), '<input data-k="malt" value="' + (o.alt ? nfmt(o.alt) : "") + '" placeholder="layer ' + nfmt(capaAct().altMuro || MURO.alt) + '" inputmode="decimal">']) +
+    const capas = capasMuro(o), propias = Array.isArray(o.capas) && o.capas.length;
+    let h = fila("Wall Type", ['<select data-k="mcomp"><option value="">None</option>' + (propias ? '<option value="_propia" selected>Custom</option>' : "") +
+      MAT.muros.map(t => '<option value="' + esc(t.n) + '"' + (!propias && t.n === o.comp ? " selected" : "") + '>' + esc(t.n.replace(/^BIM /, "")) + '</option>').join("") + '</select>']);
+    if (capas) {
+      capas.forEach((c, i) => { h += fila(i ? "" : "Layers (left → right)", ['<select data-k="mcm' + i + '">' + opcionesMat(c.m) + '</select>', '<input data-k="mce' + i + '" value="' + nfmt(c.e) + '" inputmode="decimal">']); });
+      h += '<div class="botones"><button class="btn" data-mcapa="mas">+ Layer</button><button class="btn" data-mcapa="menos"' + (capas.length < 2 ? " disabled" : "") + '>− Layer</button></div>';
+    }
+    h += fila("Detail", ['<select data-k="mdet">' + opcionesDetalle(o.detalle) + '</select>']);
+    h += fila("Thickness · Height", [inp("me", o.e || MURO.e), '<input data-k="malt" value="' + (o.alt ? nfmt(o.alt) : "") + '" placeholder="layer ' + nfmt(capaAct().altMuro || MURO.alt) + '" inputmode="decimal">']) +
       fila("Control Line", ['<select data-k="malin">' + [["centro", "Center"], ["izq", "Left"], ["der", "Right"]].map(([k, t]) => '<option value="' + k + '"' + ((o.alin || "centro") === k ? " selected" : "") + '>' + t + '</option>').join("") + '</select>']) +
       fila("Start X · Y", [inp("ax", o.a[0]), inp("ay", o.a[1])]) + fila("End X · Y", [inp("bx", o.b[0]), inp("by", o.b[1])]) +
       fila("Length · Angle", [inp("len", dist(o.a, o.b)), inp("ang", (grad(Math.atan2(o.b[1] - o.a[1], o.b[0] - o.a[0])) + 360) % 360)]);
@@ -114,12 +121,40 @@ const BIM = (() => {
   }
   const inpAb = (ab, k, v) => '<input data-abk="' + k + '" data-abid="' + ab.id + '" value="' + nfmt(v) + '" inputmode="decimal">';
   function ataInfo(p, o) {
+    p.querySelectorAll("[data-mcapa]").forEach(bt => bt.onclick = () => {
+      marca(); const l = propiasDe(o);
+      if (bt.dataset.mcapa === "mas") l.push({m: "yeso", e: 15}); else l.pop();
+      o.capas = l; delete o.comp; o.e = espesorCapas(l); cambiado(); pintaInfo();
+    });
     p.querySelectorAll("[data-abk]").forEach(i => i.onchange = () => { const k = i.dataset.abk, v = ["hinge"].includes(k) ? i.value : pnum(i.value); if (k !== "hinge" && !isFinite(v)) { pintaInfo(); return; } if (!aplica([{op: "update_opening", wall: o.id, id: i.dataset.abid, set: {[k]: v}}], [o.id])) pintaInfo(); });
     p.querySelectorAll("[data-abdel]").forEach(b => b.onclick = () => aplica([{op: "delete_opening", wall: o.id, id: b.dataset.abdel}], [o.id]));
     p.querySelectorAll("[data-abnew]").forEach(b => b.onclick = () => { const t = b.dataset.abnew, tt = {door: "puerta", window: "ventana", opening: "hueco"}[t], L = dist(o.a, o.b), an = Math.min(MURO[tt].ancho, L - 10); if (an < 200) { toast("The wall is too short"); return; } aplica([{op: "add_opening", wall: o.id, type: t, position: L / 2, width: an}], [o.id]); });
   }
+  // capas propias del muro (copia las del tipo si lo tenía): al tocar una capa, el muro pasa a «Custom»
+  function propiasDe(o) { const c = capasMuro(o); return c ? c.map(x => ({m: x.m, e: x.e})) : [{m: "ytong", e: +o.e || MURO.e}]; }
   function cambiaInfo(o, k, v) {
     const n = pnum(v);
+    if (k === "mcomp") {
+      if (v === "_propia") return false;
+      marca(); delete o.capas;
+      if (v) { o.comp = v; o.e = espesorCapas(tipoMuro(v).capas); } else delete o.comp;
+      return true;
+    }
+    if (k === "mdet") { marca(); if (v) o.detalle = v; else delete o.detalle; return true; }
+    const mc = /^mc([me])(\d+)$/.exec(k);
+    if (mc) {
+      const l = propiasDe(o), i = +mc[2]; if (!l[i]) return false;
+      if (mc[1] === "m") l[i].m = v; else { if (!(n > 0)) return false; l[i].e = n; }
+      marca(); o.capas = l; delete o.comp; o.e = espesorCapas(l); return true;
+    }
+    // espesor total con capas: lo absorbe la capa principal (la más gruesa que no sea cámara), como al engordar el muro a mano
+    if (k === "me" && capasMuro(o)) {
+      if (!(n > 0)) return false;
+      const l = propiasDe(o), d = n - espesorCapas(l); let im = 0;
+      l.forEach((c, i) => { if (c.m !== "camara" && c.e > l[im].e) im = i; });
+      if (l[im].e + d <= 0) return false;
+      marca(); l[im].e = Math.round((l[im].e + d) * 10) / 10; o.capas = l; delete o.comp; o.e = espesorCapas(l); return true;
+    }
     if (k === "me") { if (n > 0) { marca(); o.e = n; return true; } return false; }
     if (k === "malt") { marca(); if (String(v).trim() === "" || !(n > 0)) delete o.alt; else o.alt = n; return true; }
     if (k === "malin") { marca(); o.alin = v; return true; }
@@ -137,6 +172,17 @@ const BIM = (() => {
     const s = sel().filter(o => (o.t === "rect" || (o.t === "polilinea" && o.cerrada)));
     const r = aplica([{op: "walls_from_drawing", layer: capaAct().id, ids: s.length ? s.map(o => o.id) : undefined}], []);
     if (r) { selec.clear(); recorreTodo(o => { if (r.resultados[0].includes(o.id)) selec.add(o); }); pintaPaletas(); pedir(); }
+  }
+  // «Rehacer en polilíneas» (redibujo.js): la selección o, si no hay, toda la capa; un solo paso de deshacer
+  function redibuja_() {
+    if (vista.tipo !== "capa") { toast("Go to a design layer"); return; }
+    const s = sel();
+    const r = aplica([{op: "redraw", layer: capaAct().id, ids: s.length ? s.map(o => o.id) : undefined}], []);
+    if (!r) return;
+    const x = r.resultados[0], z = x.resumen;
+    selec.clear(); pintaPaletas(); pedir();
+    toast("Redrawn: " + z.muros + " walls (" + z.conCapas + " with layers) · " + z.puertas + " doors · " + z.ventanas + " windows · " + z.objetos + " closed objects" + (z.sinPlanta ? " · sections/elevations left as drawn" : "") + (x.dudas.length ? " · " + x.dudas.length + " to check (Checks panel)" : ""), 6000);
+    corre(); if (x.dudas.length) abrePanel();
   }
   function espacios_() { if (vista.tipo !== "capa") { toast("Go to a design layer"); return; } const r = aplica([{op: "spaces_from_walls", layer: capaAct().id}]); if (r) toast(r.resultados[0].length + " spaces created (class BIM-recintos): name them in Object Info › Space Name", 4500); }
   function estudio(on) { const s = sel(); if (!s.length) { toast("Select objects"); return; } aplica([{op: "set_study", ids: s.map(o => o.id), on}]); }
@@ -166,8 +212,9 @@ const BIM = (() => {
   function abrePanel() { const el = $("panelChecks"); if (!el.hidden) { el.hidden = true; return; } corre(); el.hidden = false; pintaPanel(); }
   function ir(x) {
     if (x.capa) irVista(x.capa); else if (x.hoja) irVista(x.hoja);
-    selec.clear(); recorreTodo(o => { if (x.ids.includes(o.id)) selec.add(o); });
-    if (x.hoja) { const h = hojaAct(); for (const v of h.viewports || []) if (x.ids.includes(v.id)) selec.add(v); }
+    const ids = x.ids || [];
+    selec.clear(); recorreTodo(o => { if (ids.includes(o.id)) selec.add(o); });
+    if (x.hoja) { const h = hojaAct(); for (const v of h.viewports || []) if (ids.includes(v.id)) selec.add(v); }
     escalaPintado = escalaAct(); let c = null;
     for (const o of selec) { const b = o.recorte ? cajaPts(geoVP(o).marco) : cajaObj(o); if (isFinite(b[0])) c = c ? [Math.min(c[0], b[0]), Math.min(c[1], b[1]), Math.max(c[2], b[2]), Math.max(c[3], b[3])] : b; }
     if (x.p) c = c ? [Math.min(c[0], x.p[0]), Math.min(c[1], x.p[1]), Math.max(c[2], x.p[0]), Math.max(c[3], x.p[1])] : [x.p[0] - 500, x.p[1] - 500, x.p[0] + 500, x.p[1] + 500];
@@ -312,5 +359,5 @@ const BIM = (() => {
   }
 
   setTimeout(() => { if ($("bChecks")) $("bChecks").onclick = abrePanel; }, 0);
-  return {HERRS, temporal, clic, modo, ataModo, ayudaDe, info, ataInfo, cambiaInfo, asas, murosDesdeDibujo: murosDesdeDibujo_, espacios: espacios_, estudio, programaChecks, corre, abrePanel, ajustes, importaDxf, importaPdfVector, fusiona, aplica, leeDxf, dxfAObjetos};
+  return {HERRS, temporal, clic, modo, ataModo, ayudaDe, info, ataInfo, cambiaInfo, asas, murosDesdeDibujo: murosDesdeDibujo_, redibuja: redibuja_, espacios: espacios_, estudio, programaChecks, corre, abrePanel, ajustes, importaDxf, importaPdfVector, fusiona, aplica, leeDxf, dxfAObjetos};
 })();

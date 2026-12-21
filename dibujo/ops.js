@@ -22,6 +22,7 @@ const Ops = (() => {
     add_opening: "Insert a door, window or opening in a wall {wall, type: door|window|opening, position (mm from wall start a to the centre) or point [x,y], width?, height?, sill?, hinge? (a|b), opens? (1 left of a→b, -1 right), leaves? (1|2)} → id.",
     update_opening: "Change an opening {wall, id, set: {...}}.",
     delete_opening: "Delete an opening {wall, id}.",
+    redraw: "Redraw a 2D plan drawn with loose lines the way an experienced draughtsman would {layer, ids? (default: all unlocked objects of the layer), walls?: auto|yes|no}: cleans gaps, overshoots and duplicates; reads wall masses (thick cut lines, or the closed polygons the author drew as walls) as real walls with their doors, windows and composition (only when the inner lines match a library wall type); objects that were already closed stay as they are, rooms and pieces made of loose lines become closed polylines when all their sides are the same line, and the rest joined polylines, keeping the drawing order and the look. Walls are only made inside plans (drawings with doors, furniture, fixtures or turning circles); sections, elevations and details are cleaned but never turned into walls (walls: yes forces them, no skips them). What cannot be read safely is left as it was and listed in the result (doubts with position) → {summary, doubts, ids}.",
     walls_from_drawing: "Convert closed polylines/rectangles of a layer (the structure, thick line or hatched) into walls, with doors (from swing arcs), windows (glass lines in gaps) and openings (dashed lintel lines) {layer, ids? (default: closed objects with line ≥ 0.13 mm or hatched), keep_source? (default false)} → wall ids.",
     spaces_from_walls: "Create spaces (class BIM-recintos, become Vectorworks Space objects) in the rooms enclosed by walls {layer, names?: [..] in order, point?: [x,y] only the room containing it} → ids.",
     add_layer: "Add a design layer {name, scale, elevation?, wall_height?} → id.",
@@ -150,6 +151,19 @@ const Ops = (() => {
         validaAbertura(x.o, ab); return ab.id;
       }
       case "delete_opening": { const x = editable(doc, op.wall); const i = (x.o.aberturas || []).findIndex(a => a.id === op.id); if (i < 0) fallo("opening not found"); x.o.aberturas.splice(i, 1); return null; }
+      case "redraw": {
+        const c = capaDe(doc, op.layer); escalaPintado = c.escala || 50;
+        const objs = op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio);
+        const r = RED.redibujar(objs, {escala: c.escala || 50, muros: {yes: "si", no: "no"}[op.walls] || "auto"});
+        if (!r.nuevos.length) fallo("nothing to redraw (no lines or polylines)");
+        for (const o of r.nuevos) { o.id = o.id || nid(); for (const ab of o.aberturas || []) ab.id = ab.id || nid(); }
+        c.objetos = RED.coloca(c.objetos, r);                              // mismo orden de dibujo que el original
+        c.dudas = r.dudas.map(d => ({p: d.p.map(x => Math.round(x)), t: d.t}));
+        if (!c.dudas.length) delete c.dudas;
+        const z = r.resumen;
+        res.avisos.push(z.muros + " walls (" + z.conCapas + " with composition), " + z.puertas + " doors, " + z.ventanas + " windows, " + z.objetos + " closed objects; " + z.cerrados + " ends closed; " + r.dudas.length + " doubts" + (z.sinPlanta ? "; " + z.sinPlanta + " solid parts outside plans (sections, elevations, details) left as drawn" : ""));
+        return {resumen: z, dudas: c.dudas || [], ids: r.nuevos.map(o => o.id)};
+      }
       case "walls_from_drawing": {
         const c = capaDe(doc, op.layer); escalaPintado = c.escala || 50;
         const fuentes = op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio && (o.t === "rect" || (o.t === "polilinea" && o.cerrada)) && (atrib(o).lw >= 0.12 || (atrib(o).relleno && atrib(o).relleno.trama)));
@@ -236,6 +250,7 @@ const Ops = (() => {
       for (const c of doc.capas || []) {
         escalaPintado = c.escala || 50;
         const objs = c.objetos.filter(o => !o.estudio), muros = objs.filter(o => o.t === "muro");
+        for (const d of c.dudas || []) pon("aviso", "redibujo", "Redraw: " + d.t, {capa: c.id, p: d.p});
         for (const o of objs) {
           if ((o.t === "cota" || o.t === "cadena" || (o.t === "texto" && !o.en_modelo))) pon("aviso", "anotacion-en-capa", (o.t === "texto" ? "Text" : "Dimension") + " on the design layer: it should be a viewport annotation", {capa: c.id, ids: [o.id]});
           if ((o.t === "cota" || o.t === "cadena") && (o.pt || 6) > aj.cotaPtMax) pon("aviso", "cota-pt", "Dimension text " + o.pt + " pt (max " + aj.cotaPtMax + ")", {capa: c.id, ids: [o.id]});

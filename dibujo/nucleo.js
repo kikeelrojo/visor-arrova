@@ -364,8 +364,13 @@ function pintaObj(L, o, T, k, e, op) {
     return;
   }
   if (o.t === "solido") { for (const [a, b] of (o.plano || [])) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(at.lw * k * FAC.grosor, null, col); } if (!o.plano) for (const x of componentes(o)) { caminoObj(L, x, T); L.stroke(at.lw * k, [1 * k, 1 * k], col); } return; }
+  if ((o.material || o.acabado) && typeof pintaMaterialPoli === "function" && !op.sinRelleno && pintaMaterialPoli(L, o, T, k, e, op)) {
+    caminoObj(L, o, T); const g0 = guionesDe(at.linea);                 // material y acabado en detalle (materiales.js), y el contorno
+    if (g0 === "sin") { L.discard(); return; }
+    L.stroke(at.lw * k * FAC.grosor, g0 ? g0.map(x => x * k * FAC.tipo) : null, col); return;
+  }
   const cerrado = caminoObj(L, o, T);
-  if (cerrado && at.relleno && !op.sinRelleno) {
+  if (cerrado && at.relleno && !op.sinRelleno && !((o.material || o.acabado) && typeof detalleDe === "function")) {
     const r = at.relleno;
     if (r.trama) {
       const lin = lineasTrama(r.trama, cajaObj(o), e);

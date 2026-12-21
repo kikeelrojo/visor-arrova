@@ -100,6 +100,8 @@ const IFC = (() => {
       rel("IFCRELDEFINESBYPROPERTIES", "(" + el + ")," + pset, "psr|" + nombreP + "|" + k);
     };
     const materiales = new Map();          // nombre → [elementos]
+    const juegos = new Map();              // composición → {nombre, capas, els}
+    const conCapas = (cps, nombre, el) => { const k = JSON.stringify(cps.map(c => [c.m, c.e])); if (!juegos.has(k)) juegos.set(k, {nombre, cps, els: []}); juegos.get(k).els.push(el); };
     const conMaterial = (m, el) => { if (!m) return; if (!materiales.has(m)) materiales.set(m, []); materiales.get(m).push(el); };
 
     // ---- plantas: capas de diseño con muros o espacios (de la más baja a la más alta)
@@ -127,7 +129,9 @@ const IFC = (() => {
         const {L: largo, u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), e = Math.abs(oL - oR), m = (oL + oR) / 2;
         const muro = ref("IFCWALL('" + guid(raiz + "|" + kw) + "'," + OH + "," + cad("Muro " + Math.round(e) + " mm") + ",$," + cad(w.material || null) + "," + lpW + "," + forma(extr(cuerpo, alt), [w.a, w.b]) + "," + cad(w.id || null) + ")");
         contenido.push(muro); cuenta.muros++;
-        conMaterial(w.material, muro);                                     // material del muro, si lo tiene (las clases de la app son de línea)
+        const cps = typeof capasMuro === "function" ? capasMuro(w) : null;
+        if (cps) conCapas(cps, w.comp, muro);                              // composición: IfcMaterialLayerSet (de la cara izquierda a la derecha)
+        else conMaterial(w.material, muro);                               // material del muro, si lo tiene (las clases de la app son de línea)
         let huecoA = 0;
         for (const ab of w.aberturas || []) {
           const ka = kw + "|ab|" + (ab.id || ab.pos), an = +ab.ancho || 0, alto = +ab.alto || 0;
@@ -174,7 +178,13 @@ const IFC = (() => {
     }
     if (!plantas.length) return null;
     rel("IFCRELAGGREGATES", edificio + ",(" + plantas.join(",") + ")", "agr-edificio");
-    for (const [m, els] of materiales) rel("IFCRELASSOCIATESMATERIAL", "(" + els.join(",") + ")," + ref("IFCMATERIAL(" + cad(m) + ")"), "mat|" + m);
+    const matRef = new Map(), matDe = n => { if (!matRef.has(n)) matRef.set(n, ref("IFCMATERIAL(" + cad(n) + ")")); return matRef.get(n); };
+    for (const [m, els] of materiales) rel("IFCRELASSOCIATESMATERIAL", "(" + els.join(",") + ")," + matDe(m), "mat|" + m);
+    for (const [k, j] of juegos) {
+      const capas = j.cps.map(c => ref("IFCMATERIALLAYER(" + matDe(typeof material === "function" ? material(c.m).n : c.m) + "," + num(c.e) + ",$)"));
+      const set = ref("IFCMATERIALLAYERSET((" + capas.join(",") + ")," + cad(j.nombre ? String(j.nombre).replace(/^BIM /, "") : "Muro " + Math.round(j.cps.reduce((x, c) => x + c.e, 0)) + " mm") + ")");
+      rel("IFCRELASSOCIATESMATERIAL", "(" + j.els.join(",") + ")," + set, "juego|" + k);
+    }
 
     const fecha = new Date(ahora * 1000).toISOString().slice(0, 19);
     const cab = ["ISO-10303-21;", "HEADER;", "FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]'),'2;1');",

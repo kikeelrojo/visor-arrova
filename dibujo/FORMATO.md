@@ -121,6 +121,24 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   configuración IFC guardada de Lodosa**: al exportar el IFC a mano desde Vectorworks, este hace una planta IFC por piso, con su
   capa BIM ya asignada, sin límite de plantas. (Sin configuración guardada, `IFC_ExportNoUI` no exporta: por script el IFC es
   siempre el de `ifc.js`.)
+- Composición del muro (`materiales.js`): `muro.comp` = nombre de un tipo de muro de la biblioteca (los 90 tipos de Lodosa, con
+  sus capas) o `muro.capas: [{m, e}]` (material y espesor en mm, de la cara izquierda a la derecha de a→b) si es a medida. `e`
+  del muro es la suma de sus capas. `muro.detalle` / `polilinea.detalle`: `"sencillo" | "intermedio" | "detallado"`; sin él va
+  por la escala de la capa (≥ 1:75 sencillo, ≥ 1:30 intermedio, más grande detallado). Sencillo: solo el perímetro. Intermedio:
+  las capas con su trama y la línea entre ellas. Detallado: además las juntas de las piezas (Ytong cada 625 mm, ladrillo 250).
+- Polilínea cerrada o rectángulo: `material` (principal, que pone la trama) y `acabado` + `eAcabado` (banda hacia dentro, en mm).
+- IFC: un muro con composición lleva su IfcMaterialLayerSet (una IfcMaterialLayer por capa, con el nombre del material).
+- «Redraw as Polylines» (AEC; op `redraw`, `redibujo.js`): limpia (duplicados, solapes, tramos alineados, extremos que no llegan o
+  se pasan, vértices a décimas de milímetro), lee el plano y lo rehace sin cambiar cómo se ve:
+  · muros donde hay macizo: lo dibujado con línea de corte gruesa o los polígonos cerrados que el autor usa como masa de muro (y
+    la banda fina entre esa masa y la línea gruesa del solar); puertas y ventanas en sus huecos; composición solo si las líneas
+    interiores coinciden con un tipo de la biblioteca (si no, el muro queda con su espesor y esas líneas se conservan);
+  · solo en plantas: un dibujo de la capa es planta si tiene puertas con barrido, mobiliario, aparatos, círculos de giro o muros;
+    en secciones, alzados y detalles no se hace ningún muro (un forjado cortado no es un muro); tampoco de un rectángulo suelto;
+  · lo que ya era un objeto cerrado se queda como estaba; los recintos de líneas sueltas pasan a polilínea cerrada (sin relleno)
+    solo si todos sus lados son de la misma línea; lo demás, a polilíneas abiertas encadenadas; cada objeto nuevo entra en el
+    orden de dibujo del original del que sale (para que tape y se vea lo mismo);
+  · lo que no se puede leer con seguridad se deja como polígono y se apunta en `capa.dudas: [{p, t}]` (panel de comprobaciones).
 - Los espacios (clase BIM-recintos) no salen en las láminas salvo que el viewport active la clase.
 - `estudio: true` en cualquier objeto: de estudio. Se ve a trazos y en gris; no sale en el PDF, las superficies, las
   comprobaciones ni el .vwx.

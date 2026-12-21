@@ -167,20 +167,30 @@ function caminoAnillos(L, pol, T) { for (const anillo_ of pol) { anillo_.forEach
 function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
   const G = geoMuros(lista, conEstudio); if (!G.grupos.length) return;
   escalaPintado = e;
+  const conCapas = typeof pintaCapasMuros === "function";       // materiales.js: capas de los muros en detalle (1:50)
+  if (conCapas) pintaCapasMuros(L, lista.filter(o => o.t === "muro" && (conEstudio || !o.estudio)), T, k, e, opDe);
   for (const g of G.grupos) {
     const op = (opDe && opDe(g.ej)) || {}, at = atrib(g.ej), col = op.color || at.pluma;
     if (op.oculto) continue;
     const r = at.relleno;
-    if (r && !op.sinRelleno) {
+    // con capas (materiales.js) el relleno de la clase solo va en los muros sin composición del grupo
+    let polR = g.poli;
+    if (conCapas && g.muros.some(w => usaCapas(w, e))) {
+      const sin = g.muros.filter(w => !usaCapas(w, e)), todos = lista.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6);
+      polR = [];
+      const con = todos.filter(w => usaCapas(w, e)), cu = w => { const c = cuerpoMuro(w, todos); return [c.concat([c[0]])]; };
+      if (sin.length) { try { polR = window.PC.intersection(g.poli, window.PC.union(...sin.map(cu))); if (con.length) polR = window.PC.difference(polR, ...con.map(cu)); } catch (x) { polR = []; } }
+    }
+    if (r && !op.sinRelleno && polR.length) {
       if (r.trama) {
-        const caja = cajaPts(g.poli.flat(2)), lin = lineasTrama(r.trama, caja, e);
-        for (const pol of g.poli) {
+        const caja = cajaPts(polR.flat(2)), lin = lineasTrama(r.trama, caja, e);
+        for (const pol of polR) {
           caminoAnillos(L, pol, T); L.save(); L.clip();
           if (lin === null) L.fillSolid(op.color ? [150, 170, 255] : [205, 205, 205]);
           else for (const [a, b, lw, c] of lin) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(Math.max(lw || 0.05, 0.05) * k * FAC.grosor, null, op.color || (c && c.length ? c : [0, 0, 0]), true); }
           L.restore();
         }
-      } else if (r.color) for (const pol of g.poli) { caminoAnillos(L, pol, T); L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); }
+      } else if (r.color) for (const pol of polR) { caminoAnillos(L, pol, T); L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); }
     }
     const gu = guionesDe(at.linea);
     if (gu !== "sin") for (const pol of g.poli) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
@@ -205,7 +215,7 @@ function murosDesdeDibujo(objs, otros, op) {
     if (!A || A.length < 3) continue;
     if (dist(A[0], A[A.length - 1]) < 1e-6) A = A.slice(0, -1);
     let s = 0; for (let i = 0; i < A.length; i++) { const p = A[i], q = A[(i + 1) % A.length]; s += p[0] * q[1] - q[0] * p[1]; }
-    if (s < 0) A = A.slice().reverse();                                     // antihorario: el interior a la izquierda
+    if (s < 0 && !o._orientado) A = A.slice().reverse();                    // antihorario: el interior a la izquierda (salvo anillos ya orientados: huecos)
     anillos.push({o, A});
   }
   const aristas = [];
@@ -218,7 +228,7 @@ function murosDesdeDibujo(objs, otros, op) {
     if (d < op.emin || d > op.emax) continue;                               // B a la izquierda de A (dentro del polígono)
     const tB0 = (B.q[0] - A.p[0]) * A.u[0] + (B.q[1] - A.p[1]) * A.u[1], tB1 = (B.p[0] - A.p[0]) * A.u[0] + (B.p[1] - A.p[1]) * A.u[1];
     const t0 = Math.max(0, Math.min(tB0, tB1)), t1 = Math.min(A.L, Math.max(tB0, tB1));
-    if (t1 - t0 < op.solapeMin) continue;
+    if (t1 - t0 < Math.max(op.solapeMin, d * 0.9)) continue;               // un «muro» más corto que grueso es el testero de otro (o un pilar)
     cand.push({A, B, d, t0, t1});
   }
   cand.sort((x, y) => x.d - y.d);
@@ -241,7 +251,8 @@ function murosDesdeDibujo(objs, otros, op) {
     for (let i = 0; i < segs.length && !cambio; i++) for (let j = i + 1; j < segs.length && !cambio; j++) {
       const s = segs[i], x = segs[j]; if (!alineados(s, x)) continue;
       const ts = [0, ejeMuro(s).L, proyEje(s, x.a).t, proyEje(s, x.b).t], ix = [Math.min(ts[2], ts[3]), Math.max(ts[2], ts[3])];
-      if (ix[0] > ts[1] + 1 || ix[1] < -1) continue;
+      const salto = op.saltoMax || 1;                                       // corte que se salta (donde llega otro muro en T)
+      if (ix[0] > ts[1] + salto || ix[1] < -salto) continue;
       const t0 = Math.min(0, ix[0]), t1 = Math.max(ts[1], ix[1]), {u} = ejeMuro(s), a0 = s.a.slice();
       s.a = [a0[0] + u[0] * t0, a0[1] + u[1] * t0]; s.b = [a0[0] + u[0] * t1, a0[1] + u[1] * t1]; segs.splice(j, 1); cambio = true;
     }
@@ -273,7 +284,7 @@ function murosDesdeDibujo(objs, otros, op) {
     for (let i = 0; i < muros.length && !cambio; i++) for (let j = 0; j < muros.length && !cambio; j++) {
       if (i === j) continue; const s = muros[i], x = muros[j]; if (!alineados(s, x)) continue;
       const Ls = ejeMuro(s).L, ta = proyEje(s, x.a).t, tb = proyEje(s, x.b).t, xi = Math.min(ta, tb), xf = Math.max(ta, tb);
-      if (xi < Ls - 1) continue; const g = xi - Ls; if (g < 400 || g > 5000) continue;
+      if (xi < Ls - 1) continue; const g = xi - Ls; if (g < 400 || g > 8000) continue;               // hasta 8 m: escaparates, correderas
       const {u, n} = ejeMuro(s), [oL, oR] = carasMuro(s), J0 = s.b, J1 = [s.a[0] + u[0] * xi, s.a[1] + u[1] * xi];
       const enBanda = q => { const pr = proyEje(s, q); const sd = (q[0] - s.a[0]) * n[0] + (q[1] - s.a[1]) * n[1]; return pr.t > Ls - 5 && pr.t < xi + 5 && sd < oL + 5 && sd > oR - 5; };
       const cerca = q => { const pr = proyEje(s, q); return pr.t > Ls - s.e && pr.t < xi + s.e && pr.d < g + s.e; };

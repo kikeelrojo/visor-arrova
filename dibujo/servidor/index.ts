@@ -7,8 +7,8 @@ let Ops: any = null, IFCm: any = null, cargado = 0;
 async function motor() {
   if (Ops && Date.now() - cargado < 15 * 60e3) return Ops;
   try {
-    const t = await Promise.all(["lib2d.js", "nucleo.js", "muros.js", "ops.js", "ifc.js", "biblioteca.json"].map(async f => { const r = await fetch(FUENTE + f + "?t=" + Date.now()); if (!r.ok) throw new Error(f + " " + r.status); return r.text(); }));
-    const src = "const window = globalThis; const document = {getElementById: () => null}; const localStorage = {getItem: () => null, setItem() {}, removeItem() {}};\n" + t.slice(0, 5).map(x => x.replace(/^"use strict";/m, "")).join("\n;\n") + "\n;BIB = " + t[5].trim() + ";\nreturn {Ops, IFC};";
+    const t = await Promise.all(["lib2d.js", "nucleo.js", "materiales.js", "muros.js", "redibujo.js", "ops.js", "ifc.js", "biblioteca.json"].map(async f => { const r = await fetch(FUENTE + f + "?t=" + Date.now()); if (!r.ok) throw new Error(f + " " + r.status); return r.text(); }));
+    const src = "const window = globalThis; const document = {getElementById: () => null}; const localStorage = {getItem: () => null, setItem() {}, removeItem() {}};\n" + t.slice(0, 7).map(x => x.replace(/^"use strict";/m, "")).join("\n;\n") + "\n;BIB = " + t[7].trim() + ";\nreturn {Ops, IFC};";
     const m = new Function(src)(); Ops = m.Ops; IFCm = m.IFC; cargado = Date.now();
   } catch (e) { console.error("motor", e); if (!Ops) throw new Error("could not load the drawing engine: " + (e as Error).message); }
   return Ops;
