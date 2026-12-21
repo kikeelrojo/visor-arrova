@@ -77,6 +77,20 @@ def _tipo_linea(nombre):
     return 2
 
 
+def _ifc(h, entidad, nombre=None, alternativa=None):
+    """Entidad IFC del objeto (sin ella Vectorworks no lo exporta al IFC) y su nombre."""
+    try:
+        ok = vs.IFC_SetIFCEntity(h, entidad)
+        if not ok and alternativa:
+            ok = vs.IFC_SetIFCEntity(h, alternativa)
+        if nombre:
+            vs.IFC_SetEntityProp(h, "Name", str(nombre))
+        return ok
+    except Exception:
+        _aviso("no se pudo poner la entidad IFC %s" % entidad)
+        return False
+
+
 class Conv:
     def __init__(self, doc, bib):
         self.doc = doc
@@ -496,6 +510,7 @@ class Conv:
             except Exception:
                 pass
             self._atributos(w, o)
+            _ifc(w, "IfcWallStandardCase", o.get("nombre"), "IfcWall")
             hechos.append((o, w, A, B))
             self.cuenta["muros"] = self.cuenta.get("muros", 0) + 1
         # uniones: L (extremos que coinciden) y T (extremo sobre el otro muro)
@@ -531,8 +546,10 @@ class Conv:
     def abertura(self, w, ab):
         tipo = ab.get("tipo", "puerta")
         pio = "Window" if tipo == "ventana" else "Door"
+        # volteos de AddSymToWall (comprobado en VW 2025, 21-dic): flipV abre hacia la derecha de a→b; la bisagra va al lado
+        # de b cuando flipH y flipV son distintos
         flip_v = (ab.get("abre", 1) == -1)
-        flip_h = (ab.get("bisagra") == "b")
+        flip_h = (ab.get("bisagra") == "b") != flip_v
         vs.AddSymToWall(w, float(ab.get("pos", 0)), 0, flip_h, flip_v, pio)
         h = vs.LNewObj()
         if not h or vs.GetTypeN(h) != 86:
@@ -558,6 +575,7 @@ class Conv:
             except Exception:
                 pass
         vs.ResetObject(h)
+        _ifc(h, "IfcWindow" if pio == "Window" else "IfcDoor", ab.get("nombre"))
         self.cuenta["puertas" if pio == "Door" else "ventanas"] = self.cuenta.get("puertas" if pio == "Door" else "ventanas", 0) + 1
         return h
 
@@ -581,6 +599,11 @@ class Conv:
             pass
         vs.SetClass(h, "BIM-recintos")
         vs.ResetObject(h)
+        if _ifc(h, "IfcSpace", str(o.get("numero") or numero)):
+            try:
+                vs.IFC_SetEntityProp(h, "LongName", str(o.get("espacio")))
+            except Exception:
+                pass
         self.cuenta["espacios"] = self.cuenta.get("espacios", 0) + 1
         return h
 
