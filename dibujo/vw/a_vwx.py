@@ -557,11 +557,43 @@ class Conv:
             return (p[0] + u[0] * t, p[1] + u[1] * t)
         val = [o for o in lista if self._eje(o)[0] >= 1]
         out = {}
+        self._a_tope = set()
+        def sigue(x, k):                    # ¿sigue x en otro muro alineado por ese extremo? (la medianera que cambia de acabado)
+            _, ux, _n = self._eje(x)
+            for y in val:
+                if y is x or abs(ux[0] * self._eje(y)[1][1] - ux[1] * self._eje(y)[1][0]) > 1e-3:
+                    continue
+                if any(math.hypot(x[k][0] - y[q][0], x[k][1] - y[q][1]) < 2 for q in ("a", "b")):
+                    return True
+            return False
         for o in val:
             A, B, u, m = eje_c(o)
             ext = {"a": A, "b": B}
             for k in ("a", "b"):
                 P = o[k]
+                # encuentro en T pegado al extremo de un tramo que sigue en otro: VW no une ahí; el muro llega a tope a la cara
+                for x in val:
+                    if x is o:
+                        continue
+                    Lx, ux, nx = self._eje(x)
+                    if abs(u[0] * ux[1] - u[1] * ux[0]) < 0.3:
+                        continue
+                    xL, xR = self._caras(x)
+                    t = (P[0] - x["a"][0]) * ux[0] + (P[1] - x["a"][1]) * ux[1]
+                    s = (P[0] - x["a"][0]) * nx[0] + (P[1] - x["a"][1]) * nx[1]
+                    ex = float(x.get("e") or 300) + float(o.get("e") or 300)
+                    if not (2 < t < Lx - 2 and xR - 2 <= s <= xL + 2 and ((t < ex and sigue(x, "a")) or (Lx - t < ex and sigue(x, "b")))):
+                        continue
+                    Q = ext["b" if k == "a" else "a"]
+                    sq = (Q[0] - x["a"][0]) * nx[0] + (Q[1] - x["a"][1]) * nx[1]
+                    c = xL if sq > (xL + xR) / 2.0 else xR
+                    X = cruce(ext[k], u, (x["a"][0] + nx[0] * c, x["a"][1] + nx[1] * c), ux)
+                    if X:
+                        ext[k] = X
+                        self._a_tope.add((id(o), k))
+                    break
+                if (id(o), k) in self._a_tope:
+                    continue
                 for x in val:
                     if x is o:
                         continue
@@ -653,6 +685,8 @@ class Conv:
         hechas = set()
         for i, (o, w, A, B) in enumerate(hechos):
             for ext, P, Pc in (("a", o["a"], A), ("b", o["b"], B)):
+                if (id(o), ext) in self._a_tope:
+                    continue
                 L, u, n = self._eje(o)
                 for j, (x, wx, Ax, Bx) in enumerate(hechos):
                     if i == j:
