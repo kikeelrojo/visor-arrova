@@ -866,9 +866,9 @@ const RED = (() => {
         for (const s of T) { if (!s.cont) continue; const d = sub(s.b, s.a), Ls = len(d), c = Math.abs(cruz(u, [d[0] / Ls, d[1] / Ls])), A = [punto(sub(s.a, w.a), u), punto(sub(s.a, w.a), n)], B = [punto(sub(s.b, w.a), u), punto(sub(s.b, w.a), n)];
           if (c < 0.01 && Ls > 100 && !LIGERAS.test(s.clase)) { const o = (A[1] + B[1]) / 2; if (o < -190 && o > -235) par.push({o, t0: Math.min(A[0], B[0]), t1: Math.max(A[0], B[0])}); }
           else if (c > 0.9 && Ls >= 700) { const p = A[1] > B[1] ? A : B; if (p[1] < -195 && p[1] > -245) perp.push(p[0]); } }
-        const cortes = [];
-        for (const x of W.muros) { if (x === w || x._med && Math.abs(cruz(u, ejeMuro(x).u)) < 0.05 || Math.abs(cruz(u, ejeMuro(x).u)) < 0.3) continue; for (const p of [x.a, x.b]) { const q = sub(p, w.a), t = punto(q, u), o = punto(q, n); if (o < 30 && o > -260 && t > 150 && t < L - 150) cortes.push(t); } }
-        perp.sort((p, q) => p - q); for (let i = 0; i + 1 < perp.length; i++) { const d = perp[i + 1] - perp[i]; if (d >= 55 && d <= 125) { const t = (perp[i] + perp[i + 1]) / 2; if (t > 150 && t < L - 150 && !cortes.some(c => Math.abs(c - t) < 130)) cortes.push(t); } }
+        const cortes = [], medio = new Map();
+        for (const x of W.muros) { if (x === w || x._med && Math.abs(cruz(u, ejeMuro(x).u)) < 0.05 || Math.abs(cruz(u, ejeMuro(x).u)) < 0.3) continue; for (const p of [x.a, x.b]) { const q = sub(p, w.a), t = punto(q, u), o = punto(q, n); if (o < 30 && o > -260 && t > 150 && t < L - 150) { cortes.push(t); medio.set(t, x.e / 2 / Math.max(0.3, Math.abs(cruz(u, ejeMuro(x).u)))); } } }
+        perp.sort((p, q) => p - q); for (let i = 0; i + 1 < perp.length; i++) { const d = perp[i + 1] - perp[i]; if (d >= 55 && d <= 125) { const t = (perp[i] + perp[i + 1]) / 2; if (t > 150 && t < L - 150 && !cortes.some(c => Math.abs(c - t) < 130)) cortes.push(t), medio.set(t, d / 2); } }
         cortes.sort((p, q) => p - q);
         const lim = [0, ...cortes, L], tr = [];
         for (let i = 0; i + 1 < lim.length; i++) {
@@ -877,8 +877,8 @@ const RED = (() => {
           const h = cerca(w, -1, t0, t1) || quince > 0.5 * k; const z = tr[tr.length - 1]; if (z && z.h === h) z.t1 = t1; else tr.push({t0, t1, h});
         }
         if (tr.length === 1) { if (tr[0].h) w._humeda = true, w.e = 225; continue; }
-        // el corte entre tramos cae dentro del tabique que los separa, un poco pasado su eje (el tabique llega a un solo tramo)
-        const P = t => r2([w.a[0] + u[0] * t, w.a[1] + u[1] * t]), sep = tr.map((z, i) => i ? z.t0 + 25 : 0).concat([L]);
+        // el corte entre tramos cae a 3 mm de la cara del tabique que los separa, por dentro (el tabique llega entero a un solo tramo, y el resalte de 5 mm no se ve)
+        const P = t => r2([w.a[0] + u[0] * t, w.a[1] + u[1] * t]), sep = tr.map((z, i) => i ? z.t0 + Math.max(25, (medio.get(z.t0) || 0) - 3) : 0).concat([L]);
         const trozos = tr.map((z, i) => Object.assign({}, w, {a: i ? P(sep[i]) : w.a, b: i + 1 < tr.length ? P(sep[i + 1]) : w.b, e: z.h ? 225 : 220, _humeda: z.h, _med: true,
           aberturas: (w.aberturas || []).filter(ab => ab.pos >= sep[i] && ab.pos < sep[i + 1]).map(ab => Object.assign({}, ab, {pos: Math.round((ab.pos - sep[i]) * 1000) / 1000}))}));
         W.muros.splice(W.muros.indexOf(w), 1, ...trozos);
