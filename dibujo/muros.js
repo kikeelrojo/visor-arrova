@@ -118,13 +118,17 @@ function geoMuros(lista, conEstudio) {
   const clave = JSON.stringify(muros.map(w => [w.id, w.estudio, w.a, w.b, w.e, w.alin, w.clase, w.relleno, w.lw, w.linea, w.pluma, w.aberturas, w.recrecido, w.camaras, juntos.get(w.id)]));
   if (CACHE_MUROS.has(clave)) return CACHE_MUROS.get(clave);
   const grupos = new Map(), simbolos = [];
+  const kw = w => JSON.stringify([w.clase, w.relleno, w.lw, w.linea, w.pluma]), claves = new Map(muros.map(w => [w, kw(w)])), varios = new Set(claves.values()).size > 1;
   for (const w of muros) {
-    const k = JSON.stringify([w.clase, w.relleno, w.lw, w.linea, w.pluma]);
-    if (!grupos.has(k)) grupos.set(k, {ej: w, cuerpos: [], huecos: [], muros: []});
+    const k = claves.get(w);
+    if (!grupos.has(k)) grupos.set(k, {ej: w, cuerpos: [], crudos: [], huecos: [], muros: []});
     const g = grupos.get(k); g.muros.push(w);
-    const cp = cuerpoMuro(w, muros); g.cuerpos.push([cp.concat([cp[0]])]);
-    for (const r of w.recrecido || []) if (r.length > 2) g.cuerpos.push([r.concat([r[0]])]);     // parte de espesor variable del mismo muro
-    for (const r of juntos.get(w.id) || []) g.cuerpos.push([r.concat([r[0]])]);
+    const cp = cuerpoMuro(w, muros), c0 = [cp.concat([cp[0]])]; let c1 = [c0];
+    // el que llega en T a un muro de otra clase se para en su cara: si no, se le vería cruzar por encima
+    if (varios && typeof enT === "function") for (const v of muros) if (v !== w && claves.get(v) !== k && (enT(w, w.a, v, muros) || enT(w, w.b, v, muros))) { const cv = cuerpoMuro(v, muros); try { c1 = window.PC.difference(c1, [cv.concat([cv[0]])]).filter(p => { const c = cajaPts(p[0]); return Math.min(c[2] - c[0], c[3] - c[1]) > 1; }); } catch (e) { } }
+    g.cuerpos.push(...c1); g.crudos.push(c0);
+    for (const r of w.recrecido || []) if (r.length > 2) g.cuerpos.push([r.concat([r[0]])]), g.crudos.push([r.concat([r[0]])]);     // parte de espesor variable del mismo muro
+    for (const r of juntos.get(w.id) || []) g.cuerpos.push([r.concat([r[0]])]), g.crudos.push([r.concat([r[0]])]);
     for (const ab of w.aberturas || []) { const ra = rectAbertura(w, ab); g.huecos.push([ra.concat([ra[0]])]); simbolos.push(...simbolosAbertura(w, ab).map(s => (s._de = w, s))); }
   }
   const out = {grupos: [], simbolos};
@@ -133,7 +137,7 @@ function geoMuros(lista, conEstudio) {
   for (const g of grupos.values()) {
     let poli = null;
     try { poli = window.PC.union(...g.cuerpos); if (todosHuecos.length) poli = window.PC.difference(poli, ...todosHuecos); } catch (e) { poli = g.cuerpos; }
-    out.grupos.push({ej: g.ej, muros: g.muros, poli});
+    out.grupos.push({ej: g.ej, muros: g.muros, poli, crudos: g.crudos, huecos: todosHuecos});
   }
   if (CACHE_MUROS.size > 60) CACHE_MUROS.clear();
   CACHE_MUROS.set(clave, out);
@@ -176,15 +180,84 @@ function cuerpoCompleto(w, muros) {
 
 /* ---- pintado */
 function caminoAnillos(L, pol, T) { for (const anillo_ of pol) { anillo_.forEach((q, i) => i ? L.lineTo(T(q)) : L.moveTo(T(q))); L.close(); } }
+// junta lo pegado a un muro (recrecidos, trasdosados y sus cámaras) con lo que tiene al lado, aunque entre los dos quede una rendija
+// de décimas o de unos milímetros: a 1:100 sería una línea suelta en medio del muro. Solo cose los lados que tienen masa a las dos partes
+function coseRendijas(poli, muros, g) {
+  const piezas = muros.flatMap(w => (w.recrecido || []).concat(w.camaras || []).filter(r => r.length > 2)); if (!piezas.length) return poli;
+  const masas = muros.map(w => cuerpoMuro(w, muros)).concat(piezas).map(v => ({v, c: cajaPts(v)})), en = p => masas.some(m => p[0] > m.c[0] && p[0] < m.c[2] && p[1] > m.c[1] && p[1] < m.c[3] && dentroPoli(p, m.v));
+  const cose = [], r2 = q => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100];
+  for (const v of piezas) {
+    let A = 0; v.forEach((q, i) => { const s = v[(i + 1) % v.length]; A += q[0] * s[1] - s[0] * q[1]; }); const sg = A > 0 ? 1 : -1;
+    v.forEach((a, i) => {
+      const b = v[(i + 1) % v.length], L = dist(a, b); if (L < 1) return; const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [u[1] * sg, -u[0] * sg], P = (t, o) => [a[0] + u[0] * t + n[0] * o, a[1] + u[1] * t + n[1] * o];
+      const N = Math.max(2, Math.ceil(L / 40)), hasta = t => { for (let d = 1; d <= g; d += 2) if (en(P(t, d))) return d; return 0; };
+      let t0 = null, dm = 0; for (let k = 0; k <= N; k++) { const t = Math.min(L - 0.5, Math.max(0.5, L * k / N)), d = k < N || t0 !== null ? hasta(t) : 0;
+        if (d) { if (t0 === null) t0 = k ? t : 0; dm = Math.max(dm, d); }
+        if ((!d || k === N) && t0 !== null) { const t1 = d ? L : L * (k - 1) / N; if (t1 - t0 > 5) { const q = [P(t0, -1), P(t1, -1), P(t1, dm), P(t0, dm)].map(r2); cose.push([q.concat([q[0]])]); } t0 = null; dm = 0; } }
+    });
+  }
+  let out = poli; if (cose.length) try { out = window.PC.union(poli, ...cose); } catch (e) { for (const q of cose) try { out = window.PC.union(out, q); } catch (x) { } }
+  return out.map(p => p.filter((an, i) => { if (!i) return true; let A = 0, L = 0; for (let j = 0; j + 1 < an.length; j++) { A += an[j][0] * an[j + 1][1] - an[j + 1][0] * an[j][1]; L += dist(an[j], an[j + 1]); } return Math.abs(A) / Math.max(L, 1e-9) >= g; }));      // y los agujeros más estrechos que g, fuera
+}
+// en «sencillo» (1:100) la masa construida es una sola: muros y tabiques son un continuo, sean de la clase que sean, con un único
+// perímetro, sin cámaras ni rendijas, con la línea y el relleno del muro más grueso. Solo se separan los que llevan un relleno puesto a
+// mano, otro tipo de línea u otro color (lo que se derriba, lo existente). La distinción, el apoyo del tabique en el muro, empieza en «intermedio» (1:50).
+function gruposPintado(G, e, opDe) {
+  const sen = w => typeof detalleDe === "function" && detalleDe(w, e) === "sencillo", out = [], M = new Map();
+  for (const g of G.grupos) {
+    const op = (opDe && opDe(g.ej)) || {}; if (op.oculto) continue;
+    const at = atrib(g.ej); if (!g.muros.every(sen)) { out.push({g, op, at, lw: at.lw, ps: [g], cams: g.muros.filter(sen).flatMap(w => w.camaras || [])}); continue; }
+    const rm = g.ej.relleno, propio = rm && !(rm.color && !rm.patron && !rm.trama && rm.color.every(c => c >= 250)), k = JSON.stringify([propio ? rm : 0, at.linea, at.pluma, op]), x = M.get(k), e_ = y => Math.max(...y.muros.map(w => +w.e || 0));
+    if (x) { x.ps.push(g); x.lw = Math.max(x.lw, at.lw); if (e_(g) > e_(x.g)) { x.g = g; x.at = at; } } else { const y = {g, op, at, lw: at.lw, ps: [g], sen: true}; M.set(k, y); out.push(y); }
+  }
+  const cache = G._sen || (G._sen = new Map());
+  return out.map(x => {
+    const muros = x.ps.length > 1 ? x.ps.flatMap(g => g.muros) : x.g.muros; let poli = x.g.poli;
+    if (x.cams && x.cams.length) try { poli = window.PC.union(poli, ...x.cams.map(c => [c.concat([c[0]])])); } catch (y) { }
+    if (x.sen) {
+      const k = e + "|" + x.ps.map(g => G.grupos.indexOf(g)).join(); poli = cache.get(k);
+      if (!poli) { const cams = muros.flatMap(w => w.camaras || []); try { poli = window.PC.union(...x.ps.flatMap(g => x.ps.length > 1 ? g.crudos : [g.poli]), ...cams.map(c => [c.concat([c[0]])])); if (x.ps.length > 1) {
+          const todos = G.grupos.flatMap(g => g.muros), ajenos = todos.filter(v => !muros.includes(v) && muros.some(w => enT(w, w.a, v, todos) || enT(w, w.b, v, todos))).map(v => { const c = cuerpoMuro(v, todos); return [c.concat([c[0]])]; });
+          const q = x.g.huecos.concat(ajenos); if (q.length) poli = window.PC.difference(poli, ...q).filter(p => { const c = cajaPts(p[0]); return Math.min(c[2] - c[0], c[3] - c[1]) > 1; });
+        } } catch (y) { poli = x.ps.flatMap(g => g.poli); } poli = coseRendijas(poli, muros, Math.min(20, 0.15 * e)); cache.set(k, poli); }
+    }
+    return {op: x.op, at: x.at, lw: x.lw, muros, poli, sen: x.sen};
+  });
+}
+// contorno de un grupo sin los tramos en que toca a otro (el tabique de una clase contra el muro de otra): ahí no hay borde, la masa sigue
+const CACHE_TRAZOS = new WeakMap();
+function trazosContorno(g, grupos) {
+  const anillos = g.poli.flatMap(p => p.map(a => ({cerrado: true, v: a.slice(0, -1)})));
+  const otros = g.sen ? [] : grupos.filter(x => x !== g && x.poli !== g.poli && !x.sen); if (!otros.length) return anillos;
+  const c0 = CACHE_TRAZOS.get(g.poli); if (c0 && c0.n === otros.length && c0.o.every((p, i) => p === otros[i].poli)) return c0.r;
+  const E = otros.flatMap(x => x.poli.flatMap(p => p.flatMap(a => a.slice(0, -1).map((q, i) => [q, a[i + 1]])))), out = [];
+  for (const {v} of anillos) {
+    const trozos = []; let alguno = false;
+    v.forEach((a, i) => {
+      const b = v[(i + 1) % v.length], L = dist(a, b); if (L < 1e-6) return; const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; let libres = [[0, L]];
+      for (const [p, q] of E) {
+        const t0 = (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1], t1 = (q[0] - a[0]) * u[0] + (q[1] - a[1]) * u[1]; if (t0 <= t1 || t0 < 0.5 || t1 > L - 0.5) continue;      // solo lados enfrentados (sentido contrario)
+        if (Math.abs((p[0] - a[0]) * u[1] - (p[1] - a[1]) * u[0]) > 0.5 || Math.abs((q[0] - a[0]) * u[1] - (q[1] - a[1]) * u[0]) > 0.5) continue;
+        alguno = true; libres = libres.flatMap(([x, y]) => [[x, Math.min(y, t1)], [Math.max(x, t0), y]].filter(z => z[1] - z[0] > 0.5));
+      }
+      for (const [x, y] of libres) trozos.push([[a[0] + u[0] * x, a[1] + u[1] * x], [a[0] + u[0] * y, a[1] + u[1] * y]]);
+    });
+    if (!alguno) { out.push({cerrado: true, v}); continue; }
+    const cad = []; for (const [a, b] of trozos) { const z = cad[cad.length - 1]; if (z && dist(z[z.length - 1], a) < 0.6) z.push(b); else cad.push([a, b]); }
+    if (cad.length > 1 && dist(cad[cad.length - 1][cad[cad.length - 1].length - 1], cad[0][0]) < 0.6) cad[0] = cad.pop().concat(cad[0].slice(1));
+    out.push(...cad.map(v => ({cerrado: false, v})));
+  }
+  CACHE_TRAZOS.set(g.poli, {n: otros.length, o: otros.map(x => x.poli), r: out});
+  return out;
+}
 function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
   const G = geoMuros(lista, conEstudio); if (!G.grupos.length) return;
   escalaPintado = e;
   const conCapas = typeof pintaCapasMuros === "function";       // materiales.js: capas de los muros en detalle (1:50)
   if (conCapas) pintaCapasMuros(L, lista.filter(o => o.t === "muro" && (conEstudio || !o.estudio)), T, k, e, opDe);
-  for (const g of G.grupos) {
-    const op = (opDe && opDe(g.ej)) || {}, at = atrib(g.ej), col = op.color || at.pluma;
-    if (op.oculto) continue;
-    const r = at.relleno;
+  const lista_ = gruposPintado(G, e, opDe);
+  for (const g of lista_) {
+    const {op, at} = g, col = op.color || at.pluma, r = at.relleno;
     // con capas (materiales.js) el relleno de la clase solo va en los muros sin composición del grupo
     let polR = g.poli;
     if (conCapas && g.muros.some(w => usaCapas(w, e))) {
@@ -205,10 +278,7 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
       } else if (r.color) for (const pol of polR) { caminoAnillos(L, pol, T); L.fillSolid(op.color ? mezcla(op.color, 0.25) : (r.patron ? mezcla(r.color, 0.5) : r.color)); }
     }
     const gu = guionesDe(at.linea);
-    // en «sencillo» la cámara de un trasdosado no se dibuja: solo el perímetro
-    let polS = g.poli; { const cams = g.muros.filter(w => w.camaras && w.camaras.length && typeof detalleDe === "function" && detalleDe(w, e) === "sencillo").flatMap(w => w.camaras);
-      if (cams.length) { const kc = JSON.stringify(cams); if (g._sinCam && g._sinCam.k === kc) polS = g._sinCam.p; else { try { polS = window.PC.union(g.poli, ...cams.map(c => [c.concat([c[0]])])); } catch (x) { } g._sinCam = {k: kc, p: polS}; } } }
-    if (gu !== "sin") for (const pol of polS) { caminoAnillos(L, pol, T); L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
+    if (gu !== "sin") for (const c of trazosContorno(g, lista_)) { c.v.forEach((q, i) => i ? L.lineTo(T(q)) : L.moveTo(T(q))); if (c.cerrado) L.close(); L.stroke(g.lw * k * FAC.grosor, gu ? gu.map(x => x * k * FAC.tipo) : null, col); }
     // junta entre el muro y su recrecido (la cara de la hoja contra la cuña): línea fina, como estaba dibujada
     // (en «sencillo» no: ahí el muro es solo su perímetro)
     if (gu !== "sin") for (const w of g.muros) if (w.recrecido && w.recrecido.length && !(typeof detalleDe === "function" && detalleDe(w, e) === "sencillo")) {
@@ -216,6 +286,13 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
       for (const r of w.recrecido) for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], mm = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (c.some((q, j) => distSeg(mm, q, c[(j + 1) % c.length]) < 1)) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(0.05 * k * FAC.grosor, null, col); } }
     }
   }
+  // el apoyo de un tabique en el muro al que llega, cuando alguno de los dos no tiene composición (con ella lo dibujan sus capas)
+  if (conCapas) { const todos = G.grupos.flatMap(x => x.muros); for (const w of todos) if (detalleDe(w, e) !== "sencillo") for (const p of [w.a, w.b]) {
+    const v = todos.find(x => x !== w && enT(w, p, x, todos)); if (!v || usaCapas(w, e) && usaCapas(v, e)) continue;
+    const op = (opDe && opDe(w)) || {}, {u, n} = ejeMuro(w), E = ejeMuro(v), s = (u[0] * E.n[0] + u[1] * E.n[1]) * (p === w.a ? 1 : -1); if (op.oculto || Math.abs(s) < 0.2) continue;
+    const [vL, vR] = carasMuro(v), [oL, oR] = carasMuro(w), N = usaCapas(v, e) && nucleoMuro(v), o = s > 0 ? (N ? N.o1 : vL) : (N ? N.o2 : vR), Q = x => cruceRectas(masN(w.a, n, x), u, masN(v.a, E.n, o), E.u), a = Q(oL), b = Q(oR);
+    if (a && b) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(0.05 * k * FAC.grosor, null, op.color || atrib(w).pluma); }
+  } }
   for (const s of G.simbolos) {
     const op = (opDe && opDe(s._de)) || {}; if (op.oculto) continue;
     const at = atrib(s), col = op.color || at.pluma;

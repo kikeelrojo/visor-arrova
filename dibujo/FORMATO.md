@@ -121,11 +121,14 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   configuración IFC guardada de Lodosa**: al exportar el IFC a mano desde Vectorworks, este hace una planta IFC por piso, con su
   capa BIM ya asignada, sin límite de plantas. (Sin configuración guardada, `IFC_ExportNoUI` no exporta: por script el IFC es
   siempre el de `ifc.js`.)
-- Composición del muro (`materiales.js`): `muro.comp` = nombre de un tipo de muro de la biblioteca (los 90 tipos de Lodosa, con
+- Composición del muro (`materiales.js`): `muro.comp` = nombre de un tipo de muro de la biblioteca (los tipos de Lodosa; fachada 10 + 300 + 10, con
   sus capas) o `muro.capas: [{m, e}]` (material y espesor en mm, de la cara izquierda a la derecha de a→b) si es a medida. `e`
   del muro es la suma de sus capas. `muro.detalle` / `polilinea.detalle`: `"sencillo" | "intermedio" | "detallado"`; sin él va
-  por la escala de la capa (≥ 1:75 sencillo, ≥ 1:30 intermedio, más grande detallado). Sencillo: solo el perímetro. Intermedio:
-  las capas con su trama y la línea entre ellas. Detallado: además las juntas de las piezas (Ytong cada 625 mm, ladrillo 250).
+  por la escala de la capa (≥ 1:75 sencillo, ≥ 1:30 intermedio, más grande detallado). Sencillo: solo el perímetro, y
+  muros y tabiques son un continuo aunque sean de clases distintas (línea y relleno del muro más grueso, sin costuras, cámaras ni
+  rendijas; solo se separan los de relleno puesto a mano, otro tipo de línea u otro color). Intermedio: las capas con su trama y la
+  línea entre ellas, y el apoyo del tabique en el muro: su hoja atraviesa el acabado y llega a la hoja del muro, y el acabado dobla
+  en la esquina (`nucleoMuro`, `regionMuro`). Detallado: además las juntas de las piezas (Ytong cada 625 mm, ladrillo 250).
 - Polilínea cerrada o rectángulo: `material` (principal, que pone la trama) y `acabado` + `eAcabado` (banda hacia dentro, en mm).
 - IFC: un muro con composición lleva su IfcMaterialLayerSet (una IfcMaterialLayer por capa, con el nombre del material).
 - «Redraw as Polylines» (AEC; op `redraw`, `redibujo.js`): limpia (duplicados, solapes, tramos alineados, extremos que no llegan o
@@ -165,7 +168,11 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
     Medianera 220 → 225, tabique 90 → 95 (100 si lo son los dos lados), interior de carga 220 → 225. Es húmedo donde hay aparatos
     sanitarios junto a la cara, o donde el autor ya dibujó 15 de acabado. La medianera se parte en tramos donde llega el tabique.
     Cocina y lavandería no se deducen: se elige el tipo en Object Info o se dibuja el acabado de 15.
-  · Lo pegado a una medianera es un trasdosado: hoja de Ytong de 70 con su acabado (`recrecido`) y cámara hueca (`camaras`).
+  · Patios: un muro de carga con 10 de revoco en una cara y 15 de acabado en la otra, sin nada delante de la de 10, da a un patio
+    («Exterior a patio», o «Exterior en baño» si por dentro hay aparatos). Los demás muros que se ven desde ese patio toman su tipo:
+    medianera a patio (por tramos), fachada con las dos caras al exterior.
+  · Lo pegado a una medianera es un trasdosado: hoja de Ytong de 70 con su acabado (`recrecido`) y cámara hueca (`camaras`). Contra
+    otro muro de carga, solo si la hoja está dibujada (una cisterna empotrada).
   · Al cerrar huecos, un extremo solo corre por su propia dirección: nunca se tuerce una línea.
 - `muro.camaras: [[x, y]…]`: cámaras de los trasdosados del muro (anillos en mm). No se miden como masa ni se traman; en
   «sencillo» no se dibujan. En el IFC quedan huecas y en Vectorworks solo sale la hoja.
