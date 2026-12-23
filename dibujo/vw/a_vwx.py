@@ -725,6 +725,8 @@ class Conv:
                     t = (P[0] - x["a"][0]) * ux[0] + (P[1] - x["a"][1]) * ux[1]
                     s = (P[0] - x["a"][0]) * nx[0] + (P[1] - x["a"][1]) * nx[1]
                     xL, xR = self._caras(x)
+                    if (id(o), ext) in self._siguen:
+                        continue                                # aquí no acaba: es el otro el que llega a él
                     if 2 < t < Lx - 2 and xR - 2 <= s <= xL + 2 and (i, j, "T") not in hechas:
                         hechas.add((i, j, "T"))
                         mx = (xL + xR) / 2.0
