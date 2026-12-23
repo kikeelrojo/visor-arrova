@@ -170,7 +170,7 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
     sanitarios junto a la cara, o donde el autor ya dibujó 15 de acabado. La medianera se parte en tramos donde llega el tabique.
     Cocina y lavandería no se deducen: se elige el tipo en Object Info o se dibuja el acabado de 15.
   · Patios: un muro de carga con 10 de revoco en una cara y 15 de acabado en la otra, sin nada delante de la de 10, da a un patio
-    («Exterior a patio», o «Exterior en baño» si por dentro hay aparatos). Los demás muros que se ven desde ese patio toman su tipo:
+    («Exterior a patio» de 220, o «Exterior en baño» de 225 si por dentro hay aparatos o una encimera con grifo). Los demás muros que se ven desde ese patio toman su tipo:
     medianera a patio (por tramos), fachada con las dos caras al exterior.
   · Lo pegado a una medianera es un trasdosado: hoja de Ytong de 70 con su acabado (`recrecido`) y cámara hueca (`camaras`). Contra
     otro muro de carga, solo si la hoja está dibujada (una cisterna empotrada).

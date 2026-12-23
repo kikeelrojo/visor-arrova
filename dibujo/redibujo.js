@@ -593,7 +593,7 @@ const RED = (() => {
       if (papel === "fachada" && (ext === 1 ? pd : pi) && !(ext === 1 ? pi : pd)) { const t = nominal(/Fachada con las dos caras al exterior/, e0); if (t && Math.abs(espesorCapas(t.capas) - e0) <= 4) return {comp: t.n, voltear: ext === -1, deducida: true, papel, usadas: suyas()}; }
       if (papel === "medianera" && (ext === 1 ? pd : pi) && e0 >= 180 && e0 <= 260) { const t = nominal(/Medianera a patio/, ESP_MEDIANERA); if (t && espesorCapas(t.capas) === ESP_MEDIANERA) return {comp: t.n, voltear: ext === -1, deducida: true, papel, usadas: suyas(), fijaCara: true}; }
       if (papel === "interior" && e0 <= 231 && pi !== pd) {                 // la primera capa, el revoco, a la cara del patio
-        const [mi, md] = w._mojado || [], t = (pi ? md : mi) ? nominal(/Exterior en baño o aseo/, 225) : nominal(/Exterior a patio o sin casa pegada/, e0 > 222 ? 225 : 220);
+        const [mi, md] = w._mojado || [], t = (pi ? md : mi) ? nominal(/Exterior en baño o aseo/, 225) : nominal(/Exterior a patio o sin casa pegada/, 220);
         if (t && Math.abs(espesorCapas(t.capas) - e0) <= 6) return {comp: t.n, voltear: !pi, deducida: true, papel: "patio", usadas: suyas(), mojado: true};
       }
     }
@@ -856,6 +856,10 @@ const RED = (() => {
       unirExtremos(W.muros);
       // locales húmedos: donde hay aparatos sanitarios junto a la cara
       const sanit = []; { const rec = o => { if (o.t === "grupo") return o.objetos.forEach(rec); if (/sanitar|aparato/i.test(o.clase || "")) { const P = o.t === "linea" ? [o.a, o.b] : o.t === "rect" ? esquinasRect(o) : o.t === "polilinea" ? poliAprox(o) : o.c ? [o.c] : []; if (P) sanit.push(...P); } }; objs.forEach(rec); }
+      // grifos (circulito de 15-30 de radio con su caño, dos trazos cortos al lado): donde hay uno hay encimera, cocina o lavandería
+      const grifos = []; { const arcos = [], cortas = []; const rec = o => { if (o.t === "grupo") return o.objetos.forEach(rec); if (o.t === "arco" && o.r >= 12 && o.r <= 32 && Math.abs(+o.barrido) >= 359) arcos.push(o.c); else if (o.t === "linea" && dist(o.a, o.b) >= 40 && dist(o.a, o.b) <= 260) cortas.push(lerp(o.a, o.b, 0.5)); }; objs.forEach(rec);
+        for (const c of arcos) if (cortas.filter(m => dist(c, m) > 60 && dist(c, m) < 340).length >= 2) grifos.push(c); }
+      const encimera = (w, sg) => { const {u, n, L} = ejeMuro(w), f = carasMuro(w)[sg > 0 ? 0 : 1]; return grifos.some(p => { const q = sub(p, w.a), t = punto(q, u), d = (punto(q, n) - f) * sg; return d > 0 && d < 900 && t > -3500 && t < L + 3500; }); };
       const cerca = (w, sg, t0, t1) => { const {u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), f = sg > 0 ? oL : oR;
         return sanit.some(p => { const q = sub(p, w.a), t = punto(q, u), d = (punto(q, n) - f) * sg; if (t < t0 + 20 || t > t1 - 20 || d < -12 || d > 1600) return false;
           for (let x = 30; x < d - 10; x += 30) if (enMac([w.a[0] + u[0] * t + n[0] * (f + sg * x), w.a[1] + u[1] * t + n[1] * (f + sg * x)])) return false; return true; }); };
@@ -881,7 +885,7 @@ const RED = (() => {
         for (const w of W.muros) if (!w._med && w.e >= 222 && w.e <= 229 && dist(w.a, w.b) >= 600) for (const sg of [1, -1]) {
           if (w._mojado && w._mojado[sg > 0 ? 0 : 1] || !acabado(w, sg, 7, 12.5) || !acabado(w, -sg, 13, 17.5)) continue;
           const q = [150, 400, 650, 900].flatMap(d => delante(w, sg, d, 200)); if (q.filter(ocupado).length > 0.15 * q.length) continue;
-          (w._patio = w._patio || [false, false])[sg > 0 ? 0 : 1] = true; patio.push(...delante(w, sg, 250, 400));
+          (w._patio = w._patio || [false, false])[sg > 0 ? 0 : 1] = true; if (encimera(w, -sg)) (w._mojado = w._mojado || [false, false])[sg > 0 ? 1 : 0] = true; patio.push(...delante(w, sg, 250, 400));
         }
         if (patio.length) {
           const ejes = W.muros.map(w => { const {n} = ejeMuro(w), [oL, oR] = carasMuro(w), o = (oL + oR) / 2; return {w, a: [w.a[0] + n[0] * o, w.a[1] + n[1] * o], b: [w.b[0] + n[0] * o, w.b[1] + n[1] * o]}; });
