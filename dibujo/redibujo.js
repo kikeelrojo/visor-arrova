@@ -460,6 +460,16 @@ const RED = (() => {
       if (m < 0.55 * t || finas.length < 2) continue;
       if (finas.some(h => { const d = sub(h.hacia.p, h.desde.p), l = len(d), v = [d[0] / l, d[1] / l]; return finas.some(g => { const e = sub(g.hacia.p, g.desde.p), le = len(e); if ((e[0] * v[0] + e[1] * v[1]) / le > -0.999) return false; const o = Math.abs(cruz(v, sub(g.desde.p, h.desde.p))); return Math.abs(o - 200) < 4 || Math.abs(o - 300) < 4; }); })) { f.tipo = "macizo"; f.por = "hoja"; }
     }
+    // tabique dibujado entero a línea fina: la hoja de 7 cm con sus dos acabados (1 cm de yeso o 1,5 de cerámica) a cada lado. Esas
+    // medidas exactas solo las tiene un tabique, vaya con la línea que vaya
+    for (const f of R.caras) {
+      if (f.tipo === "macizo" || Math.abs(f.ancho - 70) > 8 || f.ligera >= 0.3 || f.P < 1200) continue;
+      const lados = bordes(f).filter(h => dist(h.desde.p, h.hacia.p) >= 200).map(h => ({h, g: caraDe.get(h.par), L: dist(h.desde.p, h.hacia.p)}));
+      const acab = lados.filter(x => x.g && x.g.ancho >= 8 && x.g.ancho <= 17 && x.g.ligera < 0.3);
+      if (acab.reduce((t, x) => t + x.L, 0) < 0.8 * lados.reduce((t, x) => t + x.L, 0)) continue;
+      const par = acab.some(({h}) => { const d = sub(h.hacia.p, h.desde.p), l = len(d), v = [d[0] / l, d[1] / l]; return acab.some(({h: g}) => { const e = sub(g.hacia.p, g.desde.p); return (e[0] * v[0] + e[1] * v[1]) / len(e) < -0.999 && Math.abs(Math.abs(cruz(v, sub(g.desde.p, h.desde.p))) - 70) < 2; }); });
+      if (par) for (const g of [f, ...acab.map(x => x.g)]) if (g.tipo !== "macizo") { g.tipo = "macizo"; g.por = "tabique"; }
+    }
     // banda fina (≤ 100 mm) entre un macizo y una línea de corte gruesa (la del solar o la del vecino): es una hoja más del
     // muro (aislamiento, junta, trasdosado del vecino) y va con él
     {
@@ -581,6 +591,10 @@ const RED = (() => {
       const igual = (x, l) => x.capas.length === l.length && x.capas.every((c, i) => (c.m === l[i].m || (c.e <= 30.5 && l[i].e <= 30.5)) && Math.abs(c.e - l[i].e) <= 1.5);
       // (solo los tipos de varias hojas: los sencillos se deciden por su papel, que el grosor de las líneas de acabado no lo dice)
       const t = MAT.muros.find(x => x.capas.length >= 4 && (igual(x, capas) || igual(x, capas.slice().reverse())));
+      // tabique con 1 cm por una cara y 1,5 por la otra: la de 1,5 es la del cuarto húmedo, aunque no se vean los aparatos
+      if (!t && capas.length === 3 && Math.abs(capas[1].e - 70) <= 2 && [capas[0].e, capas[2].e].sort((x, y) => x - y).every((e, i) => Math.abs(e - (i ? 15 : 10)) <= 1.5)) {
+        const h = MAT.muros.find(x => /Tabique hall \/ baño 95/.test(x.n)); if (h) return {comp: h.n, voltear: capas[0].e > capas[2].e, deducida: true, papel: "tabique", usadas: suyas(), mojado: true};
+      }
       if (t) { const exI = lado(w, 1), exD = lado(w, -1), fuera = k => k === "fuera" || k === "vecino"; return {comp: t.n, voltear: fuera(exD) && !fuera(exI), usadas: suyas()}; }
     }
     const izq = lado(w, 1), der = lado(w, -1);
@@ -590,7 +604,7 @@ const RED = (() => {
     else papel = e0 >= 150 ? "interior" : "tabique";
     const filtro = {fachada: x => /Fachada/i.test(x.n) && !/zócalo|dos caras/i.test(x.n), fachada2: x => /dos caras al exterior/i.test(x.n),
       medianera: x => /Medianera/i.test(x.n) && !/patio|baño|aseo|zócalo|trasdosado/i.test(x.n),
-      interior: x => /Interior de carga/i.test(x.n) && !/zócalo|baldosa/i.test(x.n), tabique: x => /Tabique/i.test(x.n) && !/hall|baño/i.test(x.n)}[papel];
+      interior: x => /Interior de carga/i.test(x.n) && !/zócalo|baldosa/i.test(x.n), tabique: x => /Tabique/i.test(x.n) && !/hall|baño|doble/i.test(x.n)}[papel];
     // la medianera de una hoja de Ytong es siempre de 220 (junta + Ytong + yeso), mida lo que mida en el dibujo (209, 227…: es
     // imprecisión del dibujo). Se queda la cara del vecino, que es la que no se mueve; lo que sobra por dentro es recrecido.
     // (en baño y demás locales húmedos, 225: el acabado es cerámico, 5 de cola + 10 de pieza, y no 10 de mortero)
@@ -651,7 +665,47 @@ const RED = (() => {
   function atributos(o) { const x = {clase: o.clase}; for (const k of ["lw", "linea", "pluma", "relleno"]) if (o[k] !== undefined) x[k] = o[k]; return x; }
   function mayoria(hs) { const c = new Map(); for (const h of hs) { const o = h.e.s.o, L = dist(h.desde.p, h.hacia.p); c.set(o, (c.get(o) || 0) + L); } let m = null, b = -1; for (const [o, L] of c) if (L > b) { b = L; m = o; } return m; }
 
-  function redibujar(objs, op) {
+  // tabique doble con una puerta corredera guardada dentro: dos hojas de 7 cm, cada una con su acabado de 1 cm por fuera, y entre
+  // ellas el hueco de la puerta (4-12 cm). Seis líneas paralelas a 10 | 70 | hueco | 70 | 10: no hay otra cosa que se dibuje así.
+  // Se leen como dos muros de 8 cm; la puerta y lo demás que haya se queda como está
+  function tabiquesDobles(objs, enTodo) {
+    const L = [], muros = [], usadas = new Set(), lotes = [];
+    const rec = o => { if (o.bloq || o.estudio || o.t === "grupo") return; const p = o.t === "linea" ? [o.a, o.b] : o.t === "polilinea" && !o.cerrada && o.v.length === 2 && !o.v[0][2] ? o.v : null; if (p && !LIGERAS.test(o.clase || "") && continua(o)) L.push({o, a: p[0], b: p[1], L: dist(p[0], p[1])}); };
+    objs.forEach(rec);
+    const G = L.filter(x => x.L >= 600), R = rejilla(G, 1000);
+    for (const x of G) {
+      if (usadas.has(x.o)) continue;
+      const u = [(x.b[0] - x.a[0]) / x.L, (x.b[1] - x.a[1]) / x.L], n = [-u[1], u[0]], cerca = [];
+      for (const j of R.cerca(lerp(x.a, x.b, 0.5), x.L / 2 + 400)) {
+        const y = G[j]; if (y === x || usadas.has(y.o)) continue; const v = sub(y.b, y.a); if (Math.abs(cruz(u, v)) / y.L > 0.004) continue;
+        const o = (punto(sub(y.a, x.a), n) + punto(sub(y.b, x.a), n)) / 2, t = [punto(sub(y.a, x.a), u), punto(sub(y.b, x.a), u)].sort((p, q) => p - q);
+        if (Math.min(x.L, t[1]) - Math.max(0, t[0]) >= 0.9 * Math.max(x.L, y.L)) cerca.push({y, o, t});
+      }
+      for (const sg of [1, -1]) {
+        const en = d => cerca.find(c => Math.abs(c.o * sg - d) < 2), l1 = en(10), l2 = en(80); if (!l1 || !l2) continue;
+        const l3 = cerca.filter(c => c.o * sg > 118 && c.o * sg < 202).find(c => en(c.o * sg + 70) && en(c.o * sg + 80)); if (!l3) continue;
+        const h = l3.o * sg, l4 = en(h + 70), l5 = en(h + 80);
+        for (const [fuera, dentro_, d0, d1] of [[null, l2, 0, 80], [l5, l3, h + 80, h]]) {
+          const t = (fuera ? [fuera.t, dentro_.t] : [[0, x.L], dentro_.t]), t0 = (t[0][0] + t[1][0]) / 2, t1 = (t[0][1] + t[1][1]) / 2, c = sg * (d0 + d1) / 2;
+          let a = [x.a[0] + u[0] * t0 + n[0] * c, x.a[1] + u[1] * t0 + n[1] * c], b = [x.a[0] + u[0] * t1 + n[0] * c, x.a[1] + u[1] * t1 + n[1] * c];
+          if (sg * (d0 - d1) < 0) [a, b] = [b, a];                      // el acabado (la primera capa) queda a la izquierda de a→b
+          muros.push({id: nid(), t: "muro", a: r2(a), b: r2(b), e: 80, alin: "centro", aberturas: [], comp: "BIM T4 Hoja de tabique doble 80", papel: "tabique", deducida: true});
+        }
+        const antes = new Set(usadas); for (const o of [x.o, l1.y.o, l2.y.o, l3.y.o, l4.y.o, l5.y.o]) usadas.add(o);
+        // los testeros: líneas cortas atravesadas, con sus dos extremos en caras de las hojas
+        for (const y of L) { if (y.L > h + 85 || usadas.has(y.o)) continue; const z = [y.a, y.b].map(q => { const d = sub(q, x.a); return [punto(d, u), punto(d, n) * sg]; });
+          if (z.every(q => q[1] > -3 && q[1] < h + 83) && Math.abs(z[0][1] - z[1][1]) > 5 && [0, x.L].some(e => z.every(q => Math.abs(q[0] - e) < 40))) usadas.add(y.o); }
+        lotes.push([...usadas].filter(o => !antes.has(o)));
+        break;
+      }
+    }
+    // solo en las plantas: en una sección, esas seis líneas pueden ser un suelo
+    if (muros.length && !enTodo) { const D = dibujos(objs), p = muros[0] && (w => D.some(x => x.planta && w.a[0] >= x.caja[0] && w.a[0] <= x.caja[2] && w.a[1] >= x.caja[1] && w.a[1] <= x.caja[3]));
+      if (!muros.every(p)) { const van = []; for (let i = 0; i < muros.length; i += 2) if (p(muros[i])) van.push(i / 2); return {muros: van.flatMap(i => muros.slice(2 * i, 2 * i + 2)), usadas: new Set(van.flatMap(i => lotes[i]))}; } }
+    return {muros, usadas};
+  }
+  function redibujar(todos, op) {
+    const dobles = (op || {}).muros === "no" ? {muros: [], usadas: new Set()} : tabiquesDobles(todos, (op || {}).muros === "si"), objs = dobles.usadas.size ? todos.filter(o => !dobles.usadas.has(o)) : todos;
     op = Object.assign({escala: 50}, op || {});
     const tol = op.tol || tolDe(op.escala), dudas = [];
     const {S, otros, fuera} = segmentosDe(objs);
@@ -700,6 +754,7 @@ const RED = (() => {
     // de corte, la del solar) se conservan encima, así que el plano se ve igual aunque cada cara de un muro vaya con su línea
     const claseMuro = (() => { const t = new Map(); let tot = 0; for (const m of Ms) for (const h of m.aristas) { if (cubre(h)) continue; const k = h.e.s.clase + "|" + h.e.s.lw, L = dist(h.desde.p, h.hacia.p); t.set(k, (t.get(k) || 0) + L); tot += L; } let b = null, lw = Infinity; for (const [k, L] of t) { const [c, w] = k.split("|"); if (L >= 0.1 * tot && +w < lw) { lw = +w; b = c; } } return b || "l-0.13"; })();
     const lwMuro = +atrib({clase: claseMuro}).lw || 0.05;
+    for (const w of dobles.muros) w.clase = claseMuro;
     let pilares = Ms.filter(esPilar), MsM = Ms.filter(m => !pilares.includes(m));
     const W = MsM.length ? murosDeMacizos(MsM, otrosL, claseMuro) : {muros: [], usados: []};
     // el machón entre dos ventanas parece un pilar, pero va en línea con la fachada y tiene su espesor: es un trozo de ese muro
@@ -1195,8 +1250,8 @@ const RED = (() => {
       nuevos.push(desde(Object.assign({id: nid(), t: "polilinea", cerrada: false, v: c.v.map(r2)}, atributos(c.e.s.o)), ultimo(c.es.flatMap(e => fuentesE(e)))));
     }
     // arcos: los de las puertas leídas se quitan (los dibuja la puerta); los demás se quedan como estaban
-    const quitar = objs.filter(o => !fuera.includes(o) && !(o.t === "arco" && !W.usados.includes(o)) && !cerradoQueda(o));
-    const resumen = {lineas: S.length, cerrados, muros: W.muros.length, puertas: W.muros.reduce((s, w) => s + w.aberturas.filter(a => a.tipo === "puerta").length, 0),
+    const quitar = objs.filter(o => !fuera.includes(o) && !(o.t === "arco" && !W.usados.includes(o)) && !cerradoQueda(o)).concat([...dobles.usadas]); nuevos.push(...dobles.muros);
+    const resumen = {lineas: S.length, cerrados, muros: W.muros.length + dobles.muros.length, puertas: W.muros.reduce((s, w) => s + w.aberturas.filter(a => a.tipo === "puerta").length, 0),
       ventanas: W.muros.reduce((s, w) => s + w.aberturas.filter(a => a.tipo === "ventana").length, 0), conCapas: W.muros.filter(w => w.capas || w.comp).length,
       sinPlanta, objetos: R.caras.filter(f => f.tipo === "objeto").length, estancias: R.caras.filter(f => f.tipo === "estancia").length, tol};
     { const vistas = new Set(); for (let i = dudas.length - 1; i >= 0; i--) { const k = Math.round(dudas[i].p[0]) + "," + Math.round(dudas[i].p[1]) + dudas[i].t; if (vistas.has(k)) dudas.splice(i, 1); else vistas.add(k); } }

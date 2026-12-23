@@ -139,6 +139,7 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   línea entre ellas, y el apoyo del tabique en el muro: su hoja atraviesa el acabado y llega a la hoja del muro, y el acabado dobla
   en la esquina (`nucleoMuro`, `regionMuro`). Detallado: además las juntas de las piezas (Ytong cada 625 mm, ladrillo 250).
 - Polilínea cerrada o rectángulo: `material` (principal, que pone la trama) y `acabado` + `eAcabado` (banda hacia dentro, en mm).
+- `doc.ifcDe` (opcional): el IFC del BIM del proyecto cuando el BIM se lleva fuera de la app (Lodosa). Entonces el .vwx sale sin otro IFC al lado.
 - IFC: un muro con composición lleva su IfcMaterialLayerSet (una IfcMaterialLayer por capa, con el nombre del material).
 - «Redraw as Polylines» (AEC; op `redraw`, `redibujo.js`): limpia (duplicados, solapes, tramos alineados, extremos que no llegan o
   se pasan, vértices a décimas de milímetro), lee el plano y lo rehace sin cambiar cómo se ve:
@@ -210,3 +211,5 @@ una lista de operaciones que se aplica entera o no se aplica y que nunca toca un
 Claude las manda por el servidor MCP (`servidor/index.ts`, función «dibujo-mcp» de Supabase, que carga estos mismos archivos de la
 rama main). Cada lote queda en `dibujos_ops` con la versión a la que lleva el dibujo; si la app tiene cambios sin guardar, aplica
 esos lotes encima en vez de guardar una copia.
+- Tabique doble con corredera dentro (seis líneas a 10 | 70 | hueco | 70 | 10): dos muros «T4 Hoja de tabique doble 80»; la puerta se queda dibujada.
+- `dibujo/nuevos/*.json` en el Mac: dibujo entero que `dib_cola.py` da de alta en la app (`_vwx: true` pide también el .vwx).

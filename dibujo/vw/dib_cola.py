@@ -217,6 +217,24 @@ def publica_lista():
         pass
 
 
+def nuevos():
+    """dibujo/nuevos/<nombre>.json (un dibujo entero que deja Claude, demasiado grande para mandarlo por operaciones) → dibujo nuevo de la app.
+    Si trae «_vwx»: true, se pide también su .vwx."""
+    d = os.path.join(D, "nuevos")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not f.endswith(".json"):
+            continue
+        p = os.path.join(d, f)
+        doc = json.load(open(p, encoding="utf-8"))
+        os.replace(p, p + ".visto")                                # una sola vez, también si falla
+        pide = doc.pop("_vwx", False)
+        r = rpc("dib_guardar", {"p_id": None, "p_nombre": doc.get("nombre") or f[:-5], "p_doc": doc, "p_version": 0})
+        if pide:
+            rpc("dib_pedir_vwx", {"p_id": r["id"]})
+        os.remove(p + ".visto")
+        log("dibujo nuevo «%s» %s" % (doc.get("nombre"), r))
+
+
 def limpia():
     """Copias temporales de las importaciones (_import_*.vwx y sus copias de seguridad) e imágenes de paso, cuando ya no están abiertas."""
     for f in os.listdir(DESTINO):
@@ -257,7 +275,8 @@ def main():
         avisos = (res_.get("avisos") or [])
         avisos = [a for a in avisos if "creada" not in a]          # crear una trama o clase de la biblioteca no es un problema
         # con muros o espacios: el .ifc junto al .vwx (mismo nombre)
-        if r.get("ok") and res_.get("bim"):
+        # (salvo en un proyecto que ya tiene su BIM: «ifcDe» dice cuál es, y no se hace otro IFC distinto al lado)
+        if r.get("ok") and res_.get("bim") and not json.load(open(os.path.join(COLA, e["id"] + ".json"), encoding="utf-8")).get("ifcDe"):
             try:
                 cta = escribe_ifc(os.path.join(COLA, e["id"] + ".json"), e["ruta"][:-4] + ".ifc", e.get("titulo", ""))
                 log("ifc %s → %s %s" % (e["id"], e["ruta"][:-4] + ".ifc", cta))
@@ -296,7 +315,7 @@ if __name__ == "__main__":
         main()
     except Exception as ex:
         log("error: %r" % (ex,))
-    for paso in (importaciones, publica_lista, limpia):
+    for paso in (nuevos, importaciones, publica_lista, limpia):
         try:
             paso()
         except Exception as ex:
