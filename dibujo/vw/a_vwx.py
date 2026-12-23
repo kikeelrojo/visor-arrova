@@ -812,12 +812,18 @@ class Conv:
                     self.viewport(v, S, PC, O, modelo, disenio, todas_clases)
         if modelo:
             hm = vs.GetParent(modelo)
+            if vs.GetObject("_vp_modelo_bajo"):
+                vs.DelObject(vs.GetObject("_vp_modelo_bajo"))
             vs.DelObject(modelo)
             if hm and vs.GetLName(hm) == "_modelo":
                 vs.DelObject(hm)
 
     def viewport(self, v, S, PC, O, modelo, disenio, todas_clases):
         e = float(v.get("escala", 100))
+        # nivel de detalle: por script no se puede cambiar (el selector 1047 es de solo lectura: 1 bajo, 2 medio, 4 alto), así que la
+        # plantilla trae dos viewports modelo: bajo y medio. Mismo corte que la app: a 1:100 los muros no enseñan sus componentes (muros y
+        # tabiques, un continuo); a 1:50 sí, y se ve el apoyo del tabique en el muro
+        modelo = (vs.GetObject("_vp_modelo_bajo") if e >= 75 else None) or modelo
         vp = vs.HDuplicate(modelo, 0, 0)
         vs.SetParent(vp, S)
         vs.SetObjectVariableReal(vp, 1003, e)
@@ -897,6 +903,8 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
         _aviso("sin biblioteca en %s" % rb)
     c = Conv(doc, bib)
     c.ruta_json = ruta_json
+    vs.SetPrefReal(538, 75.0)                                  # en las capas de diseño, los mismos cortes: ≥ 1:75 detalle bajo, ≥ 1:30 medio
+    vs.SetPrefReal(539, 30.0)
     c.clases()
     c.simbolos()
     c.capas()

@@ -81,7 +81,8 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 ## Ida y vuelta
 
 - Web → .vwx: `a_vwx.py` abre la plantilla, crea capas/clases que falten (con los atributos de aquí), dibuja, crea hojas y
-  viewports (duplicando el viewport modelo de la plantilla, que es lo que funciona), pone las anotaciones y guarda.
+  viewports (duplicando el viewport modelo de la plantilla que toca por escala: `_vp_modelo_bajo` ≥ 1:75, `_vp_modelo` los demás;
+  el nivel de detalle no se puede cambiar por script), pone las anotaciones y guarda.
 - Comprobación: el puente exporta el PDF de cada hoja desde VW y se compara con el PDF de la web (grosores, guiones, tramas).
 
 ## Propiedades avanzadas del viewport (Advanced Properties)
