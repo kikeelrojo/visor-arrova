@@ -213,3 +213,6 @@ rama main). Cada lote queda en `dibujos_ops` con la versión a la que lleva el d
 esos lotes encima en vez de guardar una copia.
 - Tabique doble con corredera dentro (seis líneas a 10 | 70 | hueco | 70 | 10): dos muros «T4 Hoja de tabique doble 80»; la puerta se queda dibujada.
 - `dibujo/nuevos/*.json` en el Mac: dibujo entero que `dib_cola.py` da de alta en la app (`_vwx: true` pide también el .vwx).
+- Export DWG (`dwg.js`, AutoCAD 2013, con acad-ts en `../lib/acad`): capas de diseño en el modelo en mm reales (las que se pisan, una al lado de otra), una
+  capa por clase con color, grosor y tipo de línea; tramas, textos y arcos de verdad; una presentación por hoja con sus viewports a escala. Los muros y
+  las cotas van como líneas y textos. Lo que tapa un relleno blanco no se escribe. No salen los objetos de estudio ni las imágenes.

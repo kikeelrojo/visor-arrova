@@ -372,7 +372,8 @@ function pintaObj(L, o, T, k, e, op) {
   const cerrado = caminoObj(L, o, T);
   if (cerrado && at.relleno && !op.sinRelleno && !((o.material || o.acabado) && typeof detalleDe === "function")) {
     const r = at.relleno;
-    if (r.trama) {
+    if (r.trama && L.trama) { L.trama(r.trama, cajaObj(o), e); caminoObj(L, o, T); }
+    else if (r.trama) {
       const lin = lineasTrama(r.trama, cajaObj(o), e);
       L.save(); L.clip();
       if (lin === null) L.fillSolid(op.color ? [150, 170, 255] : [205, 205, 205]);

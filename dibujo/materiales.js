@@ -90,6 +90,7 @@ function franjaEje(w, o1, o2, extra) {
 }
 function rellenaTrama(L, poli, trama, T, k, e, col) {
   if (!trama || !poli || !poli.length) return;
+  if (L.trama) { const c = cajaPts(poli.flat(2)); for (const pol of poli) { caminoAnillos(L, pol, T); L.trama(trama, c, e); } return; }      // DWG: una trama de verdad
   const caja = cajaPts(poli.flat(2)), lin = lineasTrama(trama, caja, e); if (!lin) return;
   for (const pol of poli) {
     caminoAnillos(L, pol, T); L.save(); L.clip();

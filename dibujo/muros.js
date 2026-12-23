@@ -267,7 +267,8 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
       if (sin.length) { try { polR = window.PC.intersection(g.poli, window.PC.union(...sin.map(cu))); if (con.length) polR = window.PC.difference(polR, ...con.map(cu)); } catch (x) { polR = []; } }
     }
     if (r && !op.sinRelleno && polR.length) {
-      if (r.trama) {
+      if (r.trama && L.trama) { const c = cajaPts(polR.flat(2)); for (const pol of polR) { caminoAnillos(L, pol, T); L.trama(r.trama, c, e); } }
+      else if (r.trama) {
         const caja = cajaPts(polR.flat(2)), lin = lineasTrama(r.trama, caja, e);
         for (const pol of polR) {
           caminoAnillos(L, pol, T); L.save(); L.clip();
