@@ -616,6 +616,8 @@ const RED = (() => {
     }
     const cand = MAT.muros.filter(x => filtro(x) && Math.abs(espesorCapas(x.capas) - e0) <= 4)
       .sort((a, b) => (/planta baja/i.test(a.n) ? 1 : 0) - (/planta baja/i.test(b.n) ? 1 : 0) || Math.abs(espesorCapas(a.capas) - e0) - Math.abs(espesorCapas(b.capas) - e0));
+    // un muro de dentro, macizo y tan grueso que no es de Ytong: de hormigón (lo que lleve empotrado, un registro, no cambia lo que es)
+    if (!cand.length && papel === "interior") cand.push(...MAT.muros.filter(x => /Muro de hormigón/.test(x.n) && Math.abs(espesorCapas(x.capas) - e0) <= 4));
     if (!cand.length) return null;
     // la primera capa del tipo es la de fuera (revoco, junta con el vecino): si lo de fuera queda a la derecha, se da la vuelta
     return {comp: cand[0].n, voltear: ext === -1, deducida: true, papel, usadas: suyas()};
@@ -1053,6 +1055,19 @@ const RED = (() => {
     if (finos.size) { const resto = W.muros.filter(w => !finos.has(w)); W.muros.length = 0; W.muros.push(...resto); }
     // una medianera llevada a su espesor cambia de línea de referencia: se vuelven a unir los extremos (esquinas y T)
     if (carasMovidas.length) unirExtremos(W.muros);
+    // la esquina de uno de hormigón con uno de Ytong no va a inglete: el de hormigón la ocupa entera y el otro llega a él
+    const deHormigon = w => /Muro de hormigón/.test(w.comp || "");
+    // la caja que lleva dentro (un registro de agua, dibujado como un rectángulo) va sin trama; el rectángulo sigue siendo el del dibujo
+    for (const w of W.muros) if (deHormigon(w)) for (const o of objs) {
+      const v = anilloObj(o); if (!v || v.length < 3) continue; const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w), A = Math.abs(areaC(v));
+      if (A < 1e4 || A > 0.6 * L * w.e || !v.every(q => { const d = sub(q, w.a), t = punto(d, u), x = punto(d, n); return t > -2 && t < L + 2 && x < oL + 2 && x > oR - 2; })) continue;
+      if (dist(v[0], v[v.length - 1]) < 0.01) v.pop(); w.camaras = (w.camaras || []).concat([v.map(r2)]);
+    }
+    for (const w of W.muros) if (deHormigon(w)) for (const [k, z] of [["a", "b"], ["b", "a"]]) {
+      const {u} = ejeMuro(w), x = W.muros.find(y => y !== w && !deHormigon(y) && [y.a, y.b].some(q => dist(q, w[k]) < 3) && Math.abs(cruz(u, ejeMuro(y).u)) > 0.5); if (!x) continue;
+      const X = ejeMuro(x), sg = k === "b" ? 1 : -1, c = punto(u, X.n) * sg, o = punto(sub(w[k], x.a), X.n), [xL, xR] = carasMuro(x), t = ((c > 0 ? xL : xR) - o) / c;
+      if (t > 0.5) { w[k] = r2([w[k][0] + u[0] * sg * t, w[k][1] + u[1] * sg * t]); if (k === "a") for (const ab of w.aberturas || []) ab.pos += t; }
+    }
     for (const m of pilares) {
       for (const h of m.aristas) cubiertas.add(h), cubiertas.add(h.par);
       if (m.aristas.every(deQuedan)) continue;                                        // pilar que ya era un objeto cerrado

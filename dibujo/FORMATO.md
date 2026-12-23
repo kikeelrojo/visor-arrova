@@ -84,9 +84,12 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   viewports (duplicando el viewport modelo de la plantilla que toca por escala: `_vp_modelo_bajo` ≥ 1:75, `_vp_modelo` los demás;
   el nivel de detalle no se puede cambiar por script), pone las anotaciones y guarda.
 - Los muros se ven en Vectorworks como en la app. A detalle bajo (1:100), una sola masa: los trasdosados y sus cámaras se tapan con un
-  relleno blanco y solo queda el perímetro (objetos que solo se ven a detalle bajo). A detalle medio (1:50), la hoja del que llega en
-  T atraviesa el acabado y la línea del apoyo es un símbolo «Apoyo …» insertado en ese muro, invisible a detalle bajo. Donde una
-  medianera cambia de acabado, los tramos se tocan sin tapas.
+  relleno blanco y solo queda el perímetro (objetos que solo se ven a detalle bajo). A detalle medio (1:50), con su trama y con la
+  línea donde el tabique apoya en el muro. Esa línea la pone Vectorworks al unir los muros: funde las hojas de igual relleno y separa
+  las de relleno distinto, así que en la plantilla la hoja de Ytong lleva tres tramas iguales a la vista: `arv-lig2` (medianeras y
+  fachadas), `arv-lig2 carga` (muros de carga) y `arv-lig2 tabique`. Vale igual para los muros que se dibujen a mano en Vectorworks.
+  Son las mismas familias que usa la app (`familia()` en materiales.js). Donde una medianera cambia de acabado, los tramos se tocan
+  sin tapas. Las capas «BIM …» van debajo de las de dibujo, porque la app pinta primero los muros.
 - Lo abierto (polilíneas, arcos) va sin relleno aunque su clase lo lleve, como en la app: si no, taparía lo de debajo.
 - Comprobación: el puente exporta el PDF de cada hoja desde VW y se compara con el PDF de la web (grosores, guiones, tramas).
 
@@ -180,6 +183,8 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   · Lo pegado a una medianera es un trasdosado: hoja de Ytong de 70 con su acabado (`recrecido`) y cámara hueca (`camaras`). Contra
     otro muro de carga, solo si la hoja está dibujada (una cisterna empotrada).
     Un «muro» de más de 330 con la fábrica dibujada a 205-217 de una cara y la hoja a 75-92 de la otra es eso mismo, no un muro macizo.
+  · Un muro de dentro macizo de 470 es de hormigón («Muro de hormigón 470»). La caja que lleve dentro (un registro de agua) no cambia
+    lo que es: va en `camaras`, solo para que no la cruce la trama. La esquina con uno de Ytong no va a inglete: la ocupa el hormigón.
   · Lo que queda entre dos acabados a 200 o a 300 uno de otro es la hoja del muro, se dibujen como se dibujen sus juntas.
   · Al cerrar huecos, un extremo solo corre por su propia dirección: nunca se tuerce una línea.
 - `muro.camaras: [[x, y]…]`: cámaras de los trasdosados del muro (anillos en mm). No se miden como masa ni se traman; en

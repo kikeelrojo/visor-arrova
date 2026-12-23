@@ -288,9 +288,11 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
   }
   // el apoyo de un tabique en el muro al que llega, cuando alguno de los dos no tiene composición (con ella lo dibujan sus capas)
   if (conCapas) { const todos = G.grupos.flatMap(x => x.muros); for (const w of todos) if (detalleDe(w, e) !== "sencillo") for (const p of [w.a, w.b]) {
-    const v = todos.find(x => x !== w && enT(w, p, x, todos)); if (!v || usaCapas(w, e) && usaCapas(v, e)) continue;
+    const v = todos.find(x => x !== w && enT(w, p, x, todos)); if (!v) continue;
     const op = (opDe && opDe(w)) || {}, {u, n} = ejeMuro(w), E = ejeMuro(v), s = (u[0] * E.n[0] + u[1] * E.n[1]) * (p === w.a ? 1 : -1); if (op.oculto || Math.abs(s) < 0.2) continue;
-    const [vL, vR] = carasMuro(v), [oL, oR] = carasMuro(w), N = usaCapas(v, e) && nucleoMuro(v), o = s > 0 ? (N ? N.o1 : vL) : (N ? N.o2 : vR), Q = x => cruceRectas(masN(w.a, n, x), u, masN(v.a, E.n, o), E.u), a = Q(oL), b = Q(oR);
+    const [vL, vR] = carasMuro(v), [oL, oR] = carasMuro(w), N = usaCapas(v, e) && nucleoMuro(v);
+    if (N && usaCapas(w, e) && Math.abs(s > 0 ? N.o1 - vL : N.o2 - vR) > 0.5 || usaCapas(w, e) && usaCapas(v, e) && familia(w) === familia(v)) continue;      // (o cuando ese muro no lleva acabado por ahí: uno de hormigón)
+    const o = s > 0 ? (N ? N.o1 : vL) : (N ? N.o2 : vR), Q = x => cruceRectas(masN(w.a, n, x), u, masN(v.a, E.n, o), E.u), a = Q(oL), b = Q(oR);
     if (a && b) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(0.05 * k * FAC.grosor, null, op.color || atrib(w).pluma); }
   } }
   for (const s of G.simbolos) {

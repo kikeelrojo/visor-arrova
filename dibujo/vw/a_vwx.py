@@ -231,8 +231,8 @@ class Conv:
         if o.get("pluma") is not None:
             vs.SetPenFore(h, _c16(o["pluma"]))
         r = o.get("relleno", "clase")
-        if vs.GetTypeN(h) == 2:
-            pass                                                # una línea no tiene relleno
+        if vs.GetTypeN(h) == 2 or (r is None and o.get("t") == "muro" and o.get("comp") and vs.GetTypeN(h) == 68):
+            pass                                                # una línea no tiene relleno; y un muro con capas, sin el suyo, no enseña el de ellas
         elif r is None or (o.get("t") == "polilinea" and not o.get("cerrada")) or (o.get("t") == "arco" and abs(float(o["barrido"])) < 359.999):
             vs.SetFPat(h, 0)                                    # lo abierto no se rellena, aunque su clase lleve relleno (como en la app): taparía lo de debajo
         elif isinstance(r, dict) and r.get("trama"):
@@ -445,6 +445,11 @@ class Conv:
 
     # ---------------------------------------------------------- capas de diseño
     def capas(self):
+        # las capas BIM, antes: las nuevas van encima, y en la app los muros se pintan primero y lo dibujado va por delante (una puerta
+        # corredera dentro del muro, una bajante, un registro)
+        for c in self.doc.get("capas", []):
+            if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
+                vs.Layer(self._nombre_bim(c["n"]))
         for c in self.doc.get("capas", []):
             vs.Layer(c["n"])
             L = vs.GetLayerByName(c["n"])
@@ -474,6 +479,13 @@ class Conv:
         if not self.doc.get("capas"):
             vs.Layer("_base")
 
+    @staticmethod
+    def _nombre_bim(capa):
+        n = "BIM " + capa
+        while vs.GetObject(n) and vs.GetTypeN(vs.GetObject(n)) != 31:
+            n += "_"
+        return n
+
     def capas_bim(self):
         """Muros, puertas, ventanas y espacios en su propia capa de diseño, «BIM <capa>» (con la escala y la cota de su capa), y un
         piso de Vectorworks (story) por planta, con el nombre de la capa y su cota, al que va asociada esa capa BIM. La plantilla no
@@ -482,9 +494,7 @@ class Conv:
         self.capa_bim = {}
         self.pisos = []
         for i, (c, muros, espacios, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
-            n = "BIM " + c["n"]
-            while vs.GetObject(n) and vs.GetTypeN(vs.GetObject(n)) != 31:
-                n += "_"
+            n = self._nombre_bim(c["n"])
             vs.Layer(n)
             L = vs.GetLayerByName(n)
             vs.SetLScale(L, float(c.get("escala", 100)))
@@ -681,6 +691,14 @@ class Conv:
                     _ifc(hx, "IfcWall", o.get("nombre"))
                     if o.get("comp") or o.get("recrecido"):
                         vs.SetObjectVariableBoolean(hx, 752, False)      # a detalle bajo lo sustituye la masa única (ver masa_simple)
+                    tr = self._trama_hoja(w)
+                    if tr:                                               # un sólido no enseña trama en planta: la de la hoja de su muro, aparte (con su contorno: tapa el del sólido)
+                        vs.ClosePoly()
+                        vs.Poly(*[(float(p[0]), float(p[1])) for p in r])
+                        ht = vs.LNewObj()
+                        self._atributos(ht, dict(o, id=None, nombre=None))
+                        vs.SetVectorFill(ht, tr)
+                        vs.SetObjectVariableBoolean(ht, 752, False)
                     self.cuenta["recrecidos"] = self.cuenta.get("recrecidos", 0) + 1
                 except Exception as ex:
                     _aviso("muro %s: no se pudo hacer su recrecido (%s)" % (o.get("id"), ex))
@@ -688,7 +706,6 @@ class Conv:
             self.cuenta["muros"] = self.cuenta.get("muros", 0) + 1
         # uniones: L (extremos que coinciden) y T (extremo sobre el otro muro)
         hechas = set()
-        self._apoyos = []
         for i, (o, w, A, B) in enumerate(hechos):
             for ext, P, Pc in (("a", o["a"], A), ("b", o["b"], B)):
                 L, u, n = self._eje(o)
@@ -712,9 +729,7 @@ class Conv:
                         hechas.add((i, j, "T"))
                         mx = (xL + xR) / 2.0
                         Qp = (x["a"][0] + ux[0] * t + nx[0] * mx, x["a"][1] + ux[1] * t + nx[1] * mx)
-                        if self._une_t(w, wx, Pc, Qp, A if ext == "b" else B):
-                            self._apoyos.append((w, ext, wx))
-                        else:
+                        if not self._une_t(w, wx, Pc, Qp, A if ext == "b" else B):
                             _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
         # encuentros pegados al extremo de un tramo: el tramo se alarga lo justo para que VW acepte la unión en T y vuelve a su medida
         for o, w, A, B in hechos:
@@ -732,9 +747,7 @@ class Conv:
                 bien = self._une_t(w, wx, Pc, Pc, A if ext == "b" else B)
                 pon(wx, real)
                 vs.ResetObject(wx)
-                if bien:
-                    self._apoyos.append((w, ext, wx))
-                else:
+                if not bien:
                     _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
         for o, w, A, B in hechos:
             for ab in o.get("aberturas") or []:
@@ -747,30 +760,26 @@ class Conv:
                 hay = vs.GetWallCaps(w)                            # (inicio, final, redondas): el otro extremo se queda como esté
                 vs.SetWallCaps(w, bool(hay[0]) and ta, bool(hay[1]) and tb, False)
                 vs.ResetObject(w)
-        # el que llega, por encima del muro en que apoya: si no, el relleno de este taparía la línea del apoyo
-        sobre, asa = {}, {}
-        for w, ext, wx in self._apoyos:
-            asa[id(w)] = w
-            sobre.setdefault(id(w), []).append(id(wx))
-
-        def nivel(k, visto=()):
-            return 0 if k not in sobre or k in visto else 1 + max(nivel(x, visto + (k,)) for x in sobre[k])
-        for k in sorted(sobre, key=nivel):
-            vs.HMoveForward(asa[k], True)
-        for w, ext, wx in self._apoyos:
-            try:
-                self.apoyo(w, ext, wx)
-            except Exception as ex:
-                _aviso("apoyo de un tabique sin dibujar: %s" % ex)
         try:
             self.masa_simple([h[0] for h in hechos])
         except Exception as ex:
             _aviso("trasdosados a 1:100 sin fundir con su muro: %s" % ex)
+        # la caja empotrada en un muro macizo (un registro): hueca, por encima de la trama del muro y a cualquier escala
+        for o in (h[0] for h in hechos):
+            for q in (o.get("camaras") or []) if not o.get("recrecido") else []:
+                if len(q) > 2:
+                    vs.ClosePoly()
+                    vs.Poly(*[(float(p[0]), float(p[1])) for p in q])
+                    h = vs.LNewObj()
+                    self._atributos(h, dict(o, id=None, relleno=[255, 255, 255]))
+                    vs.SetFPat(h, 1)
+                    vs.SetFillBack(h, (65535, 65535, 65535))
+                    vs.SetFillFore(h, (65535, 65535, 65535))
 
     def masa_simple(self, lista):
         """A 1:100 (detalle bajo) lo pegado a un muro, trasdosados con su cámara, cuñas y machones, es una sola masa con él, como en la
         app: relleno blanco sin línea y solo el perímetro que da fuera. Son objetos que no se ven a detalle medio ni alto."""
-        piezas = [(o, [(float(p[0]), float(p[1])) for p in q]) for o in lista for q in (o.get("recrecido") or []) + (o.get("camaras") or []) if len(q) > 2]
+        piezas = [(o, [(float(p[0]), float(p[1])) for p in q]) for o in lista if o.get("recrecido") for q in o["recrecido"] + (o.get("camaras") or []) if len(q) > 2]
         if not piezas:
             return
         def dentro(p, v):
@@ -847,62 +856,17 @@ class Conv:
         return False
 
     @staticmethod
-    def _hoja(w):
-        """Caras de la hoja (el componente núcleo) de un muro de VW, medidas desde su eje hacia la izquierda. None si no tiene."""
-        v = lambda r: r[1] if isinstance(r, tuple) else r
-        k, num = vs.GetCoreWallComponent(w), v(vs.GetNumberOfComponents(w))
-        if not k or not num or num < 2:
+    def _trama_hoja(w):
+        """Nombre de la trama de la hoja del muro: la de la clase del componente núcleo. None si no lleva."""
+        try:
+            v = lambda r: r[1] if isinstance(r, tuple) else r
+            k = vs.GetCoreWallComponent(w)
+            if not k:
+                return None
+            ok = vs.GetClVectorFill(vs.Index2Name(v(vs.GetComponentClass(w, k))))
+            return ok[1] if isinstance(ok, tuple) and ok[0] and ok[1] else None
+        except Exception:
             return None
-        e = [float(v(vs.GetComponentWidth(w, i))) for i in range(1, num + 1)]
-        c1 = sum(e) / 2.0 - sum(e[:k - 1])
-        return c1, c1 - e[k - 1]
-
-    def apoyo(self, w, ext, wx):
-        """La línea del apoyo del tabique en la hoja del muro al que llega. Vectorworks funde las dos hojas y no la dibuja, así que va
-        como símbolo dentro del tabique (sin cortarlo; se mueve con él), visible solo a detalle medio y alto: a 1:50 sale y a 1:100 no."""
-        H, Hx = self._hoja(w), self._hoja(wx)
-        if not H or not Hx:
-            return
-        def eje(h):
-            a, b = vs.GetSegPt1(h), vs.GetSegPt2(h)
-            L = math.hypot(b[0] - a[0], b[1] - a[1])
-            u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
-            return a, b, L, u, (-u[1], u[0])
-        a, b, L, u, n = eje(w)
-        ax, bx, Lx, ux, nx = eje(wx)
-        lejos = b if ext == "a" else a
-        lado = (lejos[0] - ax[0]) * nx[0] + (lejos[1] - ax[1]) * nx[1]
-        c = Hx[0] if lado > 0 else Hx[1]                          # la cara de la hoja del muro que mira al tabique
-        den = u[0] * nx[0] + u[1] * nx[1]
-        if abs(den) < 0.2:
-            return
-        def t(y):                                                 # dónde corta esa cara la línea del tabique que va a «y» de su eje
-            return (c - ((a[0] + n[0] * y - ax[0]) * nx[0] + (a[1] + n[1] * y - ax[1]) * nx[1])) / den
-        t0 = t(0.0)
-        p, q = (t(H[0]) - t0, H[0]), (t(H[1]) - t0, H[1])
-        if not 0 <= t0 <= L:
-            return
-        nom = "Apoyo %.1f/%.1f/%.1f/%.1f" % (p[0], p[1], q[0], q[1])
-        nom = nom.replace("-0.0", "0.0")
-        if not vs.GetObject(nom):
-            vs.BeginSym(nom)
-            vs.MoveTo(p)
-            vs.LineTo(q)
-            vs.EndSym()
-            sd = vs.GetObject(nom)
-            l = vs.FInSymDef(sd)
-            if vs.GetObject("l-0.05"):
-                vs.SetClass(l, "l-0.05")
-            vs.SetLW(l, 2)
-            vs.SetLSN(l, 2)
-            vs.SetPenFore(l, (0, 0, 0))
-            vs.SetObjectVariableBoolean(l, 752, False)            # a detalle bajo no se ve
-            vs.SetObjectVariableInt(sd, 125, 0)                   # en el eje del muro
-            vs.SetObjectVariableInt(sd, 126, 4)                   # sin cortar el muro
-            vs.SetObjectVariableBoolean(sd, 129, True)
-        vs.AddSymToWall(w, t0, 0, False, False, nom)
-        vs.ResetObject(w)
-        self.cuenta["apoyos"] = self.cuenta.get("apoyos", 0) + 1
 
     def abertura(self, w, ab, desfase=0.0):
         tipo = ab.get("tipo", "puerta")
