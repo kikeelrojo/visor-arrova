@@ -26,3 +26,9 @@ polygon-clipping/dist/polygon-clipping.umd.js:
       and limitations under the License.
       ***************************************************************************** *)
 */
+
+// con coordenadas casi coincidentes la librería a veces lanza un error: se repite con los puntos redondeados (centésima, media décima, dos décimas de mm)
+(() => { const P = window.PC; if (!P || P._firme) return; const Q = {_firme: true};
+  const red = (g, d) => typeof g === "number" ? Math.round(g * d) / d : Array.isArray(g) ? g.map(x => red(x, d)) : g;
+  for (const k of Object.keys(P)) Q[k] = typeof P[k] !== "function" ? P[k] : (...a) => { try { return P[k](...a); } catch (e) { for (const d of [100, 20, 5]) try { return P[k](...a.map(x => red(x, d))); } catch (x) { /* más grueso */ } throw e; } };
+  window.PC = Q; })();

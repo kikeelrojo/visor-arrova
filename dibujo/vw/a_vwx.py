@@ -231,8 +231,10 @@ class Conv:
         if o.get("pluma") is not None:
             vs.SetPenFore(h, _c16(o["pluma"]))
         r = o.get("relleno", "clase")
-        if r is None:
-            vs.SetFPat(h, 0)
+        if vs.GetTypeN(h) == 2:
+            pass                                                # una línea no tiene relleno
+        elif r is None or (o.get("t") == "polilinea" and not o.get("cerrada")) or (o.get("t") == "arco" and abs(float(o["barrido"])) < 359.999):
+            vs.SetFPat(h, 0)                                    # lo abierto no se rellena, aunque su clase lleve relleno (como en la app): taparía lo de debajo
         elif isinstance(r, dict) and r.get("trama"):
             if _trama(r["trama"], self.tramas.get(r["trama"])):
                 vs.SetVectorFill(h, r["trama"])
@@ -557,7 +559,8 @@ class Conv:
             return (p[0] + u[0] * t, p[1] + u[1] * t)
         val = [o for o in lista if self._eje(o)[0] >= 1]
         out = {}
-        self._a_tope = set()
+        self._siguen = set()                # extremos donde el muro sigue en otro tramo alineado (sin tapa: es el mismo muro)
+        self._a_tope = {}                   # (muro, extremo) → (muro al que llega, extremo de ese que tiene al lado)
         def sigue(x, k):                    # ¿sigue x en otro muro alineado por ese extremo? (la medianera que cambia de acabado)
             _, ux, _n = self._eje(x)
             for y in val:
@@ -571,7 +574,7 @@ class Conv:
             ext = {"a": A, "b": B}
             for k in ("a", "b"):
                 P = o[k]
-                # encuentro en T pegado al extremo de un tramo que sigue en otro: VW no une ahí; el muro llega a tope a la cara
+                # encuentro en T pegado al extremo de un tramo que sigue en otro: VW no une ahí si no se alarga antes el tramo (lo hace muros())
                 for x in val:
                     if x is o:
                         continue
@@ -584,15 +587,15 @@ class Conv:
                     ex = float(x.get("e") or 300) + float(o.get("e") or 300)
                     if not (2 < t < Lx - 2 and xR - 2 <= s <= xL + 2 and ((t < ex and sigue(x, "a")) or (Lx - t < ex and sigue(x, "b")))):
                         continue
-                    Q = ext["b" if k == "a" else "a"]
-                    sq = (Q[0] - x["a"][0]) * nx[0] + (Q[1] - x["a"][1]) * nx[1]
-                    c = xL if sq > (xL + xR) / 2.0 else xR
-                    X = cruce(ext[k], u, (x["a"][0] + nx[0] * c, x["a"][1] + nx[1] * c), ux)
+                    X = cruce(ext[k], u, eje_c(x)[0], ux)
                     if X:
                         ext[k] = X
-                        self._a_tope.add((id(o), k))
+                        self._a_tope[(id(o), k)] = (id(x), "a" if t < ex and sigue(x, "a") else "b")
                     break
                 if (id(o), k) in self._a_tope:
+                    continue
+                if sigue(o, k):                                    # cambio de tramo de una medianera: se queda donde está
+                    self._siguen.add((id(o), k))
                     continue
                 for x in val:
                     if x is o:
@@ -676,6 +679,8 @@ class Conv:
                     hx = vs.LNewObj()
                     self._atributos(hx, o)
                     _ifc(hx, "IfcWall", o.get("nombre"))
+                    if o.get("comp") or o.get("recrecido"):
+                        vs.SetObjectVariableBoolean(hx, 752, False)      # a detalle bajo lo sustituye la masa única (ver masa_simple)
                     self.cuenta["recrecidos"] = self.cuenta.get("recrecidos", 0) + 1
                 except Exception as ex:
                     _aviso("muro %s: no se pudo hacer su recrecido (%s)" % (o.get("id"), ex))
@@ -683,11 +688,12 @@ class Conv:
             self.cuenta["muros"] = self.cuenta.get("muros", 0) + 1
         # uniones: L (extremos que coinciden) y T (extremo sobre el otro muro)
         hechas = set()
+        self._apoyos = []
         for i, (o, w, A, B) in enumerate(hechos):
             for ext, P, Pc in (("a", o["a"], A), ("b", o["b"], B)):
-                if (id(o), ext) in self._a_tope:
-                    continue
                 L, u, n = self._eje(o)
+                if (id(o), ext) in self._a_tope:
+                    continue                                    # al final
                 for j, (x, wx, Ax, Bx) in enumerate(hechos):
                     if i == j:
                         continue
@@ -706,12 +712,197 @@ class Conv:
                         hechas.add((i, j, "T"))
                         mx = (xL + xR) / 2.0
                         Qp = (x["a"][0] + ux[0] * t + nx[0] * mx, x["a"][1] + ux[1] * t + nx[1] * mx)
-                        if not vs.JoinWalls(w, wx, Pc, Qp, 1, False, False):
+                        if self._une_t(w, wx, Pc, Qp, A if ext == "b" else B):
+                            self._apoyos.append((w, ext, wx))
+                        else:
                             _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
+        # encuentros pegados al extremo de un tramo: el tramo se alarga lo justo para que VW acepte la unión en T y vuelve a su medida
+        for o, w, A, B in hechos:
+            for ext, Pc in (("a", A), ("b", B)):
+                if (id(o), ext) not in self._a_tope:
+                    continue
+                idx, kx = self._a_tope[(id(o), ext)]
+                x, wx, Ax, Bx = next(h for h in hechos if id(h[0]) == idx)
+                _, ux, _n = self._eje(x)
+                pon = vs.SetSegPt1 if kx == "a" else vs.SetSegPt2
+                real = (vs.GetSegPt1 if kx == "a" else vs.GetSegPt2)(wx)
+                sg = -1.0 if kx == "a" else 1.0
+                pon(wx, (real[0] + sg * ux[0] * 1000.0, real[1] + sg * ux[1] * 1000.0))
+                vs.ResetObject(wx)
+                bien = self._une_t(w, wx, Pc, Pc, A if ext == "b" else B)
+                pon(wx, real)
+                vs.ResetObject(wx)
+                if bien:
+                    self._apoyos.append((w, ext, wx))
+                else:
+                    _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
         for o, w, A, B in hechos:
             for ab in o.get("aberturas") or []:
                 self.abertura(w, ab, desfase.get(id(o), 0.0))
             vs.ResetObject(w)
+        # donde el muro sigue en otro tramo no lleva tapa: si no, una raya cruzaría la medianera en cada cambio de acabado
+        for o, w, A, B in hechos:
+            ta, tb = (id(o), "a") not in self._siguen, (id(o), "b") not in self._siguen
+            if not (ta and tb):
+                hay = vs.GetWallCaps(w)                            # (inicio, final, redondas): el otro extremo se queda como esté
+                vs.SetWallCaps(w, bool(hay[0]) and ta, bool(hay[1]) and tb, False)
+                vs.ResetObject(w)
+        # el que llega, por encima del muro en que apoya: si no, el relleno de este taparía la línea del apoyo
+        sobre, asa = {}, {}
+        for w, ext, wx in self._apoyos:
+            asa[id(w)] = w
+            sobre.setdefault(id(w), []).append(id(wx))
+
+        def nivel(k, visto=()):
+            return 0 if k not in sobre or k in visto else 1 + max(nivel(x, visto + (k,)) for x in sobre[k])
+        for k in sorted(sobre, key=nivel):
+            vs.HMoveForward(asa[k], True)
+        for w, ext, wx in self._apoyos:
+            try:
+                self.apoyo(w, ext, wx)
+            except Exception as ex:
+                _aviso("apoyo de un tabique sin dibujar: %s" % ex)
+        try:
+            self.masa_simple([h[0] for h in hechos])
+        except Exception as ex:
+            _aviso("trasdosados a 1:100 sin fundir con su muro: %s" % ex)
+
+    def masa_simple(self, lista):
+        """A 1:100 (detalle bajo) lo pegado a un muro, trasdosados con su cámara, cuñas y machones, es una sola masa con él, como en la
+        app: relleno blanco sin línea y solo el perímetro que da fuera. Son objetos que no se ven a detalle medio ni alto."""
+        piezas = [(o, [(float(p[0]), float(p[1])) for p in q]) for o in lista for q in (o.get("recrecido") or []) + (o.get("camaras") or []) if len(q) > 2]
+        if not piezas:
+            return
+        def dentro(p, v):
+            d = False
+            for i in range(len(v)):
+                (x1, y1), (x2, y2) = v[i - 1], v[i]
+                if (y1 > p[1]) != (y2 > p[1]) and p[0] < (x2 - x1) * (p[1] - y1) / (y2 - y1) + x1:
+                    d = not d
+            return d
+        masas = [v for _, v in piezas]
+        for o in lista:
+            L, u, n = self._eje(o)
+            c1, c2 = self._caras(o)
+            q = lambda e, c, o=o, n=n: (o[e][0] + n[0] * c, o[e][1] + n[1] * c)
+            masas.append([q("a", c1), q("b", c1), q("b", c2), q("a", c2)])
+        cajas = [(min(p[0] for p in v), min(p[1] for p in v), max(p[0] for p in v), max(p[1] for p in v)) for v in masas]
+        en = lambda p: any(c[0] < p[0] < c[2] and c[1] < p[1] < c[3] and dentro(p, v) for v, c in zip(masas, cajas))
+        G, S = 20.0, 14.0                                          # rendija que se cierra y solape sobre la línea del muro (mm)
+        rellenos, lineas = [], []
+        for o, v in piezas:
+            A = sum(v[i - 1][0] * v[i][1] - v[i][0] * v[i - 1][1] for i in range(len(v)))
+            sg = 1.0 if A > 0 else -1.0
+            rellenos.append((o, v))
+            for i in range(len(v)):
+                a, b = v[i - 1], v[i]
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                if L < 1:
+                    continue
+                u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+                n = (u[1] * sg, -u[0] * sg)
+                P = lambda t, d, a=a, u=u, n=n: (a[0] + u[0] * t + n[0] * d, a[1] + u[1] * t + n[1] * d)
+                N = max(1, int(math.ceil(L / 20.0)))
+                pega = [any(en(P((k + 0.5) * L / N, d)) for d in (1.0, 5.0, 10.0, 15.0, G)) for k in range(N)]
+                k = 0
+                while k < N:
+                    j = k
+                    while j < N and pega[j] == pega[k]:
+                        j += 1
+                    t0, t1 = k * L / N, j * L / N
+                    if pega[k]:
+                        rellenos.append((o, [P(t0, -S), P(t1, -S), P(t1, S), P(t0, S)]))
+                    else:
+                        lineas.append((o, P(t0, 0), P(t1, 0)))
+                    k = j
+        def solo_bajo(h):
+            vs.SetObjectVariableBoolean(h, 752, True)
+            vs.SetObjectVariableBoolean(h, 751, False)
+            vs.SetObjectVariableBoolean(h, 750, False)
+        for o, v in rellenos:
+            vs.ClosePoly()
+            vs.Poly(*v)
+            h = vs.LNewObj()
+            self._atributos(h, o)
+            vs.SetFPat(h, 1)
+            vs.SetFillBack(h, (65535, 65535, 65535))
+            vs.SetFillFore(h, (65535, 65535, 65535))
+            vs.SetLSN(h, 0)
+            solo_bajo(h)
+        for o, p, q in lineas:
+            vs.MoveTo(p)
+            vs.LineTo(q)
+            h = vs.LNewObj()
+            self._atributos(h, o)
+            solo_bajo(h)
+
+    @staticmethod
+    def _une_t(w, wx, P, Q, lejos):
+        """Unión en T. Si VW no la acepta con el punto en el eje, se señala el tabique algo más adentro."""
+        d = math.hypot(lejos[0] - P[0], lejos[1] - P[1]) or 1.0
+        for m in (0.0, 0.1 * d, 0.3 * d):
+            p = (P[0] + (lejos[0] - P[0]) * m / d, P[1] + (lejos[1] - P[1]) * m / d)
+            if vs.JoinWalls(w, wx, p, Q, 1, False, False):
+                return True
+        return False
+
+    @staticmethod
+    def _hoja(w):
+        """Caras de la hoja (el componente núcleo) de un muro de VW, medidas desde su eje hacia la izquierda. None si no tiene."""
+        v = lambda r: r[1] if isinstance(r, tuple) else r
+        k, num = vs.GetCoreWallComponent(w), v(vs.GetNumberOfComponents(w))
+        if not k or not num or num < 2:
+            return None
+        e = [float(v(vs.GetComponentWidth(w, i))) for i in range(1, num + 1)]
+        c1 = sum(e) / 2.0 - sum(e[:k - 1])
+        return c1, c1 - e[k - 1]
+
+    def apoyo(self, w, ext, wx):
+        """La línea del apoyo del tabique en la hoja del muro al que llega. Vectorworks funde las dos hojas y no la dibuja, así que va
+        como símbolo dentro del tabique (sin cortarlo; se mueve con él), visible solo a detalle medio y alto: a 1:50 sale y a 1:100 no."""
+        H, Hx = self._hoja(w), self._hoja(wx)
+        if not H or not Hx:
+            return
+        def eje(h):
+            a, b = vs.GetSegPt1(h), vs.GetSegPt2(h)
+            L = math.hypot(b[0] - a[0], b[1] - a[1])
+            u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+            return a, b, L, u, (-u[1], u[0])
+        a, b, L, u, n = eje(w)
+        ax, bx, Lx, ux, nx = eje(wx)
+        lejos = b if ext == "a" else a
+        lado = (lejos[0] - ax[0]) * nx[0] + (lejos[1] - ax[1]) * nx[1]
+        c = Hx[0] if lado > 0 else Hx[1]                          # la cara de la hoja del muro que mira al tabique
+        den = u[0] * nx[0] + u[1] * nx[1]
+        if abs(den) < 0.2:
+            return
+        def t(y):                                                 # dónde corta esa cara la línea del tabique que va a «y» de su eje
+            return (c - ((a[0] + n[0] * y - ax[0]) * nx[0] + (a[1] + n[1] * y - ax[1]) * nx[1])) / den
+        t0 = t(0.0)
+        p, q = (t(H[0]) - t0, H[0]), (t(H[1]) - t0, H[1])
+        if not 0 <= t0 <= L:
+            return
+        nom = "Apoyo %.1f/%.1f/%.1f/%.1f" % (p[0], p[1], q[0], q[1])
+        nom = nom.replace("-0.0", "0.0")
+        if not vs.GetObject(nom):
+            vs.BeginSym(nom)
+            vs.MoveTo(p)
+            vs.LineTo(q)
+            vs.EndSym()
+            sd = vs.GetObject(nom)
+            l = vs.FInSymDef(sd)
+            if vs.GetObject("l-0.05"):
+                vs.SetClass(l, "l-0.05")
+            vs.SetLW(l, 2)
+            vs.SetLSN(l, 2)
+            vs.SetPenFore(l, (0, 0, 0))
+            vs.SetObjectVariableBoolean(l, 752, False)            # a detalle bajo no se ve
+            vs.SetObjectVariableInt(sd, 125, 0)                   # en el eje del muro
+            vs.SetObjectVariableInt(sd, 126, 4)                   # sin cortar el muro
+            vs.SetObjectVariableBoolean(sd, 129, True)
+        vs.AddSymToWall(w, t0, 0, False, False, nom)
+        vs.ResetObject(w)
+        self.cuenta["apoyos"] = self.cuenta.get("apoyos", 0) + 1
 
     def abertura(self, w, ab, desfase=0.0):
         tipo = ab.get("tipo", "puerta")

@@ -83,6 +83,11 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - Web → .vwx: `a_vwx.py` abre la plantilla, crea capas/clases que falten (con los atributos de aquí), dibuja, crea hojas y
   viewports (duplicando el viewport modelo de la plantilla que toca por escala: `_vp_modelo_bajo` ≥ 1:75, `_vp_modelo` los demás;
   el nivel de detalle no se puede cambiar por script), pone las anotaciones y guarda.
+- Los muros se ven en Vectorworks como en la app. A detalle bajo (1:100), una sola masa: los trasdosados y sus cámaras se tapan con un
+  relleno blanco y solo queda el perímetro (objetos que solo se ven a detalle bajo). A detalle medio (1:50), la hoja del que llega en
+  T atraviesa el acabado y la línea del apoyo es un símbolo «Apoyo …» insertado en ese muro, invisible a detalle bajo. Donde una
+  medianera cambia de acabado, los tramos se tocan sin tapas.
+- Lo abierto (polilíneas, arcos) va sin relleno aunque su clase lo lleve, como en la app: si no, taparía lo de debajo.
 - Comprobación: el puente exporta el PDF de cada hoja desde VW y se compara con el PDF de la web (grosores, guiones, tramas).
 
 ## Propiedades avanzadas del viewport (Advanced Properties)
@@ -174,6 +179,8 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
     medianera a patio (por tramos), fachada con las dos caras al exterior.
   · Lo pegado a una medianera es un trasdosado: hoja de Ytong de 70 con su acabado (`recrecido`) y cámara hueca (`camaras`). Contra
     otro muro de carga, solo si la hoja está dibujada (una cisterna empotrada).
+    Un «muro» de más de 330 con la fábrica dibujada a 205-217 de una cara y la hoja a 75-92 de la otra es eso mismo, no un muro macizo.
+  · Lo que queda entre dos acabados a 200 o a 300 uno de otro es la hoja del muro, se dibujen como se dibujen sus juntas.
   · Al cerrar huecos, un extremo solo corre por su propia dirección: nunca se tuerce una línea.
 - `muro.camaras: [[x, y]…]`: cámaras de los trasdosados del muro (anillos en mm). No se miden como masa ni se traman; en
   «sencillo» no se dibujan. En el IFC quedan huecas y en Vectorworks solo sale la hoja.
