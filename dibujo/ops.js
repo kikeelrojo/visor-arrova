@@ -266,7 +266,15 @@ const Ops = (() => {
             const P = w[ext], f = finCaras(w, ext, muros), [oL, oR] = carasMuro(w), {n} = ejeMuro(w);
             const libre = dist(f.L, masN(P, n, oL)) < 0.01 && dist(f.R, masN(P, n, oR)) < 0.01;
             if (!libre) continue;
-            for (const x of muros) { if (x === w) continue; const r = rectMuro(x); let d = Infinity; for (let i = 0; i < 4; i++) d = Math.min(d, distSeg(P, r[i], r[(i + 1) % 4])); if (dentro(P, r)) d = 0; const enUnion = dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO; if (!enUnion && d > 0.5 && d < 150) { pon("aviso", "muro-no-llega", "Wall end " + Math.round(d) + " mm from another wall: join them", {capa: c.id, ids: [w.id, x.id], p: P}); break; } }
+            // (si ya toca a otro muro, está unido; y dos muros paralelos, como las hojas de un tabique doble, no tienen por qué tocarse)
+            let mal = null;
+            for (const x of muros) {
+              if (x === w) continue; if (dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO) { mal = null; break; }
+              const r = rectMuro(x); let d = Infinity; for (let i = 0; i < 4; i++) d = Math.min(d, distSeg(P, r[i], r[(i + 1) % 4]));
+              if (d <= 0.5 || dentro(P, r)) { mal = null; break; }
+              const e = ejeMuro(x).u, f = ejeMuro(w).u; if (d < 150 && !mal && Math.abs(e[0] * f[1] - e[1] * f[0]) > 0.02) mal = {d, x};
+            }
+            if (mal) pon("aviso", "muro-no-llega", "Wall end " + Math.round(mal.d) + " mm from another wall: join them", {capa: c.id, ids: [w.id, mal.x.id], p: P});
           }
           const L = ejeMuro(w).L, abs = (w.aberturas || []).slice().sort((a, b) => a.pos - b.pos);
           abs.forEach((ab, i) => {
