@@ -69,76 +69,111 @@ function listaEdit() { return pilaGrupo.length ? pilaGrupo[pilaGrupo.length - 1]
 /* ---- deshacer */
 let hist = [], fut = [];
 const sinImg = (k, v) => k === "imagenes" ? undefined : v;
-function marca() { hist.push(JSON.stringify({D, ids: [...selec].map(o => o.id)}, sinImg)); if (hist.length > 150) hist.shift(); fut = []; }
-function restaura(s) { const j = JSON.parse(s); j.D.imagenes = D.imagenes; D = j.D; pilaGrupo = []; repara(); selec.clear(); const todos = []; recorreTodo(o => todos.push(o)); for (const o of todos) if (j.ids.includes(o.id)) selec.add(o); }
-function deshacer() { if (!hist.length) return; fut.push(JSON.stringify({D, ids: [...selec].map(o => o.id)}, sinImg)); restaura(hist.pop()); cambiado(); }
-function rehacer() { if (!fut.length) return; hist.push(JSON.stringify({D, ids: [...selec].map(o => o.id)}, sinImg)); restaura(fut.pop()); cambiado(); }
+// cada foto recuerda cuántas entradas de otros había: al deshacer se vuelven a poner encima, para no borrar lo de los demás
+let entradas = [], marcado = false;
+function entrante(antes, despues) { if (hist.length || fut.length) entradas.push([antes, despues]); }
+const foto = () => JSON.stringify({D, ids: [...selec].map(o => o.id), n: entradas.length}, sinImg);
+function marca() { hist.push(foto()); if (hist.length > 150) hist.shift(); fut = []; marcado = true; }
+function restaura(s) { const j = JSON.parse(s); for (let k = j.n || 0; k < entradas.length; k++) j.D = Mezcla.doc(entradas[k][0], j.D, entradas[k][1]).doc; j.D.imagenes = D.imagenes; D = j.D; pilaGrupo = []; repara(); selec.clear(); const todos = []; recorreTodo(o => todos.push(o)); for (const o of todos) if (j.ids.includes(o.id)) selec.add(o); }
+function deshacer() { if (!hist.length) return; fut.push(foto()); restaura(hist.pop()); cambiado(); }
+function rehacer() { if (!fut.length) return; hist.push(foto()); restaura(fut.pop()); cambiado(); }
 function repara() { if (anot) { const h = D.hojas.find(x => x.id === anot.hoja.id); const v = h && (h.viewports || []).find(x => x.id === anot.vp.id); anot = v ? {hoja: h, vp: v} : null; } }
 function recorreTodo(f) { const r = l => { for (const o of l || []) { f(o); if (o.t === "grupo") r(o.objetos); } }; for (const c of D.capas) r(c.objetos); for (const h of D.hojas) { r(h.objetos); for (const v of h.viewports || []) r(v.anotaciones); } }
-function cambiado() { sucio = true; pintaEstado(); programaGuardar(); pintaPaletas(); pedir(); BIM.programaChecks(); }
+// cambia el documento por otro (mezclado) sin perder la selección, el grupo en edición ni la vista
+function ponDoc(doc) {
+  const ids = new Set([...selec].map(o => o.id)), grupos = pilaGrupo.map(g => g.id); D = doc; repara(); selec.clear(); const m = new Map();
+  recorreTodo(o => { if (ids.has(o.id)) selec.add(o); if (o.t === "grupo") m.set(o.id, o); }); for (const h of D.hojas) for (const v of h.viewports || []) if (ids.has(v.id)) selec.add(v);
+  pilaGrupo = grupos.map(i => m.get(i)).filter(Boolean); if (pilaGrupo.length < grupos.length) pilaGrupo = [];
+  if (vista.tipo === "hoja" && !D.hojas.some(h => h.id === vista.id)) vista = {tipo: "capa", capa: vista.capa};
+  if (!D.capas.some(c => c.id === vista.capa)) vista.capa = (D.capas[0] || {}).id;
+  if (document.activeElement !== $("nombre")) $("nombre").value = D.nombre || "";
+  pintaTodo(); BIM.programaChecks();
+}
+function cambiado() { const m = marcado; marcado = false; Proy.alCambiar(m); sucio = true; pintaEstado(); programaGuardar(); pintaPaletas(); pedir(); BIM.programaChecks(); }
 
 /* ---- guardar (Supabase, con control de versión) */
 let tGuardar = null, guardando = false;
 function programaGuardar() { clearTimeout(tGuardar); ls("dib.local", {id: docId, ver: docVer, doc: D}); tGuardar = setTimeout(guardar, 1500); }
-async function guardar(comoNuevo) {
-  if (guardando) { programaGuardar(); return; }
-  guardando = true; pintaEstado("Saving…");
+let sync = null, usuarioYo = null, enCurso = null;       // sync: lo último que tienen igual el servidor y este dispositivo
+const docLimpio = () => JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v));
+function guardar(comoNuevo) {
+  if (enCurso) return enCurso.then(() => sucio || comoNuevo ? guardar(comoNuevo) : undefined);
+  return enCurso = guardar_(comoNuevo).finally(() => { enCurso = null; });
+}
+async function guardar_(comoNuevo) {
+  guardando = true; pintaEstado("Saving…"); let mal = false;
   try {
     D.nombre = $("nombre").value.trim() || "Untitled";
-    congelaTablas();
-    const limpio = JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v));
-    let r = await Cuenta.rpc("dib_guardar", {p_id: comoNuevo ? null : docId, p_nombre: D.nombre, p_doc: limpio, p_version: comoNuevo ? 0 : docVer});
-    // conflicto con cambios de Claude: se aplican sus operaciones encima de lo tuyo y se vuelve a guardar
-    if (r.conflicto && !comoNuevo && await BIM.fusiona(r.version)) { const l2 = JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v)); r = await Cuenta.rpc("dib_guardar", {p_id: docId, p_nombre: D.nombre, p_doc: l2, p_version: docVer}); }
-    if (r.conflicto) {
-      toast("The drawing changed elsewhere (Claude?): yours is saved as a copy", 4000);
-      const c = await Cuenta.rpc("dib_guardar", {p_id: null, p_nombre: D.nombre + " (copia)", p_doc: limpio, p_version: 0});
-      docId = c.id; docVer = c.version; D.nombre += " (copia)"; $("nombre").value = D.nombre;
-    } else { docId = r.id; docVer = r.version; }
-    sucio = false; ls("dib.ultimo", docId); history.replaceState(null, "", "?d=" + docId);
-  } catch (e) { toast("Could not save: " + e.message + ". Kept on this device."); }
-  guardando = false; pintaEstado();
+    congelaTablas(); sucio = false;
+    if (Proy.activo() && !comoNuevo) await Proy.guardar();
+    else {
+      let doc = docLimpio(), r = await Cuenta.rpc("dib_guardar", {p_id: comoNuevo ? null : docId, p_nombre: D.nombre, p_doc: doc, p_version: comoNuevo ? 0 : docVer});
+      // otro dispositivo, otra persona o Claude ha guardado antes: se juntan los cambios, objeto a objeto, y se vuelve a guardar
+      for (let n = 0; r.conflicto && n < 5; n++) { if (!await junta()) throw new Error("the drawing is no longer available"); if (Proy.activo()) { guardando = false; return; } doc = docLimpio(); r = await Cuenta.rpc("dib_guardar", {p_id: docId, p_nombre: D.nombre, p_doc: doc, p_version: docVer}); }
+      if (r.conflicto) throw new Error("it keeps changing elsewhere");
+      if (comoNuevo) Proy.salir();
+      docId = r.id; docVer = r.version; sync = doc;
+    }
+    ls("dib.ultimo", docId); history.replaceState(null, "", "?d=" + docId);
+  } catch (e) { mal = true; sucio = true; toast("Could not save: " + e.message + ". Kept on this device."); clearTimeout(tGuardar); tGuardar = setTimeout(guardar, 10000); }
+  guardando = false; pintaEstado(); Proy.pinta(); if (sucio && !mal) programaGuardar();
 }
-function pintaEstado(t) { $("estado").textContent = t || (sucio ? "Not saved" : (docId ? "Saved · v" + docVer : "")); }
-// cada 5 s: ¿ha cambiado el dibujo (Claude u otro dispositivo)? Si hay cambios tuyos sin guardar, los de Claude se aplican encima
+const guardarDibujo = () => { clearTimeout(tGuardar); return guardar(); };
+const abrirDibujo = (id, vistaIgual) => abrir(id, vistaIgual);
+// trae lo último del servidor y lo mezcla con lo mío
+async function junta() {
+  const r = await Cuenta.rpc("dib_abrir", {p_id: docId}); if (!r) return false;
+  if (r.compartido) {                                       // alguien lo ha compartido: mis cambios sin guardar pasan a mi archivo de trabajo
+    const mio = docLimpio(), b = sync || mio; await abrir(docId, true); toast("«" + r.nombre + "» is now a shared project", 5000);
+    if (!Mezcla.igual(b, mio)) { const x = Mezcla.doc(b, mio, docLimpio()); marca(); ponDoc(x.doc); cambiado(); } return true;
+  }
+  const x = Mezcla.doc(sync || r.doc, docLimpio(), r.doc); entrante(sync || r.doc, r.doc); docVer = r.version; sync = r.doc; ponDoc(x.doc); estadoVwx = r;
+  if (x.choques.length) toast(x.choques.length + " objects were changed in both places: yours stays", 5000);
+  return true;
+}
+function pintaEstado(t) { $("estado").textContent = t || (Proy.activo() ? Proy.texto() : sucio ? "Not saved" : (docId ? "Saved · v" + docVer : "")); }
+// cada 5 s: ¿ha cambiado el dibujo (Claude, otra persona u otro dispositivo)?
 async function vigila() {
-  if (!docId || guardando || document.hidden || arrastre || pts.length || textoEd) return;
+  if (!docId || guardando || document.hidden || arrastre || pts.length || cadena || textoEd || document.querySelector(".modal")) return;
   try {
+    if (Proy.activo()) { await Proy.vigila(); return; }
     const e = await Cuenta.rpc("dib_estado", {p_id: docId}); if (!e) return;
     estadoVwx = Object.assign(estadoVwx || {}, e);
-    if (!(e.version > docVer)) return;
-    if (sucio) { if (await BIM.fusiona(e.version)) programaGuardar(); return; }
-    const r = await Cuenta.rpc("dib_abrir", {p_id: docId});
-    if (r && r.version > docVer && !sucio) { const ids = [...selec].map(o => o.id); D = r.doc; docVer = r.version; repara(); pilaGrupo = []; selec.clear(); recorreTodo(o => { if (ids.includes(o.id)) selec.add(o); }); pintaTodo(); pintaEstado(); BIM.programaChecks(); toast("Drawing updated (v" + docVer + ")"); estadoVwx = r; }
+    if (guardando || !(e.version > docVer || e.compartido)) return;
+    await junta(); if (!sucio) { pintaEstado(); toast("Drawing updated (v" + docVer + ")"); }
   } catch (e) { /* */ }
 }
-setInterval(vigila, 5000);
-async function abrir(id) {
-  const r = await Cuenta.rpc("dib_abrir", {p_id: id});
+setInterval(vigila, 5000); document.addEventListener("visibilitychange", () => { if (!document.hidden) vigila(); });
+async function abrir(id, vistaIgual) {
+  let r = await Cuenta.rpc("dib_abrir", {p_id: id}), doc = r && r.doc, falta = false;
   if (!r) { toast("Drawing not found"); return false; }
-  D = r.doc; docId = r.id; docVer = r.version; sucio = false; hist = []; fut = []; selec.clear(); anot = null; pilaGrupo = []; estadoVwx = r;
-  $("nombre").value = D.nombre || r.nombre; vista = {tipo: "capa", capa: (D.capas[0] || {}).id};
+  if (r.compartido) { const w = await Proy.abrir(id); if (!w) { toast("Drawing not found"); return false; } doc = w.doc; falta = w.nuevo; } else { Proy.salir(); sync = r.doc; doc = JSON.parse(JSON.stringify(r.doc)); }
+  D = doc; docId = r.id; docVer = r.version; sucio = false; hist = []; fut = []; entradas = []; marcado = false; selec.clear(); anot = null; pilaGrupo = []; estadoVwx = r;
+  for (const c of D.capas) if (c.vis === true) c.vis = 0; else if (c.vis === false) c.vis = 2;
+  $("nombre").value = D.nombre || r.nombre; if (!vistaIgual || !(vista.tipo === "hoja" ? D.hojas : D.capas).some(x => x.id === (vista.tipo === "hoja" ? vista.id : vista.capa))) vista = {tipo: "capa", capa: (D.capas[0] || {}).id};
   ls("dib.ultimo", docId); history.replaceState(null, "", "?d=" + docId);
-  pintaTodo(); encuadrar(); pintaEstado(); BIM.programaChecks(); return true;
+  pintaTodo(); if (!vistaIgual) encuadrar(); pintaEstado(); BIM.programaChecks(); if (falta) { sucio = true; programaGuardar(); } return true;
 }
 async function dlgAbrir() {
   let lista = []; try { lista = await Cuenta.rpc("dib_lista"); } catch (e) { toast(e.message); }
-  const html = lista.map(d => '<div class="doc" data-id="' + d.id + '"><span>' + esc(d.nombre) + '</span><small>v' + d.version + ' · ' + new Date(d.actualizado).toLocaleString("es-ES", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) + '</small></div>').join("") || "<p>No drawings yet.</p>";
+  const html = lista.map(d => '<div class="doc" data-id="' + d.id + '"><span>' + esc(d.nombre) + (d.compartido ? '<small class="madre">Project' + ((d.trabajos || []).length ? ' · ' + (d.trabajos || []).map(t => esc(t.mio ? "you" : t.quien)).join(", ") : "") + '</small>' : '') + '</span><small>v' + d.version + ' · ' + new Date(d.actualizado).toLocaleString("es-ES", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}) + '</small></div>').join("") || "<p>No drawings yet.</p>";
   const p = dialogo("Open", html, [["Close", null]], m => m.querySelectorAll(".doc").forEach(el => el.onclick = async () => { m.remove(); await abrir(el.dataset.id); }));
   await p;
 }
 async function dlgNuevo() {
   if (sucio) await guardar();
   const r = await dialogo("New Drawing", '<input name="n" placeholder="Name">', [["Cancel", null], ["Create", 1]]); if (!r) return;
-  D = docNuevo(r.f.n || "Untitled"); docId = null; docVer = 0; hist = []; fut = []; anot = null; pilaGrupo = []; selec.clear();
+  Proy.salir(); sync = null; entradas = []; D = docNuevo(r.f.n || "Untitled"); docId = null; docVer = 0; hist = []; fut = []; anot = null; pilaGrupo = []; selec.clear();
   $("nombre").value = D.nombre; vista = {tipo: "capa", capa: D.capas[0].id}; pintaTodo(); encuadrar(); cambiado();
 }
 async function dlgGuardarComo() { const r = await dialogo("Save As", '<input name="n" value="' + esc(D.nombre + " copia") + '">', [["Cancel", null], ["Save", 1]]); if (!r) return; $("nombre").value = r.f.n; D.nombre = r.f.n; await guardar(true); toast("Saved as «" + D.nombre + "»"); }
 let estadoVwx = null;
 async function aVectorworks() {
   if (sucio || !docId) await guardar(); if (!docId) return;
+  if (Proy.activo() && !await Proy.antesDeVwx()) return;
+  const ver = Proy.activo() ? Proy.version : docVer;
   await Cuenta.rpc("dib_pedir_vwx", {p_id: docId});
-  toast("Sent to Vectorworks on the Mac: «" + D.nombre + " v" + docVer + ".vwx»" + (D.capas.some(c => c.objetos.some(o => o.t === "muro" && !o.estudio)) ? " and its .ifc" : "") + " in Claude › Vworks › dibujo › salida (if the Mac is asleep, when it wakes)", 5000);
+  toast("Sent to Vectorworks on the Mac: «" + D.nombre + " v" + ver + ".vwx»" + (D.capas.some(c => c.objetos.some(o => o.t === "muro" && !o.estudio)) ? " and its .ifc" : "") + " in Claude › Vworks › dibujo › salida (if the Mac is asleep, when it wakes)", 5000);
 }
 function congelaTablas() {
   const r = (l, e) => { for (const o of l || []) { if (o.t === "grupo") r(o.objetos, e); if (o.t === "tabla") o.objetos = expandeTabla(o, e); } };
@@ -233,11 +268,11 @@ window.historial = async function () {
   let l = []; try { l = await Cuenta.rpc("dib_versiones", {p_id: docId}); } catch (e) { toast(e.message); return; }
   if (!l.length) { toast("No earlier versions yet"); return; }
   const f = d => new Date(d).toLocaleString("es-ES", {day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit"});
-  const html = '<div class="versiones"><div class="ver act"><b>v' + docVer + ' · current</b></div>' + l.map((v, i) => '<label class="ver"><input type="radio" name="v_' + i + '"' + (i === 0 ? " checked" : "") + '> v' + v.version + ' · ' + f(v.guardado) + ' · ' + esc(v.autor || "") + (v.es_claude ? ' <span class="claude">Claude</span>' : "") + '</label>').join("") + '</div>';
+  const html = '<div class="versiones"><div class="ver act"><b>v' + (Proy.activo() ? Proy.version : docVer) + ' · current</b></div>' + l.map((v, i) => '<label class="ver"><input type="radio" name="v_' + i + '"' + (i === 0 ? " checked" : "") + '> v' + v.version + ' · ' + f(v.guardado) + ' · ' + esc(v.autor || "") + (v.es_claude ? ' <span class="claude">Claude</span>' : "") + '</label>').join("") + '</div>';
   const r = await dialogo("Version History · " + esc(D.nombre), html, [["Close", null], ["Open as Copy", "copia"], ["Restore", 1]], m => { const rs = [...m.querySelectorAll("input[type=radio]")]; rs.forEach(x => x.onchange = () => rs.forEach(y => y.checked = y === x)); });
   if (!r) return; const i = l.findIndex((_, k) => r.f["v_" + k]); if (i < 0) return;
   const v = await Cuenta.rpc("dib_version", {p_vid: l[i].id}); if (!v) return;
-  if (r.v === "copia") { D = v.doc; D.nombre = (v.nombre || D.nombre) + " (v" + v.version + ")"; $("nombre").value = D.nombre; docId = null; docVer = 0; hist = []; fut = []; selec.clear(); pintaTodo(); encuadrar(); await guardar(true); toast("Opened v" + v.version + " as a copy"); return; }
+  if (r.v === "copia") { D = v.doc; D.nombre = (v.nombre || D.nombre) + " (v" + v.version + ")"; $("nombre").value = D.nombre; Proy.salir(); sync = null; entradas = []; docId = null; docVer = 0; hist = []; fut = []; selec.clear(); pintaTodo(); encuadrar(); await guardar(true); toast("Opened v" + v.version + " as a copy"); return; }
   marca(); const imgs = D.imagenes; D = v.doc; if (!D.imagenes && imgs) D.imagenes = imgs; selec.clear(); pilaGrupo = []; anot = null; pintaTodo(); cambiado(); toast("Restored v" + v.version + " (the current one stays in the history)");
 };
 /* ---- importar un .vwx: lo abre el Vectorworks de Claude en el Mac (copia), lo pasa al formato de la app y aparece en Open… */
@@ -352,7 +387,7 @@ function tam() { const r = $("vista").getBoundingClientRect(); dpr = window.devi
 addEventListener("resize", tam);
 const aP = (x, y) => [W / 2 + (x - cx) * z, H / 2 - (y - cy) * z];
 const aM = (px, py) => [cx + (px - W / 2) / z, cy - (py - H / 2) / z];
-let pend = false; function pedir() { if (!pend) { pend = true; requestAnimationFrame(() => { pend = false; dibujar(); }); } }
+let pend = false; function pedir() { if (!pend) { pend = true; requestAnimationFrame(() => { pend = false; dibujar(); if (document.documentElement.classList.contains("tactil")) pintaAcciones(); }); } }
 const AZUL = [0, 64, 255], GRIS = [175, 175, 175];
 /* ---- Layer Options / Class Options (como en Vectorworks): papel de calco — se dibuja encima viendo lo de debajo */
 const OPCIONES = [["activa", "Active Only"], ["gris", "Gray Others"], ["grisIman", "Gray/Snap Others"], ["mostrar", "Show Others"], ["mostrarIman", "Show/Snap Others"], ["modificar", "Show/Snap/Modify Others"]];
@@ -570,7 +605,7 @@ function ponHerr(h) {
   if (h === "viewport" && vista.tipo !== "hoja") { toast("Viewports go on a sheet layer: pick one in «View» or create one in Navigation › Sheet Layers"); return; }
   if (h === "extrusion") { extruirSeleccion(); return; }
   herr = h; pts = []; tmp = null; cadena = null; arcoM = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; if ($("datos")) $("datos").hidden = true;
-  document.querySelectorAll("[data-h]").forEach(b => b.setAttribute("aria-pressed", b.dataset.h === h));
+  document.querySelectorAll("[data-h]").forEach(b => { b.setAttribute("aria-pressed", b.dataset.h === h); if (b.dataset.h === h && b.scrollIntoView) b.scrollIntoView({block: "nearest", inline: "nearest"}); });
   ponCursor(); pintaModo(); ayuda(); pedir();
 }
 /* cursor como en Vectorworks: flecha para seleccionar, mano para desplazar y una cruz pequeña y fina para dibujar con precisión */
@@ -1118,6 +1153,7 @@ cv.addEventListener("pointerdown", ev => {
   const antes = pts.length;
   if (Object.keys(datos.fijos).length && pts.length) { aplicaDatos(); return; }
   clic(p, ev); pedir();
+  if (tipoPuntero !== "mouse" && pts.length && herr !== "viewport") tmp = objTemporal(p);     // con el dedo no hay cursor: se ve lo ya puesto
   // si se arrastra y se suelta (lápiz o dedo), el punto de soltar es el siguiente: líneas, rectángulos, círculos… de un trazo
   trazo = pts.length > antes ? {id: ev.pointerId, p0: [ev.offsetX, ev.offsetY], movido: false} : null;
   pintaDatos(ev.offsetX, ev.offsetY);
@@ -1399,9 +1435,9 @@ function superficie(op) {
 
 /* ======================================================================== menús */
 const MENUS = {
-  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Export PDF…", () => exportarPdf(false)], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Download Backup (.json)", descargarJson], ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
+  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", () => guardar(), "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", () => exportarPdf(false)], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Download Backup (.json)", descargarJson], ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
-  vista: () => [["Zoom", null, "", false, [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Palettes", () => $("bPaletas").click()]],
+  vista: () => [["Zoom", null, "", false, [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
   modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⇧⌘M"], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], "-", ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], "-", ["Divide…", dividir], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
   modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
@@ -1410,7 +1446,14 @@ MENUS.aec = () => [["Wall", () => ponHerr("muro"), "W"], ["Door / Window / Openi
 MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Import DXF as Underlay…", BIM.importaDxf], ["Import PDF as Vectors…", BIM.importaPdfVector], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
 let menuAbierto = null;
 function cierraMenus() { $("desplegable").hidden = true; document.querySelectorAll(".menu.abierto").forEach(m => m.classList.remove("abierto")); menuAbierto = null; const s = document.querySelector(".desplegable.sub"); if (s) s.remove(); }
+function hojaMenu(items, atras) {
+  const el = $("desplegable"); el.hidden = false; el.style.left = el.style.top = "";
+  el.innerHTML = (atras.length ? '<div class="it volver"><span>‹ Back</span></div>' : "") + items.map((it, i) => it === "-" ? '<div class="sep"></div>' : '<div class="it' + (it[3] ? " off" : "") + '" data-i="' + i + '"><span>' + esc(it[0]) + '</span><small>' + (it[4] ? "›" : "") + '</small></div>').join("");
+  el.scrollTop = 0; if (atras.length) el.querySelector(".volver").onclick = ev => { ev.stopPropagation(); hojaMenu(atras[atras.length - 1], atras.slice(0, -1)); };
+  el.querySelectorAll("[data-i]").forEach(d => d.onclick = ev => { ev.stopPropagation(); const it = items[+d.dataset.i]; if (it[4]) { hojaMenu(typeof it[4] === "function" ? it[4]() : it[4], atras.concat([items])); return; } cierraMenus(); if (it[1]) it[1](); });
+}
 function abreLista(items, x, y, sub) {
+  if (document.documentElement.classList.contains("movil")) { hojaMenu(items, []); return; }
   let el = sub ? document.createElement("div") : $("desplegable");
   if (sub) { el.className = "desplegable sub"; document.body.appendChild(el); } el.hidden = false;
   el.innerHTML = items.map((it, i) => it === "-" ? '<div class="sep"></div>' : '<div class="it' + (it[3] ? " off" : "") + '" data-i="' + i + '"><span>' + esc(it[0]) + '</span><small>' + (it[4] ? "›" : esc(it[2] || "")) + '</small></div>').join("");
@@ -1427,7 +1470,7 @@ document.querySelectorAll(".menu").forEach(m => {
   m.onclick = ev => { ev.stopPropagation(); if (menuAbierto === m.dataset.m) cierraMenus(); else abre(); };
   m.onmouseenter = () => { if (menuAbierto && menuAbierto !== m.dataset.m) abre(); };
 });
-document.addEventListener("pointerdown", ev => { if (!ev.target.closest(".desplegable") && !ev.target.closest(".menu")) cierraMenus(); });
+document.addEventListener("pointerdown", ev => { if (!ev.target.closest(".desplegable") && !ev.target.closest(".menu") && !ev.target.closest("#bMenu")) cierraMenus(); });
 
 /* ---- teclado */
 addEventListener("keydown", ev => {
@@ -1448,6 +1491,7 @@ addEventListener("keydown", ev => {
   if ((ev.key === "Backspace" || ev.key === "Delete") && ev.target.id !== "num") { ev.preventDefault(); borrarSel(); }
   if (cmd) {
     const kc = (ev.code || "").replace("Key", "").toLowerCase();
+    if (ev.altKey && kc === "c" && Proy.activo()) { ev.preventDefault(); Proy.enviar(false); return; }
     if (ev.altKey && ["a", "s", "i"].includes(kc)) { ev.preventDefault(); booleana({a: "suma", s: "resta", i: "interseccion"}[kc]); return; }
     const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: () => guardar(), o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo, m: () => ev.shiftKey && dlgMover()};
     if (acc[k]) { ev.preventDefault(); acc[k](); }
@@ -1492,7 +1536,36 @@ $("bOrto").onclick = () => { orto = !orto; $("bOrto").dataset.fijo = orto ? "1" 
 setTimeout(pintaSnaps, 0);
 $("bDeshacer").onclick = deshacer; $("bRehacer").onclick = rehacer;
 $("bSalirGrupo").onclick = salirGrupo; $("bSalirAnot").onclick = salirAnot;
-$("bPaletas").onclick = () => { const c = $("cuerpo"); if (innerWidth <= 820) c.classList.toggle("conpal"); else c.classList.toggle("sinpal"); setTimeout(tam, 30); };
+$("bPaletas").onclick = () => { const c = $("cuerpo"); if (palEncima()) c.classList.toggle("conpal"); else c.classList.toggle("sinpal"); setTimeout(tam, 30); };
+/* ---- dispositivo: escritorio, tableta o móvil. Lo decide el puntero y el tamaño, y cambia al girar o al cambiar la ventana */
+const mqDedo = matchMedia("(pointer:coarse)");
+function dispositivo() { const w = innerWidth, h = innerHeight; if (opt.disp && opt.disp !== "auto") return opt.disp; if (w <= 600 || (mqDedo.matches && Math.min(w, h) <= 500)) return "movil"; return mqDedo.matches ? "tableta" : "escritorio"; }
+const palEncima = () => dispositivo() === "movil" || innerWidth <= 900;
+function aplicaDisp() {
+  const d = dispositivo(), c = document.documentElement.classList;
+  for (const x of ["movil", "tableta", "escritorio"]) c.toggle(x, x === d);
+  c.toggle("tactil", d !== "escritorio"); c.toggle("palencima", palEncima()); c.toggle("tumbado", d === "movil" && innerWidth > innerHeight);
+  if (!palEncima()) $("cuerpo").classList.remove("conpal");
+  requestAnimationFrame(tam); setTimeout(tam, 250);
+}
+addEventListener("resize", aplicaDisp); addEventListener("orientationchange", aplicaDisp); if (mqDedo.addEventListener) mqDedo.addEventListener("change", aplicaDisp);
+aplicaDisp();
+// móvil: los menús van en una hoja desde abajo y las paletas, de una en una
+$("bMenu").onclick = ev => { ev.stopPropagation(); if (!$("desplegable").hidden) { cierraMenus(); return; } abreLista([...document.querySelectorAll(".menu")].map(m => [m.textContent, null, "", false, () => MENUS[m.dataset.m]()]), 0, 0); };
+document.querySelectorAll("#tabsPal [data-p]").forEach(b => b.onclick = () => verPaleta(b.dataset.p));
+function verPaleta(p) { $("paletas").dataset.ver = p; document.querySelectorAll("#tabsPal [data-p]").forEach(b => b.classList.toggle("on", b.dataset.p === p)); }
+$("bCierraPal").onclick = () => { $("cuerpo").classList.remove("conpal"); setTimeout(tam, 30); };
+// acciones que en el escritorio van con el teclado (Supr, Intro, Esc, ⌘D)
+function pintaAcciones() {
+  const el = $("acciones"), dib = pts.length || cadena || colocar || calib, n = selec.size, clave = [dib ? 1 : 0, cadena || pts.length > 1 ? 1 : 0, n ? 1 : 0, pilaGrupo.length, anot ? 1 : 0, herr].join();
+  if (el.dataset.k === clave) return; el.dataset.k = clave;
+  const l = []; if (cadena || (pts.length > 1 && ["polilinea", "poligono", "muro"].includes(herr))) l.push(["Finish", termina]);
+  if (dib || (herr !== "sel" && herr !== "mano")) l.push([dib ? "Cancel" : "Done", () => cancelaAccion(!dib)]);
+  else if (n) l.push(["Info", () => { verPaleta("info"); $("cuerpo").classList.add("conpal"); setTimeout(tam, 30); }], ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }], ["Delete", borrarSel], ["Deselect", () => { selec.clear(); pintaPaletas(); pedir(); }]);
+  if (!dib && !n && (pilaGrupo.length || anot)) l.push(["Exit " + (pilaGrupo.length ? "Group" : "Viewport"), () => cancelaAccion()]);
+  el.innerHTML = l.map((x, i) => '<button data-i="' + i + '">' + x[0] + '</button>').join(""); el.hidden = !l.length;
+  el.querySelectorAll("button").forEach(b => b.onclick = () => { l[+b.dataset.i][1](); pedir(); });
+}
 $("nombre").addEventListener("change", () => { D.nombre = $("nombre").value; cambiado(); });
 function clasesLista() {
   const usadas = new Set(); recorreTodo(o => usadas.add(o.clase));
@@ -1514,7 +1587,7 @@ function pintaBarra() {
 const GROSORES = [0.03, 0.05, 0.07, 0.10, 0.13, 0.18, 0.25, 0.35, 0.50, 0.70];
 const hex = c => "#" + (c || [0, 0, 0]).map(x => ("0" + x.toString(16)).slice(-2)).join("");
 const deHex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-function pintaPaletas() { pintaBarra(); pintaAtr(); pintaInfo(); pintaNav(); }
+function pintaPaletas() { pintaBarra(); Proy.pinta(); pintaAtr(); pintaInfo(); pintaNav(); }
 function pintaTodo() { pintaPaletas(); ayuda(); pedir(); }
 function valorComun(lista, f) { const v = lista.map(f); return v.every(x => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : "—"; }
 /* ---- Attributes: muestras visuales (como la paleta de Vectorworks): relleno/trama, pluma, grosor y tipo de línea tal como quedan */
@@ -1837,7 +1910,7 @@ function pintaNav() {
   if (navTab === "capas") {
     // la de arriba es la última que se pinta: encima de todas (como una hoja de calco)
     p.innerHTML = '<div class="fila"><span>Layer Options</span>' + selOpc("nOpCapas", opCapas()) + '</div><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>Design Layer (top = in front)</span></div>' +
-      D.capas.slice().reverse().map(c => { const act = vista.tipo === "capa" && c === capaAct(), e = estadoCapa(c); return '<div class="f' + (act ? " act" : "") + (e.ver === 1 && !act ? " gr" : e.ver === 2 && !act ? " oc" : "") + '" data-id="' + c.id + '">' + VIS3(visCapa(c), "data-capav") + '<span class="n">' + (act ? "✓ " : "") + esc(c.n) + '</span><span class="esc">1:' + c.escala + ' · ' + c.objetos.length + '</span><span class="ord"><i data-ord="1" title="Bring forward">▲</i><i data-ord="-1" title="Send backward">▼</i></span></div>'; }).join("") +
+      D.capas.slice().reverse().map(c => { const act = vista.tipo === "capa" && c === capaAct(), e = estadoCapa(c); return '<div class="f' + (act ? " act" : "") + (e.ver === 1 && !act ? " gr" : e.ver === 2 && !act ? " oc" : "") + '" data-id="' + c.id + '">' + VIS3(visCapa(c), "data-capav") + '<span class="n">' + (act ? "✓ " : "") + esc(c.n) + '</span><span class="esc">1:' + c.escala + ' · ' + c.objetos.length + '</span>' + Proy.etiqueta("c:" + c.id) + '<span class="ord"><i data-ord="1" title="Bring forward">▲</i><i data-ord="-1" title="Send backward">▼</i></span></div>'; }).join("") +
       '<div class="nuevo"><button class="btn" id="bNuevaCapa">New Design Layer…</button> <button class="btn" id="bEdCapa">Edit Design Layer…</button></div>';
     p.querySelectorAll(".f").forEach(el => el.onclick = ev => { const c = D.capas.find(x => x.id === el.dataset.id), t = ev.target.dataset;
       if (t.vis !== undefined) { c.vis = +t.vis; cambiado(); return; } if (t.ord) { moverCapa(c, +t.ord); return; } irVista(c.id); });
@@ -1857,7 +1930,7 @@ function pintaNav() {
     p.querySelectorAll(".f").forEach(el => el.ondblclick = () => dlgClase(el.dataset.c));
     $("bNuevaCl").onclick = () => dlgClase(null); $("bEdCl").onclick = () => dlgClase(claseAct()); $("bDupCl").onclick = () => duplicaClase(claseAct()); $("bBorCl").onclick = () => borraClase(claseAct());
   } else {
-    p.innerHTML = D.hojas.map(h => '<div class="f' + (vista.tipo === "hoja" && vista.id === h.id ? " act" : "") + '" data-id="' + h.id + '"><span>' + esc(h.n) + '</span><span class="gris">' + esc(h.titulo || "") + '</span><span class="esc">' + (h.viewports || []).length + ' vp</span></div>').join("") + '<div class="nuevo"><button class="btn" id="bNuevaHoja">New Sheet Layer…</button> ' + (vista.tipo === "hoja" ? '<button class="btn" id="bEdHoja">Edit Sheet Layer…</button> <button class="btn" id="bDupHoja">Duplicate Sheet Layer…</button> <button class="btn" id="bCaj">Title Block…</button>' : "") + '</div>';
+    p.innerHTML = D.hojas.map(h => '<div class="f' + (vista.tipo === "hoja" && vista.id === h.id ? " act" : "") + '" data-id="' + h.id + '"><span>' + esc(h.n) + '</span><span class="gris">' + esc(h.titulo || "") + '</span><span class="esc">' + (h.viewports || []).length + ' vp</span>' + Proy.etiqueta("h:" + h.id) + '</div>').join("") + '<div class="nuevo"><button class="btn" id="bNuevaHoja">New Sheet Layer…</button> ' + (vista.tipo === "hoja" ? '<button class="btn" id="bEdHoja">Edit Sheet Layer…</button> <button class="btn" id="bDupHoja">Duplicate Sheet Layer…</button> <button class="btn" id="bCaj">Title Block…</button>' : "") + '</div>';
     p.querySelectorAll(".f").forEach(el => el.onclick = () => irVista(el.dataset.id));
     $("bNuevaHoja").onclick = nuevaHoja; if ($("bEdHoja")) { $("bEdHoja").onclick = () => editaHoja(hojaAct()); $("bDupHoja").onclick = () => duplicaHoja(hojaAct()); $("bCaj").onclick = () => editaCajetin(hojaAct()); }
   }
@@ -1929,7 +2002,7 @@ function pintaPila() {
   el.innerHTML = h;
   el.querySelector("[data-pleg]").onclick = () => { opt.pilaPleg = !pleg; guardaOpt(); pintaPila(); };
   el.querySelectorAll("[data-id]").forEach(d => d.onclick = () => irVista(d.dataset.id));
-  const cl = el.querySelector("[data-clase]"); if (cl) cl.onclick = () => { navTab = "clases"; document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === "clases")); document.querySelector(".cuerpo").classList.add("conpal"); pintaNav(); };
+  const cl = el.querySelector("[data-clase]"); if (cl) cl.onclick = () => { navTab = "clases"; document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === "clases")); document.querySelector(".cuerpo").classList.remove("sinpal"); verPaleta("nav"); if (palEncima()) document.querySelector(".cuerpo").classList.add("conpal"); pintaNav(); setTimeout(tam, 30); };
 }
 async function nuevaCapa() { const r = await dialogo("New Design Layer", '<input name="n" placeholder="Name"><select name="e">' + [1, 2, 5, 10, 20, 50, 100, 200, 500].map(e => '<option value="' + e + '"' + (e === 50 ? " selected" : "") + '>1:' + e + '</option>').join("") + '</select>', [["Cancel", null], ["Create", 1]]); if (!r || !r.f.n) return; marca(); const c = {id: nid(), n: r.f.n, escala: +r.f.e, vis: 0, objetos: []}; D.capas.push(c); irVista(c.id); cambiado(); }
 async function editaCapa(c) {
@@ -2062,9 +2135,9 @@ async function editaCajetin(h) {
 (async () => {
   pintaBasic(); tam(); ponHerr("sel");
   try { BIB = await (await fetch("biblioteca.json", {cache: "no-cache"})).json(); } catch (e) { toast("Could not load the line type and hatch library"); }
-  await Cuenta.entrar();
+  usuarioYo = await Cuenta.entrar();
   const q = new URLSearchParams(location.search).get("d") || ls("dib.ultimo");
-  if (!(q && await abrir(q).catch(() => false))) {
+  if (!(q && await abrir(q).catch(e => { console.error(e); return false; }))) {
     const loc = ls("dib.local");
     D = loc && loc.doc && !loc.id ? loc.doc : docNuevo();
     $("nombre").value = D.nombre; vista = {tipo: "capa", capa: D.capas[0].id}; pintaTodo(); encuadrar(); pintaEstado();

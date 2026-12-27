@@ -216,3 +216,18 @@ esos lotes encima en vez de guardar una copia.
 - Export DWG (`dwg.js`, AutoCAD 2013, con acad-ts en `../lib/acad`): capas de diseño en el modelo en mm reales (las que se pisan, una al lado de otra), una
   capa por clase con color, grosor y tipo de línea; tramas, textos y arcos de verdad; una presentación por hoja con sus viewports a escala. Los muros y
   las cotas van como líneas y textos. Lo que tapa un relleno blanco no se escribe. No salen los objetos de estudio ni las imágenes.
+
+## Archivo madre y archivos de trabajo (Project Sharing)
+
+Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y panel) y `servidor/archivo_madre.sql` (base de datos).
+
+- **Archivo madre:** la fila de `dibujos` con `compartido = true`. Solo cambia con *Save and Commit* (`dib_enviar`) o con operaciones de Claude (`dib_guardar_ops`). Es lo que sale a .vwx.
+- **Archivo de trabajo:** uno por persona en `dibujos_trabajo` (`doc`, y `base`: la versión del madre de la que parte). Se guarda solo y sigue en cualquier dispositivo con la misma cuenta. PDF, DWG e IFC salen de él.
+- **Reservas:** `dibujos_reservas`, por capa de diseño (`c:<id>`) o de hoja (`h:<id>`). Al cambiar una capa libre se reserva sola. El servidor rechaza un envío que toque capas que no son de quien envía. El administrador puede soltar las de otro.
+- **Mezcla:** a tres bandas (base, mío, suyo), por el `id` de cada objeto; un objeto se mezcla entero. Si dos han cambiado el mismo, queda el de quien envía y el otro está en Version History. Sin compartir, dos dispositivos o personas a la vez también se mezclan así.
+- **Claude** escribe en el archivo madre; no puede tocar capas reservadas por otra persona, salvo las del administrador.
+- No cuentan como cambio: la visibilidad de las capas (`vis`, es de cada uno) y los `objetos` calculados de una `tabla`.
+
+## Dispositivos
+
+`dispositivo()` en `app.js` pone en `<html>` la clase `escritorio`, `tableta` o `movil` (y `tumbado`) según el puntero y el tamaño; se fuerza en View › Interface. Los estilos están al final de `estilo.css`.

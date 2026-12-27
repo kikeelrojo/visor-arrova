@@ -94,13 +94,7 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .doc{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:.5px dotted var(--ink);cursor:pointer}
 .doc small{white-space:nowrap}
 .toast{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:7px 12px;font-size:11px;z-index:60;max-width:90vw}
-@media (max-width:820px){
-  .menus .marca{display:none}
-  .cuerpo{grid-template-columns:auto 1fr}
-  .cuerpo .paletas{position:absolute;right:0;top:0;bottom:0;width:min(var(--pal),86vw);background:var(--paper);z-index:20;border-left:.5px solid var(--ink)}
-  .cuerpo:not(.conpal) .paletas{display:none}
-  .pie #ayuda{display:none}.pie .info{display:none}
-}
+@media (max-width:900px){.menus .marca{display:none}.pie #ayuda{display:none}.pie .info{display:none}}
 
 .modal .grupoDlg{border-top:.5px dotted var(--ink);padding:8px 0 6px;margin-top:6px}
 .modal .grupoDlg>b{display:block;font-size:12px;margin-bottom:2px}
@@ -186,12 +180,12 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .pie .sn[data-s="_"]{opacity:1;font-size:10px}
 .pie .sn[data-s="_"].off{text-decoration:line-through}
 .pie .sn small{font-size:7px;position:absolute;right:1px;bottom:0}
-@media (max-width:820px){.pie .snaps{margin-left:auto}}
+@media (max-width:900px){.pie .snaps{margin-left:auto}}
 .pie .sn.orto{margin-left:8px;font-size:10px;opacity:1;flex:none}
 .pie .sn.orto+.snaps{margin-left:2px}
 /* la pila Class · Layer solo cuando las paletas están ocultas (con ellas a la vista, Navigation ya lo dice) */
-@media (min-width:821px){.cuerpo:not(.sinpal) #pila{display:none}}
-@media (max-width:820px){.cuerpo.conpal #pila{display:none}}
+html:not(.palencima) .cuerpo:not(.sinpal) #pila{display:none}
+html.palencima .cuerpo.conpal #pila{display:none}
 
 /* comprobaciones (botón arriba a la derecha y panel) */
 .chkBtn{border:.5px solid var(--ink);background:var(--paper);padding:2px 7px;margin-left:8px;font-size:11px;cursor:pointer;white-space:nowrap}
@@ -209,3 +203,79 @@ button,select,input,textarea{font:11px var(--f);color:var(--ink)}
 .prop .abert{border-top:.5px dotted var(--ink);margin-top:6px;padding-top:4px}
 .prop .abert .cab{display:flex;justify-content:space-between;align-items:center}
 #ayuda{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
+
+/* ======== archivo madre y archivos de trabajo (Project Sharing) */
+#bProy.on{background:var(--ink);color:var(--paper)}
+.panelProy{width:360px;max-height:calc(100vh - 90px)}
+.panelProy h5{font-size:11px;margin:10px 0 2px;padding-top:7px;border-top:.5px dotted var(--ink)}
+.panelProy p{line-height:1.4}
+.panelProy .ps{padding:3px 0;line-height:1.35}.panelProy .ps b{display:block}
+.panelProy .pb{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
+.btn.fuerte{background:var(--ink);color:var(--paper);font-weight:700}
+.panelProy .pf{display:grid;grid-template-columns:1fr 74px 76px;gap:6px;align-items:center;padding:3px 0}
+.panelProy .pf .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.panelProy .pf small{display:block;font-size:9px;opacity:.6}
+.panelProy .pf .btn{padding:3px 4px}
+.quien{font-size:9px;border:.5px dotted var(--ink);padding:0 4px;white-space:nowrap;margin-left:4px}.quien.mia{border-style:solid}
+.soloLee{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:6;background:var(--ink);color:var(--paper);font-size:11px;padding:5px 10px;white-space:nowrap}
+.doc .madre{display:block;opacity:.6;margin-top:2px}
+
+/* ======== escritorio, tableta y móvil (la clase la pone app.js: dispositivo()) */
+#bMenu,.tabsPal,.acciones{display:none}
+.app{height:100vh;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.paletas,.modal .caja,.desplegable,.panelChecks,.popAtr{touch-action:pan-y;overscroll-behavior:contain}
+.basic{touch-action:pan-y}.barra,.pie{touch-action:pan-x}
+html.palencima .cuerpo,html.palencima .cuerpo.sinpal{grid-template-columns:auto 1fr}
+html.palencima .cuerpo .paletas{position:absolute;right:0;top:0;bottom:0;width:min(var(--pal),86vw);background:var(--paper);z-index:20;border-left:.5px solid var(--ink)}
+html.palencima .cuerpo:not(.conpal) .paletas{display:none}html.palencima .cuerpo.conpal .paletas{display:block}
+/* con el dedo: todo a 40 px o más */
+html.tactil .btn{min-height:36px;padding:6px 12px;font-size:13px}html.tactil .btn.ico{min-width:40px}
+html.tactil .barra select{min-height:36px;font-size:13px}html.tactil .barra label,html.tactil .modo{font-size:13px}
+html.tactil .modo .mb{width:40px;height:36px}html.tactil .modo input{height:36px;font-size:16px;width:70px}
+html.tactil .chkBtn{min-height:34px;padding:4px 10px;font-size:12px}
+html.tactil .prop,html.tactil .paletas h4,html.tactil .filaAt .val,html.tactil .panelChecks{font-size:13px}
+html.tactil .prop input,html.tactil .prop select,html.tactil .lista .fila select,html.tactil .filaAt select{min-height:34px;font-size:16px}
+html.tactil .prop input[type=checkbox]{min-height:0;width:20px;height:20px}
+html.tactil .tabs button{min-height:36px;font-size:12px}
+html.tactil .lista .f{min-height:40px;font-size:14px;gap:9px}html.tactil .lista .esc{font-size:11px}
+html.tactil .vis3{grid-template-columns:repeat(3,20px);gap:5px}html.tactil .vis3 i{width:18px;height:18px}html.tactil .lista .ord i{font-size:14px;padding:8px 6px}
+html.tactil .ref9{grid-template-columns:repeat(3,18px)}html.tactil .ref9 i{width:18px;height:18px}
+html.tactil .modal input,html.tactil .modal select{font-size:16px;min-height:40px}html.tactil .modal input[type=checkbox],html.tactil .modal input[type=radio]{min-height:0;width:20px;height:20px}
+html.tactil .modal label{font-size:14px;padding:3px 0}html.tactil .doc{padding:12px 0;font-size:14px}html.tactil .modal .ver{padding:10px 0;font-size:13px}
+html.tactil .popAtr{font-size:14px}html.tactil .popAtr .it{min-height:38px}
+html.tactil .pie{height:42px;overflow-x:auto;scrollbar-width:none}html.tactil .pie .sn{height:32px;min-width:36px;font-size:14px;flex:none}html.tactil .pie .sn.orto{font-size:12px;padding:0 9px}
+html.tactil .quien{font-size:11px}html.tactil .panelProy .pf{grid-template-columns:1fr 84px 96px;min-height:44px}html.tactil .panelProy .pf .btn{padding:4px;font-size:12px}
+html.tactil .acciones:not([hidden]){display:flex;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7;background:var(--paper);border:.5px solid var(--ink)}
+html.tactil .acciones button{border:0;background:none;min-height:44px;padding:0 15px;font-size:14px;white-space:nowrap}html.tactil .acciones button+button{border-left:.5px dotted var(--ink)}
+/* tableta */
+html.tableta .menus{height:44px}html.tableta .menu{padding:0 13px;font-size:14px}html.tableta .menus input.nombre{font-size:14px}
+html.tableta .basic{grid-template-columns:repeat(2,42px);grid-auto-rows:auto}html.tableta .basic button{height:42px}html.tableta .basic .sep{margin:4px 0}html.tableta .basic button svg{width:26px;height:26px}
+html.tableta .desplegable{font-size:15px;min-width:250px;max-height:calc(100dvh - 60px);overflow-y:auto}html.tableta .desplegable .it{padding:11px 16px}
+html.tableta{--pal:320px}
+@media (max-width:900px){html.tableta .menu{padding:0 9px}html.tableta .menus .marca,html.tableta .estado{display:none}}
+/* móvil: plano a todo lo ancho, herramientas abajo en una tira, menús y paletas en hojas que suben */
+html.movil .menus{height:46px;padding:0 8px;gap:6px}html.movil .menu,html.movil .menus .marca,html.movil .estado{display:none}
+html.movil #bMenu{display:block}html.movil .menus input.nombre{text-align:left;font-size:16px;margin:0}html.movil .chkBtn{margin:0}
+html.movil .barra{padding:4px 8px}html.movil .barra>.btn{order:-1}html.movil .barra label{font-size:0;gap:0}html.movil .barra select{max-width:140px}html.movil .barra .sep{display:none}
+html.movil .cuerpo,html.movil .cuerpo.sinpal{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+html.movil #vista{order:1}
+html.movil .basic{order:2;display:flex;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;border-right:0;border-top:.5px solid var(--ink);padding:3px 6px}
+html.movil .basic button{flex:0 0 46px;height:46px}html.movil .basic button svg{width:27px;height:27px}html.movil .basic .sep{flex:0 0 0;height:auto;width:0;border-top:0;border-left:.5px dotted var(--ink);margin:6px 3px}
+html.movil .cuerpo .paletas{left:0;right:0;top:auto;bottom:0;width:auto;height:min(62%,460px);border-left:0;border-top:.5px solid var(--ink);padding-bottom:12px}
+html.movil .tabsPal{display:flex;position:sticky;top:0;z-index:2;background:var(--paper);border-bottom:.5px solid var(--ink)}
+.tabsPal button{flex:1;border:0;background:none;min-height:44px;font-size:13px}.tabsPal button.on{font-weight:700;box-shadow:inset 0 -2px 0 var(--ink)}.tabsPal #bCierraPal{flex:0 0 48px;font-size:20px}
+html.movil .paletas section{display:none;border-bottom:0}html.movil .paletas h4{display:none}
+html.movil .paletas[data-ver=nav] .nav,html.movil .paletas[data-ver=info] .info,html.movil .paletas[data-ver=atr] .atr{display:block}
+html.movil #ayuda,html.movil .pie .info,html.movil #pila{display:none}html.movil .pie .snaps{margin-left:2px}html.movil .pie .sn.orto{margin-left:0}
+html.movil .desplegable{left:0!important;right:0;top:auto!important;bottom:0;max-height:72dvh;overflow-y:auto;font-size:16px;border-width:.5px 0 0;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+html.movil .desplegable .it{padding:14px 18px}html.movil .desplegable .volver{font-weight:700;border-bottom:.5px dotted var(--ink)}
+html.movil .panelChecks{left:0;right:0;top:auto;bottom:0;width:auto;max-height:78dvh;border-width:.5px 0 0;padding:10px 16px calc(14px + env(safe-area-inset-bottom))}
+html.movil .modal{align-items:flex-end}html.movil .modal .caja{width:100%;max-height:88dvh;border-width:.5px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+html.movil .toast{bottom:calc(150px + env(safe-area-inset-bottom));width:max-content;font-size:13px}
+html.movil .soloLee{top:6px}
+/* móvil tumbado: las herramientas pasan a la izquierda para no perder alto */
+html.tumbado .cuerpo,html.tumbado .cuerpo.sinpal{grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+html.tumbado #vista{order:2}html.tumbado .basic{order:1;flex-direction:column;overflow-x:hidden;overflow-y:auto;touch-action:pan-y;border-top:0;border-right:.5px solid var(--ink);padding:4px 3px}
+html.tumbado .basic .sep{width:auto;height:0;border-left:0;border-top:.5px dotted var(--ink);margin:3px 6px}
+html.tumbado .menus{height:40px}html.tumbado .pie{display:none}html.tumbado .toast{bottom:20px}
+html.tumbado .cuerpo .paletas{left:auto;top:0;height:auto;width:min(340px,60vw);border-top:0;border-left:.5px solid var(--ink)}
+html.tumbado .basic button{width:46px}

@@ -1,6 +1,6 @@
 "use strict";
 /* bim.js · interfaz de muros, puertas, ventanas y espacios; panel de comprobaciones; importar DXF y PDF vectorial como plano
-   de fondo; y fusión de los cambios de Claude (registro de operaciones). Lo que cambia el dibujo pasa por Ops (ops.js),
+   de fondo; y operaciones sobre el dibujo abierto. Lo que cambia el dibujo pasa por Ops (ops.js),
    la misma lista de operaciones que usa Claude. */
 const BIM = (() => {
   const HERRS = ["muro", "abertura", "espacio"];
@@ -354,21 +354,6 @@ const BIM = (() => {
     i.click();
   }
 
-  /* ---- cambios de Claude: el servidor guarda cada lote de operaciones con la versión a la que lleva el dibujo; si aquí hay
-     cambios sin guardar, se aplican encima (en vez de guardar una copia) */
-  async function fusiona(hasta) {
-    let lotes; try { lotes = await Cuenta.rpc("dib_ops_desde", {p_id: docId, p_version: docVer}); } catch (e) { return false; }
-    if (!lotes || !lotes.length) return false;
-    lotes.sort((a, b) => a.version - b.version);
-    let v = docVer; for (const l of lotes) { if (l.version !== v + 1) return false; v = l.version; }
-    if (hasta && v < hasta) return false;
-    let doc = D; const avisos = [];
-    for (const l of lotes) { try { const r = Ops.aplicar(doc, l.ops); doc = r.doc; } catch (e) { avisos.push(e.message); return false; } }
-    const ids = [...selec].map(o => o.id); D = doc; docVer = v; repara(); pilaGrupo = []; selec.clear(); recorreTodo(o => { if (ids.includes(o.id)) selec.add(o); });
-    pintaTodo(); toast("Claude's changes merged with yours (v" + v + ")", 3500); programaChecks();
-    return true;
-  }
-
   setTimeout(() => { if ($("bChecks")) $("bChecks").onclick = abrePanel; }, 0);
-  return {HERRS, temporal, clic, modo, ataModo, ayudaDe, info, ataInfo, cambiaInfo, asas, murosDesdeDibujo: murosDesdeDibujo_, redibuja: redibuja_, espacios: espacios_, estudio, programaChecks, corre, abrePanel, ajustes, importaDxf, importaPdfVector, fusiona, aplica, leeDxf, dxfAObjetos};
+  return {HERRS, temporal, clic, modo, ataModo, ayudaDe, info, ataInfo, cambiaInfo, asas, murosDesdeDibujo: murosDesdeDibujo_, redibuja: redibuja_, espacios: espacios_, estudio, programaChecks, corre, abrePanel, ajustes, importaDxf, importaPdfVector, aplica, leeDxf, dxfAObjetos};
 })();
