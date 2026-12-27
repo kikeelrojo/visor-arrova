@@ -210,15 +210,22 @@ function cierraSimbolo(g) {
 /* ---- Edit Solid: se abre la suma, la resta o la intersección, se cambian sus piezas y al salir se vuelve a calcular */
 function piezasSolido(o) { if (o.aristas) return [o.a]; const l = x => x.t === "solido" && x.op === o.op && !x.aristas ? piezasSolido(x) : [x]; return o.op === "resta" ? l(o.a).concat([o.b]) : l(o.a).concat(l(o.b)); }
 function editaSolido(o) {
+  if (o.t === "superficie" && !o.de) { if (window.Tres) { if (!Tres.abierto()) Tres.abrir(); Tres.pon3("puntos"); } return; }
   if (editandoSimbolo()) { toast("Finish what you are editing first"); return; } const l = listaEdit(), i = l.indexOf(o); if (i < 0 || o.bloq) return; marca();
-  const g = {id: o.id, t: "grupo", clase: o.clase, objetos: piezasSolido(clon(o)).map(x => { x.id = nid(); x.clase = x.clase || o.clase; if (x.t !== "extrusion" && window.Tres) Tres.planta(x); return x; }), _sol: {o: clon(o)}};
-  l[i] = g; pilaGrupo.push(g); selec.clear(); ponHerr("sel"); pintaTodo(); toast(o.op === "resta" ? "Editing the solid: the first piece is the body and the others are subtracted. Exit Group to finish" : "Editing the solid: Exit Group to finish", 5000);
+  const g = {id: o.id, t: "grupo", clase: o.clase, objetos: (o.t === "superficie" ? clon(o.de.c).map(c => Nurbs.curva(c, o)) : piezasSolido(clon(o))).map(x => { x.id = nid(); x.clase = x.clase || o.clase; if (!["extrusion", "curva3"].includes(x.t) && window.Tres) Tres.planta(x); return x; }), _sol: {o: clon(o)}};
+  l[i] = g; pilaGrupo.push(g); selec.clear(); ponHerr("sel"); pintaTodo(); toast(o.t === "superficie" ? "Editing its curves" + (o.de.tipo === "camino" ? ": the path and the profile" : "") + ". Exit Group to finish" : o.op === "resta" ? "Editing the solid: the first piece is the body and the others are subtracted. Exit Group to finish" : "Editing the solid: Exit Group to finish", 5000);
 }
 function cierraSolido(g) {
-  const {o} = g._sol, l = g.objetos.filter(x => ["extrusion", "solido", "barrido"].includes(x.t)), sueltos = g.objetos.filter(x => !l.includes(x)); let n = null; const lim = x => { x = clon(x); delete x.id; delete x.plano; return x; };
+  if (g._sol.o.t === "superficie") return cierraSuperficie(g);
+  const {o} = g._sol, l = g.objetos.filter(x => ["extrusion", "solido", "barrido", "superficie"].includes(x.t)), sueltos = g.objetos.filter(x => !l.includes(x)); let n = null; const lim = x => { x = clon(x); delete x.id; delete x.plano; return x; };
   if (o.aristas) { if (l.length) { n = Object.assign({}, o, {a: lim(l[0])}); delete n.cuch; delete n.plano; Tres.planta(n); } sueltos.push(...l.slice(1)); }
   else if (l.length > 1) { n = Tres.booleana(o.op, l.map(lim)); for (const k of ["clase", "lw", "linea", "pluma", "relleno", "nombre", "material"]) if (o[k] !== undefined) n[k] = o[k]; } else if (l.length) n = clon(l[0]);
   if (n) n.id = o.id; const buscar = L => { const i = L.indexOf(g); if (i >= 0) { L.splice(i, 1, ...[n].filter(Boolean), ...sueltos); return true; } return L.some(x => x.t === "grupo" && buscar(x.objetos)); }; for (const c of D.capas) if (buscar(c.objetos)) break; return n;
+}
+function cierraSuperficie(g) {
+  const {o} = g._sol, l = g.objetos.filter(x => ["linea", "polilinea", "rect", "circulo", "ovalo", "arco", "curva3"].includes(x.t)), sueltos = g.objetos.filter(x => !l.includes(x)); let n = clon(o);
+  const de = Object.assign({}, o.de, {c: l.map(x => Nurbs.aCurva(x, 0))}); let r = null; try { if (l.length >= 2) r = Nurbs.haz(de); } catch (e) { console.error(e); } if (r) { Object.assign(n, r, {de}); Tres.planta(n); } else toast("The surface could not be worked out with those curves: it stays as it was");
+  const buscar = L => { const i = L.indexOf(g); if (i >= 0) { L.splice(i, 1, n, ...sueltos); return true; } return L.some(x => x.t === "grupo" && buscar(x.objetos)); }; for (const c of D.capas) if (buscar(c.objetos)) break; return n;
 }
 /* ---- Sweep: un perfil cerrado gira alrededor de un eje. El eje es un Locus elegido con el perfil o, si no, su borde izquierdo */
 async function barrer() {

@@ -59,13 +59,14 @@ const Ops = (() => {
   function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
   const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
   function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
-  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "barrido", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
   function compruebaObj(o) {
     if (!o || typeof o !== "object") fallo("object missing");
     if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
     const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], barrido: ["c"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
     for (const k of req) pt(o[k], o.t + "." + k);
     if (o.t === "polilinea" || o.t === "extrusion") { if (!Array.isArray(o.v) || o.v.length < 2) fallo(o.t + ".v needs 2+ vertices"); o.v.forEach(v => pt(v, o.t + ".v")); }
+    if (o.t === "curva3" || o.t === "superficie") { const F = o.t === "curva3" ? [o.P] : o.P; if (!Array.isArray(F) || !F.length || F.some(f => !Array.isArray(f) || f.length < 2 || f.length !== F[0].length)) fallo(o.t + ".P needs control points [x, y, z]" + (o.t === "superficie" ? " in rows of the same length" : "")); for (const f of F) for (const q of f) { pt(q, o.t + ".P"); q[2] = q[2] || 0; num(q[2], "z"); } if (o.t === "superficie" && F.length < 2) fallo("superficie.P needs 2+ rows"); }
     if (o.t === "grupo") { if (!Array.isArray(o.objetos)) fallo("grupo.objetos must be a list"); o.objetos.forEach(compruebaObj); }
     if (o.t === "muro") { if (o.e !== undefined) num(o.e, "thickness"); for (const ab of o.aberturas || []) { num(ab.pos, "opening position"); num(ab.ancho, "opening width"); } }
     const ids = x => { x.id = x.id || nid(); if (x.t === "grupo") x.objetos.forEach(ids); if (x.t === "muro") for (const ab of x.aberturas || []) ab.id = ab.id || nid(); };

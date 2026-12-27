@@ -344,6 +344,10 @@ class Conv:
                 vs.HRotate(h, c[0], c[1], float(o["giro"]))
         elif t == "barrido":
             h = self.barrido(o, T)
+        elif t == "curva3":
+            h = self.curva3([_xyz(q, T) for q in o["P"]], _grado(len(o["P"]), o.get("g")))
+        elif t == "superficie":
+            h = self.superficie(o, T)
         elif t == "solido" and o.get("op") in ("redondeo", "chaflan"):
             # Fillet / Chamfer: a la pieza se le restan las mismas cuñas que calcula la app (tresd.js, calculaCuch)
             h = self.objeto(o["a"], T, k)
@@ -479,6 +483,70 @@ class Conv:
             vs.Set3DRot(h, 0, 0, g, 0, 0, 0)
         c = T(o["c"])
         vs.Move3DObj(h, c[0], c[1], float(o.get("z0") or 0))
+        return h
+
+    def curva3(self, P, g):
+        h = vs.CreateNurbsCurve(P[0], True, g)
+        for q in P[1:]:
+            vs.AddVertex3D(h, q)
+        return h
+
+    def loft(self, S, g, reglado):
+        """Sólido por unas secciones cerradas; devuelve el sólido suelto (Vectorworks lo mete en un grupo)."""
+        vs.BeginGroup()
+        for l in S:
+            self.curva3(l, g)
+        vs.EndGroup()
+        G = vs.LNewObj()
+        r = vs.CreateLoftSurfaces(G, reglado, False, True)
+        if r and r != G:
+            vs.DelObject(G)
+        if r and vs.GetTypeN(r) == 11:
+            h = vs.FInGroup(r)
+            if h and not vs.NextObj(h):
+                vs.SetParent(h, vs.GetParent(r))
+                vs.DelObject(r)
+                r = h
+        return r
+
+    def superficie(self, o, T):
+        """NURBS: la misma rejilla de puntos de control que en la app, con los nudos uniformes que pone Vectorworks. Con espesor,
+        Shell; con los extremos cerrados, un Loft sólido por sus secciones (exacto si es reglada)."""
+        P = [[_xyz(q, T) for q in f] for f in o["P"]]
+        nu, nv = len(P), len(P[0])
+        gu, gv = _grado(nu, o.get("gu")), _grado(nv, o.get("gv"))
+        igual = lambda a, b: max(abs(a[i] - b[i]) for i in range(3)) < 1e-3
+        cu = all(igual(P[0][j], P[-1][j]) for j in range(nv))
+        cv = all(igual(f[0], f[-1]) for f in P)
+        if cu and not o.get("grosor") and (o.get("tapas") or cv):
+            if gv == 1:
+                S = [[f[j] for f in P] for j in range(nv)]
+            else:                                         # las secciones de la superficie, bastante seguidas
+                m = nv - gv
+                d = max(3, min(6, 40 // m))
+                S = [[_nurbs(f, gv, k / float(d)) for f in P] for k in range(m * d + 1)]
+            if cv:                                        # cerrada también a lo largo: dos mitades que se suman
+                m = len(S) // 2
+                a, b = self.loft(S[:m + 1], gu, gv == 1), self.loft(S[m:], gu, gv == 1)
+                x = vs.AddSolid(a, b) if a and b else None
+                r = x[1] if isinstance(x, tuple) else x
+            else:
+                r = self.loft(S, gu, gv == 1)
+            if r:
+                return r
+            _aviso("la superficie %s no ha salido como sólido: va sin tapas" % o.get("id"))
+        h = vs.CreateNurbsSurface(nu, nv, gu, gv)
+        for i, f in enumerate(P):
+            for j, q in enumerate(f):
+                vs.NurbsSetPt3D(h, i, j, q)
+        vs.ResetObject(h)
+        if o.get("grosor"):
+            s = vs.CreateShell(h, float(o["grosor"]))
+            if s:
+                s = vs.CnvrtToGenericSolid(s) or s        # si no, el sólido sigue colgando de la superficie y las restas salen mal
+                vs.DelObject(h)
+                return s
+            _aviso("a la superficie %s no se le ha podido dar espesor en Vectorworks" % o.get("id"))
         return h
 
     def cuna(self, q):
@@ -1242,7 +1310,7 @@ class Conv:
 
         def r(lista):
             for o in lista or []:
-                if o.get("t") in ("extrusion", "solido", "barrido", "muro"):
+                if o.get("t") in ("extrusion", "solido", "barrido", "superficie", "curva3", "muro"):
                     out.add(o.get("clase") or "l-0.05")
                     r([x for x in (o.get("a"), o.get("b")) if isinstance(x, dict)])
                 elif o.get("t") == "grupo":
@@ -1297,6 +1365,33 @@ class Conv:
                     vs.SetVPClOvrdFillBack(vp, c, *_c16(r["color"]))
                 else:
                     vs.SetVPClOvrdFillStyle(vp, c, 0)
+
+
+def _xyz(q, T):
+    p = T(q)
+    return (float(p[0]), float(p[1]), float(q[2]) if len(q) > 2 else 0.0)
+
+
+def _grado(n, g):
+    return max(1, min(int(g or 3), n - 1))
+
+
+def _nurbs(P, g, u):
+    """Punto de una curva B-spline de nudos uniformes con extremos fijos (como NU.punto en nucleo.js); u de 0 a n - g."""
+    n = len(P)
+    nudo = lambda i: max(0, min(n - g, i - g))
+    s = min(n - g - 1, max(0, int(math.floor(u)))) + g
+    N, L, R = [1.0], [0.0], [0.0]
+    for j in range(1, g + 1):
+        L.append(u - nudo(s + 1 - j))
+        R.append(nudo(s + j) - u)
+        q = 0.0
+        for k in range(j):
+            t = N[k] / (R[k + 1] + L[j - k])
+            N[k] = q + R[k + 1] * t
+            q = L[j - k] * t
+        N.append(q)
+    return tuple(sum(N[k] * P[s - g + k][c] for k in range(g + 1)) for c in range(3))
 
 
 def _euler(hacia):
