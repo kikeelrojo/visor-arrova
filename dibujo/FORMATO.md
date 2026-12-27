@@ -264,3 +264,20 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 - Las capas del DWG pasan a clases (o a capas de diseño) con un prefijo. Los nombres con el mismo prefijo antes del primer «-» se pliegan juntos en Navigation.
 - `origenDwg`: desplazamiento (mm) del primer DWG llevado al origen; los siguientes usan el mismo para que casen.
 - «Only me» en un viewport: lo que alguien oculta solo en su pantalla (`dib.misvis.<dibujo>` en su navegador, `MIVIS` en nucleo.js). No va en el dibujo.
+
+## Modelo 3D
+
+- `extrusion {v, huecos, z0, h}`; `barrido {v: [[r, z]…], c, z0, ini, ang}` (Sweep alrededor de un eje vertical en `c`).
+- `solido {op, a, b}`: suma, resta, interseccion. Con `op: "redondeo" | "chaflan"`: `{a, aristas: [[A, B]…], r, cuch}`; `cuch` son las cuñas que se restan
+  (origen, dirección, ejes, largo y sección), calculadas en tresd.js (`calculaCuch`) y las mismas que resta a_vwx.py.
+- La cota de la capa se suma a la Z de sus sólidos, como en Vectorworks.
+- Sobre la vista 3D (tresd.js): elegir, mover (flechas, esquina con esquina), Push/Pull, Fillet y Chamfer de aristas. Edit Solid abre las piezas (`_sol`) y al salir
+  recalcula el sólido.
+
+## Viewports 3D y secciones
+
+- `vista3d {vista, dir, modo, claseO}` y `corte {a, b, prof, clase, trama, claseV, modo, claseO}` (se mira hacia la izquierda de a→b). `modo`: oculta, discontinua, alambre.
+- El recorte va en mm del plano de la vista (origen del modelo proyectado; en una sección, x desde `a`, y = Z). Coincide con Vectorworks (comprobado).
+- Las líneas las calcula tresd.js y se rehacen solas al cambiar el modelo; no se guardan, salvo `lin3d {viewport: líneas}` al exportar a .vwx.
+- En el .vwx, las vistas 3D son viewports de Vectorworks (proyección ortogonal, Hidden Line); las secciones, líneas en una capa «3D <nombre>», porque
+  Vectorworks no deja crear Section Viewports por script.

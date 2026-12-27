@@ -129,7 +129,7 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "cotar": case "cotang": return [o.c]; case "llamada": return [o.p];
     case "grupo": return o.objetos.flatMap(puntosObj);
     case "extrusion": return o.v.map(v => [v[0], v[1]]);
-    case "solido": return (o.plano || []).flat();
+    case "solido": case "barrido": return (o.plano || []).flat();
     case "muro": return [o.a, o.b].concat(rectMuro(o));
   }
   return [];
@@ -138,7 +138,7 @@ function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; 
   if (o.t === "grupo") return o.objetos.flatMap(segmentosObj);
   if (o.t === "simbolo") return expandeSimbolo(o, escalaPintado).flatMap(segmentosObj);
   if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
-  if (o.t === "solido") return o.plano || [];
+  if (o.t === "solido" || o.t === "barrido") return o.plano || [];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena" || ANOTX.includes(o.t)) return [];
   if (o.t === "muro") { const r = rectMuro(o); return [[o.a, o.b], [r[0], r[1]], [r[3], r[2]]]; }
   const s = recorrido(o).T.filter(t => t.l).map(t => t.l);
@@ -156,7 +156,8 @@ function cajaObj(o) {
   if (ANOTX.includes(o.t)) return cajaPts(expandeAnot(o, escalaPintado).map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "cota" || o.t === "cadena") return cajaPts(lineasCota(o).flat());
   if (o.t === "extrusion") return cajaPts(o.v);
-  if (o.t === "solido") return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : cajaPts(componentes(o).flatMap(x => x.v));
+  if (o.t === "barrido") { const m = Math.max(0, ...o.v.map(q => Math.abs(q[0]))); return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : [o.c[0] - m, o.c[1] - m, o.c[0] + m, o.c[1] + m]; }
+  if (o.t === "solido") return o.plano && o.plano.length ? cajaPts(o.plano.flat()) : cajaPts(componentes(o).flatMap(x => { const c = cajaObj(x); return [[c[0], c[1]], [c[2], c[3]]]; }));
   // caja exacta: extremos de líneas, arcos (incluidos sus puntos a 0/90/180/270°) y elipses
   const P = [];
   for (const t of recorrido(o).T) {
@@ -178,7 +179,7 @@ function distObj(p, o) {
   if (o.t === "tabla" || o.t === "imagen") { const b = cajaObj(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
-  if (o.t === "solido") { let m = Infinity; for (const [a, b] of (o.plano || [])) m = Math.min(m, distSeg(p, a, b)); return m; }
+  if (o.t === "solido" || o.t === "barrido") { let m = Infinity; for (const [a, b] of (o.plano || [])) m = Math.min(m, distSeg(p, a, b)); return m; }
   if (o.t === "muro") { const r = rectMuro(o); if (dentro(p, r)) return 0; let m = Infinity; for (let i = 0; i < 4; i++) m = Math.min(m, distSeg(p, r[i], r[(i + 1) % 4])); for (const s of (o.aberturas || []).flatMap(ab => simbolosAbertura(o, ab))) m = Math.min(m, distObj(p, s)); return m; }
   const pol = o.t === "extrusion" ? o.v : poliAprox(o); let m = Infinity;
   for (let i = 0; i < pol.length - 1; i++) m = Math.min(m, distSeg(p, pol[i], pol[i + 1]));
@@ -226,12 +227,20 @@ function transformar(o, m) {
     case "llamada": P(o.p); P(o.q); return o;
     case "muro": { P(o.a); P(o.b); for (const k of ["recrecido", "camaras"]) if (o[k]) o[k] = o[k].map(r => r.map(q => { const x = q.slice(); P(x); return x; })); if (I.espejo) { if (o.alin === "izq") o.alin = "der"; else if (o.alin === "der") o.alin = "izq"; for (const ab of o.aberturas || []) ab.abre = -(ab.abre || 1); } return o; }
     case "grupo": o.objetos = o.objetos.map(x => transformar(x, m)); return o;
-    case "solido": o.a = transformar(o.a, m); o.b = transformar(o.b, m); if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o;
+    case "barrido": { P(o.c); if (I.uniforme && I.sx !== 1) { for (const q of o.v) { q[0] *= I.sx; q[1] *= I.sx; } o.z0 = (o.z0 || 0) * I.sx; } if ((o.ang || 360) < 360) o.ini = I.espejo ? I.ang - (o.ini || 0) - o.ang : (o.ini || 0) + I.ang; if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o; }
+    case "solido": o.a = transformar(o.a, m); if (o.b) o.b = transformar(o.b, m); if (o.aristas) for (const l of o.aristas) { P(l[0]); P(l[1]); }
+      if (o.cuch) for (const q of o.cuch) { P(q.p); for (const k of ["e", "u", "w"]) { const x = q[k][0], y = q[k][1], f = 1 / (I.sx || 1); q[k][0] = (m[0] * x + m[2] * y) * f; q[k][1] = (m[1] * x + m[3] * y) * f; } }
+      if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o;
   }
   return o;
 }
 // extrusiones que forman un sólido (en el orden del árbol)
-function componentes(o) { return o.t === "solido" ? componentes(o.a).concat(componentes(o.b)) : o.t === "extrusion" ? [o] : []; }
+function componentes(o) { return o.t === "solido" ? componentes(o.a).concat(o.b ? componentes(o.b) : []) : o.t === "extrusion" || o.t === "barrido" ? [o] : []; }
+// sube o baja un objeto 3D (mm)
+function subeObj(o, dz) {
+  if (o.t === "extrusion" || o.t === "barrido") o.z0 = r3((o.z0 || 0) + dz); if (o.t === "grupo") o.objetos.forEach(x => subeObj(x, dz));
+  if (o.t === "solido") { subeObj(o.a, dz); if (o.b) subeObj(o.b, dz); for (const l of o.aristas || []) { l[0][2] += dz; l[1][2] += dz; } for (const q of o.cuch || []) q.p[2] += dz; } return o;
+}
 function mueveObj(o, dx, dy) { return transformar(o, M.mover(dx, dy)); }
 // convertir a polilínea (Modificar › Convertir)
 function aPolilinea(o) {
@@ -371,7 +380,7 @@ function pintaObj(L, o, T, k, e, op) {
     for (const t of textosCota(o, e)) L.texto(T(t.p), t.txt.base, t.pt * k * PT * FAC.texto, false, "centro", t.ang, col, t.txt.sup);
     return;
   }
-  if (o.t === "solido") { for (const [a, b] of (o.plano || [])) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(at.lw * k * FAC.grosor, null, col); } if (!o.plano) for (const x of componentes(o)) { caminoObj(L, x, T); L.stroke(at.lw * k, [1 * k, 1 * k], col); } return; }
+  if (o.t === "solido" || o.t === "barrido") { for (const [a, b] of (o.plano || [])) { L.moveTo(T(a)); L.lineTo(T(b)); L.stroke(at.lw * k * FAC.grosor, null, col); } if (!o.plano) for (const x of componentes(o)) { caminoObj(L, x, T); L.stroke(at.lw * k, [1 * k, 1 * k], col); } return; }
   if ((o.material || o.acabado) && typeof pintaMaterialPoli === "function" && !op.sinRelleno && pintaMaterialPoli(L, o, T, k, e, op)) {
     caminoObj(L, o, T); const g0 = guionesDe(at.linea);                 // material y acabado en detalle (materiales.js), y el contorno
     if (g0 === "sin") { L.discard(); return; }
@@ -457,6 +466,9 @@ function geoVP(v) {
   const pol = recorteVP(v).map(S), b = cajaPts(pol);
   return {FR, Mc, e, S, Minv, pol, marco: [[b[0], b[1]], [b[2], b[3]]]};
 }
+/* viewports con proyección: v.vista3d {vista, modo: "oculta" | "discontinua" | "alambre", claseO} y v.corte {a, b, prof, clase, trama, modo, claseO}. Las líneas las calcula
+   tresd.js (LIN3D) y no se guardan: se rehacen solas al cambiar el modelo. El recorte va en mm del plano de la vista */
+let LIN3D = null; const es3DVP = v => !!(v.vista3d || v.corte);
 function capasDeVP(v) { const s = new Set(v.capas && v.capas.length ? v.capas : D.capas.map(c => c.n)), m = MIVIS && MIVIS[v.id] && MIVIS[v.id].capas; return D.capas.filter(c => m && c.n in m ? m[c.n] !== 2 : s.has(c.n)); }
 // visibilidad en el viewport: 0 visible · 1 en gris · 2 invisible. Es del viewport: igual para todos y en el .vwx; encima, lo que cada uno oculte solo en su pantalla
 let MIVIS = null;                                        // lo que quien mira ha ocultado solo para sí (app.js); null al exportar y en el servidor
@@ -471,7 +483,8 @@ function pintaViewport(L, h, v, T, k, op) {
   L.save(); g.pol.forEach((p, i) => i ? L.lineTo(T(p)) : L.moveTo(T(p))); L.close(); L.clip();
   FAC = facVP(v); CLVP = v.estilos || null;
   try {
-    for (const c of capasDeVP(v)) {
+    if (es3DVP(v)) { const l = LIN3D ? LIN3D(v) : (D.lin3d || {})[v.id], o3 = o => { const x = vis(o); if (x !== 2) pintaObj(Lg, o, Tm, k, v.escala, {color: op.color || (x === 1 || o._gris || o.enGris ? gris : null)}); }; if (l) l.forEach(o3); else pintaObj(Lg, {t: "texto", clase: "l-text", p: g.Mc, txt: LIN3D ? "Calculating the view…" : "3D view: open the drawing in the app to see it", pt: 8, alin: "centro"}, Tm, k, v.escala, {}); }
+    else for (const c of capasDeVP(v)) {
       const cg = visCapaVP(v, c.n) === 1;
       const opVP = o => { const x = vis(o); return x === 2 || (o.estudio && !op.estudio) ? {oculto: true} : {color: op.color || (x === 1 || cg ? gris : null), sinEstudio: !op.estudio}; };
       pintaMuros(Lg, c.objetos, Tm, k, v.escala, opVP);
@@ -540,7 +553,7 @@ function areaObj(o) {
   return Math.abs(A) / 2;
 }
 /* ---- superficies: polilíneas cerradas, rectángulos, círculos… con nombre de estancia (o.espacio) */
-function areaNeta(o) { let A = areaObj(o) || 0; for (const h of o.huecos || []) A -= areaObj({t: "polilinea", v: h, cerrada: true}) || 0; return A; }
+function areaNeta(o) { let A = areaObj(o.t === "extrusion" ? {t: "polilinea", v: o.v, cerrada: true} : o) || 0; for (const h of o.huecos || []) A -= areaObj({t: "polilinea", v: h, cerrada: true}) || 0; return A; }
 function espaciosDoc(capasN) {
   const out = []; if (!D) return out;
   for (const c of D.capas) { if (capasN && capasN.length && !capasN.includes(c.n)) continue; const r = l => { for (const o of l) { if (o.t === "grupo") r(o.objetos); else if (o.espacio && !o.estudio) out.push({capa: c.n, nombre: o.espacio, area: areaNeta(o)}); } }; r(c.objetos); }

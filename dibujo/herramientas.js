@@ -164,6 +164,7 @@ const HX = {
   conectar: {clic: conectar, tmp: p => pts.length ? hilo(p) : null, ayuda: () => hx.o1 ? (opt.modoCon || "uno") === "uno" ? "Object to reach" : "Second line, near the end to connect" : "Line to extend or trim, near the end to connect", modo: () => modosM("modoCon", "uno", [["uno", "Single"], ["dos", "Dual"], ["combina", "Dual Combine"]])},
   moverpts: {clic: moverPuntos, tmp: p => pts.length ? hilo(p).concat(sel().slice(0, 300).map(o => mueveObj(clon(o), p[0] - pts[0][0], p[1] - pts[0][1]))) : null, ayuda: () => pts.length ? "To point" : "From point (with the objects selected)", modo: () => "Duplicates " + inpM("hxD", "mpDup", 0) + ' <label><input type="checkbox" data-hc="mpRep"' + (opt.mpRep ? " checked" : "") + "> Distribute in the distance</label>"},
   reformar: {clic() {}, tmp: () => null, ayuda: () => "Drag a vertex or a side · or drag a marquee over several vertices and then drag them together · Shift: add, ortho"},
+  corte: {clic(p) { if (pts.length && dist(pts[0], p) < 1) return; pts.push(p); if (pts.length === 3) { let [a, b, c] = pts; const s = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); if (s < 0) [a, b] = [b, a]; pts = []; tmp = null; ponHerr("sel"); creaSeccion(a, b); return; } ayuda(); }, tmp: p => pts.length === 1 ? [{t: "linea", clase: "l-dashed", a: pts[0], b: p}] : pts.length === 2 ? (() => { let [a, b] = pts; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) < 0) [a, b] = [b, a]; return marcaCorte(a, b, "", escalaAct()).objetos; })() : null, ayuda: () => ["Section line: first point", "Second point", "Click on the side to look towards"][pts.length] || ""},
   medir: {clic(p) { pts.push(p); ayuda(); }, tmp: p => [{t: "polilinea", clase: "l-dotted", cerrada: false, v: pts.concat([p])}], ayuda() { const q = cursorUlt && pts.length ? puntoCursor(...cursorUlt) : null, v = q ? pts.concat([q]) : pts, n = v.length; if (n < 2) return "Tape Measure: first point"; const L = v.slice(1).map((x, i) => dist(x, v[i])), a = v[n - 2], b = v[n - 1]; return "Length " + nfmt(L[L.length - 1]) + " · ΔX " + nfmt(Math.abs(b[0] - a[0])) + " · ΔY " + nfmt(Math.abs(b[1] - a[1])) + " · Angle " + nfmt((grad(Math.atan2(b[1] - a[1], b[0] - a[0])) + 360) % 360) + "°" + (n > 2 ? " · Total " + nfmt(L.reduce((x, y) => x + y, 0)) : "") + ""; }},
   cotarad: {clic: p => clicCotaRadio(p, false), tmp: p => hx.c ? [cotaRadio(p, false)] : null, ayuda: () => hx.c ? "Place the dimension" : "Click a circle or an arc"},
   cotadiam: {clic: p => clicCotaRadio(p, true), tmp: p => hx.c ? [cotaRadio(p, true)] : null, ayuda: () => hx.c ? "Place the dimension" : "Click a circle or an arc"},
@@ -193,7 +194,7 @@ async function dlgMatriz() {
 
 /* ---- editar un símbolo en su sitio: se abre uno, se cambia, y al salir cambian todos */
 function inversa(m) { const d = m[0] * m[3] - m[1] * m[2]; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; }
-const editandoSimbolo = () => pilaGrupo.some(g => g._sim);
+const editandoSimbolo = () => pilaGrupo.some(g => g._sim || g._sol);
 function editaSimbolo(o) {
   if (editandoSimbolo()) { toast("Finish the symbol you are editing first"); return; } const l = listaEdit(), i = l.indexOf(o), def = (D.simbolos || {})[o.nombre]; if (i < 0 || !def) return; const e = escalaAct();
   marca(); const g = {id: nid(), t: "grupo", clase: o.clase, objetos: expandeSimbolo(o, e).map((x, k) => { x.id = nid(); if (!def.objetos[k].clase || def.objetos[k].clase === "None") x._cn = true; return x; }), _sim: {inst: clon(o), e}};
@@ -205,6 +206,28 @@ function cierraSimbolo(g) {
   const buscar = l => { const i = l.indexOf(g); if (i >= 0) { l[i] = inst; return true; } return l.some(o => o.t === "grupo" && buscar(o.objetos)); };
   for (const c of D.capas) if (buscar(c.objetos)) return inst; for (const h of D.hojas) { if (buscar(h.objetos || [])) return inst; for (const v of h.viewports || []) if (buscar(v.anotaciones || [])) return inst; } return inst;
 }
+
+/* ---- Edit Solid: se abre la suma, la resta o la intersección, se cambian sus piezas y al salir se vuelve a calcular */
+function piezasSolido(o) { if (o.aristas) return [o.a]; const l = x => x.t === "solido" && x.op === o.op && !x.aristas ? piezasSolido(x) : [x]; return o.op === "resta" ? l(o.a).concat([o.b]) : l(o.a).concat(l(o.b)); }
+function editaSolido(o) {
+  if (editandoSimbolo()) { toast("Finish what you are editing first"); return; } const l = listaEdit(), i = l.indexOf(o); if (i < 0 || o.bloq) return; marca();
+  const g = {id: o.id, t: "grupo", clase: o.clase, objetos: piezasSolido(clon(o)).map(x => { x.id = nid(); x.clase = x.clase || o.clase; if (x.t !== "extrusion" && window.Tres) Tres.planta(x); return x; }), _sol: {o: clon(o)}};
+  l[i] = g; pilaGrupo.push(g); selec.clear(); ponHerr("sel"); pintaTodo(); toast(o.op === "resta" ? "Editing the solid: the first piece is the body and the others are subtracted. Exit Group to finish" : "Editing the solid: Exit Group to finish", 5000);
+}
+function cierraSolido(g) {
+  const {o} = g._sol, l = g.objetos.filter(x => ["extrusion", "solido", "barrido"].includes(x.t)), sueltos = g.objetos.filter(x => !l.includes(x)); let n = null; const lim = x => { x = clon(x); delete x.id; delete x.plano; return x; };
+  if (o.aristas) { if (l.length) { n = Object.assign({}, o, {a: lim(l[0])}); delete n.cuch; delete n.plano; Tres.planta(n); } sueltos.push(...l.slice(1)); }
+  else if (l.length > 1) { n = Tres.booleana(o.op, l.map(lim)); for (const k of ["clase", "lw", "linea", "pluma", "relleno", "nombre", "material"]) if (o[k] !== undefined) n[k] = o[k]; } else if (l.length) n = clon(l[0]);
+  if (n) n.id = o.id; const buscar = L => { const i = L.indexOf(g); if (i >= 0) { L.splice(i, 1, ...[n].filter(Boolean), ...sueltos); return true; } return L.some(x => x.t === "grupo" && buscar(x.objetos)); }; for (const c of D.capas) if (buscar(c.objetos)) break; return n;
+}
+/* ---- Sweep: un perfil cerrado gira alrededor de un eje. El eje es un Locus elegido con el perfil o, si no, su borde izquierdo */
+async function barrer() {
+  const p = sel().find(o => ["rect", "circulo", "ovalo", "polilinea"].includes(o.t) && (o.t !== "polilinea" || o.cerrada)), e = sel().find(o => o.t === "locus"); if (!p) { toast("Select a closed profile (and a locus for the axis, if it is not its left edge)"); return; }
+  const r = await pideNum("Create Sweep", [["ini", "Start Angle (degrees)", 0], ["ang", "Arc Angle (degrees)", 360], ["z", "Bottom Z (mm)", 0]]); if (!r || !(r.ang > 0)) return; const v = dedup(poliAprox(p)); if (dist(v[0], v[v.length - 1]) < 1e-6) v.pop(); const c = cajaPts(v), x0 = e ? e.p[0] : c[0], y0 = c[1]; let q = v.map(a => [r3(a[0] - x0), r3(a[1] - y0)]);
+  if (q.every(a => a[0] <= 1e-6)) q = q.map(a => [-a[0], a[1]]); if (q.some(a => a[0] < -1e-6)) { toast("The axis crosses the profile: put the locus to one side"); return; }
+  marca(); const o = {id: nid(), t: "barrido", clase: p.clase, v: q, c: [r3(x0), r3(e ? e.p[1] : y0)], z0: r.z, ini: r.ini, ang: Math.min(360, r.ang)}; for (const k of ["lw", "linea", "pluma", "relleno", "nombre"]) if (p[k] !== undefined) o[k] = clon(p[k]); const l = listaEdit(); l.splice(l.indexOf(p), 1, o); if (e) l.splice(l.indexOf(e), 1); if (window.Tres) Tres.planta(o); selec.clear(); selec.add(o); cambiado(); toast("Sweep created: View › Right Isometric to see it in 3D");
+}
+async function mover3D() { const s = sel(); if (!s.length) { toast("Select the objects to move"); return; } const r = await pideNum("Move 3D", [["x", "X (mm)", 0], ["y", "Y (mm)", 0], ["z", "Z (mm)", 0]]); if (!r || !(r.x || r.y || r.z)) return; marca(); for (const o of s) { if (o.bloq) continue; mueveObj(o, r.x, r.y); subeObj(o, r.z); } cambiado(); }
 
 /* ---- tramas propias: a partir de otra, con otra escala, ángulo y grosor (van en el dibujo y pasan al .vwx con su nombre) */
 const nombresTrama = () => { const p = Object.keys((D.recursos || {}).tramas || {}), b = Object.keys(BIB.tramas).filter(t => (BIB.tramas[t].estado || "").startsWith("exacta") && !p.includes(t)); return p.concat(b.sort((a, c) => (/^arv/.test(c) - /^arv/.test(a)) || a.localeCompare(c))); };

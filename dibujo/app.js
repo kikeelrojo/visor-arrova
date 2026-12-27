@@ -92,7 +92,7 @@ let entradas = [], marcado = false;
 function entrante(antes, despues) { if (hist.length || fut.length) entradas.push([antes, despues]); }
 const foto = () => JSON.stringify({D, ids: [...selec].map(o => o.id), n: entradas.length}, sinImg);
 function marca() { hist.push(foto()); if (hist.length > 150) hist.shift(); fut = []; marcado = true; }
-function restaura(s) { const j = JSON.parse(s); for (let k = j.n || 0; k < entradas.length; k++) j.D = Mezcla.doc(entradas[k][0], j.D, entradas[k][1]).doc; j.D.imagenes = D.imagenes; D = j.D; pilaGrupo = []; repara(); selec.clear(); const todos = []; recorreTodo(o => todos.push(o)); for (const o of todos) if (j.ids.includes(o.id)) selec.add(o); for (const o of todos) if (o._sim) pilaGrupo = [o]; for (const h of D.hojas) for (const v of h.viewports || []) if (j.ids.includes(v.id)) selec.add(v); }
+function restaura(s) { const j = JSON.parse(s); for (let k = j.n || 0; k < entradas.length; k++) j.D = Mezcla.doc(entradas[k][0], j.D, entradas[k][1]).doc; j.D.imagenes = D.imagenes; D = j.D; pilaGrupo = []; repara(); selec.clear(); const todos = []; recorreTodo(o => todos.push(o)); for (const o of todos) if (j.ids.includes(o.id)) selec.add(o); for (const o of todos) if (o._sim || o._sol) pilaGrupo = [o]; for (const h of D.hojas) for (const v of h.viewports || []) if (j.ids.includes(v.id)) selec.add(v); }
 function deshacer() { if (!hist.length) return; fut.push(foto()); restaura(hist.pop()); cambiado(); }
 function rehacer() { if (!fut.length) return; hist.push(foto()); restaura(fut.pop()); cambiado(); }
 function repara() { if (anot) { const h = D.hojas.find(x => x.id === anot.hoja.id); const v = h && (h.viewports || []).find(x => x.id === anot.vp.id); anot = v ? {hoja: h, vp: v} : null; } }
@@ -107,7 +107,8 @@ function ponDoc(doc) {
   if (document.activeElement !== $("nombre")) $("nombre").value = D.nombre || "";
   pintaTodo(); BIM.programaChecks();
 }
-function cambiado() { const m = marcado; marcado = false; Proy.alCambiar(m); sucio = true; pintaEstado(); programaGuardar(); pintaPaletas(); pedir(); BIM.programaChecks(); }
+let verDoc = 0;                                          // sube con cada cambio: lo usan las vistas 3D para saber si están al día
+function cambiado() { const m = marcado; marcado = false; Proy.alCambiar(m); sucio = true; pintaEstado(); verDoc++; programaGuardar(); pintaPaletas(); pedir(); if (window.Tres) Tres.refresca(); BIM.programaChecks(); }
 
 /* ---- guardar (Supabase, con control de versión) */
 let tGuardar = null, guardando = false;
@@ -131,7 +132,7 @@ async function guardar_(comoNuevo) {
       for (let n = 0; r.conflicto && n < 5; n++) { if (!await junta()) throw new Error("the drawing is no longer available"); if (Proy.activo()) { guardando = false; return; } doc = docLimpio(); r = await Cuenta.rpc("dib_guardar", {p_id: docId, p_nombre: D.nombre, p_doc: doc, p_version: docVer}); }
       if (r.conflicto) throw new Error("it keeps changing elsewhere");
       if (comoNuevo) Proy.salir();
-      docId = r.id; docVer = r.version; sync = doc;
+      docId = r.id; docVer = r.version; sync = doc; cargaMisVis();
     }
     ls("dib.ultimo", docId); history.replaceState(null, "", "?d=" + docId);
   } catch (e) { mal = true; sucio = true; toast("Could not save: " + e.message + ". Kept on this device."); clearTimeout(tGuardar); tGuardar = setTimeout(guardar, 10000); }
@@ -188,6 +189,8 @@ async function dlgNuevo() {
 async function dlgGuardarComo() { const r = await dialogo("Save As", '<input name="n" value="' + esc(D.nombre + " copia") + '">', [["Cancel", null], ["Save", 1]]); if (!r) return; $("nombre").value = r.f.n; D.nombre = r.f.n; await guardar(true); toast("Saved as «" + D.nombre + "»"); }
 let estadoVwx = null;
 async function aVectorworks() {
+  // las vistas 3D y las secciones llevan sus líneas: las usa el .vwx (secciones) y las ve Claude
+  const v3 = D.hojas.flatMap(h => (h.viewports || []).filter(es3DVP)); if (v3.length && window.Tres) { const l = {}; toast("Preparing the 3D views…", 8000); await new Promise(r => setTimeout(r, 30)); alMom(() => sinMias(() => { for (const v of v3) l[v.id] = (Tres.deVP(v) || []).map(o => { const x = {t: o.t, clase: o.clase}; for (const k of ["a", "b", "v", "cerrada", "huecos", "relleno"]) if (o[k] !== undefined) x[k] = o[k]; if (o._gris) x.enGris = true; return x; }); })); if (JSON.stringify(l) !== JSON.stringify(D.lin3d)) { D.lin3d = l; sucio = true; } } else if (D.lin3d) { delete D.lin3d; sucio = true; }
   if (sucio || !docId) await guardar(); if (!docId) return;
   if (Proy.activo() && !await Proy.antesDeVwx()) return;
   const ver = Proy.activo() ? Proy.version : docVer;
@@ -391,7 +394,7 @@ function exportaIfc() {
 /* ---- Export DWG: lo escribe dwg.js en el navegador (la biblioteca de AutoCAD se carga la primera vez) */
 async function exportaDwg() {
   let r; toast("Writing the DWG…");
-  try { const A = await import("../lib/acad/acad-ts.min.js"); const M0 = MIVIS; MIVIS = null; try { r = DWG.exportar(JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v)), A, {oculta: c => claseVis[c || "l-0.05"] === 2}); } finally { MIVIS = M0; } }
+  try { const A = await import("../lib/acad/acad-ts.min.js"); const M0 = MIVIS; MIVIS = null; try { r = alMom(() => DWG.exportar(JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v)), A, {oculta: c => claseVis[c || "l-0.05"] === 2})); } finally { MIVIS = M0; } }
   catch (e) { console.error(e); toast("The DWG could not be made: " + (e.message || e)); return; }
   const nombre = (D.nombre || "dibujo").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim() + ".dwg";
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([r.datos], {type: "application/acad"})); a.download = nombre; a.click();
@@ -1244,6 +1247,7 @@ function dobleToque(p) {
   if (o && o.t === "texto") { editaTextoEnSitio(o); return; }
   if (o && o.t === "llamada") { editaLlamada(o); return; }
   if (o && o.t === "simbolo") { editaSimbolo(o); return; }
+  if (o && o.t === "solido") { editaSolido(o); return; }
   if (o && o.t === "grupo") { editarGrupo(o); return; }
   if (!o && pilaGrupo.length) { salirGrupo(); return; }
 }
@@ -1318,7 +1322,7 @@ async function dlgEscalar() { const r = await pideNum("Scale Objects", [["fx", "
 function agrupar() { const s = sel(); if (s.length < 1) return; marca(); const l = listaEdit(); const i = Math.max(...s.map(o => l.indexOf(o))); const g = {id: nid(), t: "grupo", clase: "None", objetos: l.filter(o => selec.has(o) && !o.recorte)}; const resto = l.filter(o => !g.objetos.includes(o)); l.length = 0; l.push(...resto); l.splice(Math.min(i - g.objetos.length + 1, l.length), 0, g); selec.clear(); selec.add(g); cambiado(); }
 function desagrupar() { const gs = sel().filter(o => o.t === "grupo"); if (!gs.length) return; marca(); const l = listaEdit(); selec.clear(); for (const g of gs) { const i = l.indexOf(g); l.splice(i, 1, ...g.objetos); g.objetos.forEach(o => selec.add(o)); } cambiado(); }
 function editarGrupo(g) { g = g || sel().find(o => o.t === "grupo"); if (!g) return; pilaGrupo.push(g); selec.clear(); pintaTodo(); }
-function salirGrupo() { if (!pilaGrupo.length) return; let g = pilaGrupo.pop(); const s = g._sim; if (s) g = cierraSimbolo(g); selec.clear(); selec.add(g); if (s) { cambiado(); toast("Symbol «" + g.nombre + "» updated"); } pintaTodo(); }
+function salirGrupo() { if (!pilaGrupo.length) return; let g = pilaGrupo.pop(); const s = g._sim, so = g._sol; if (s) g = cierraSimbolo(g); if (so) g = cierraSolido(g); selec.clear(); if (g) selec.add(g); if (s) { cambiado(); toast("Symbol «" + g.nombre + "» updated"); } if (so) cambiado(); pintaTodo(); }
 function bloquear(b) { if (!sel().length) return; marca(); for (const o of sel()) { if (b) o.bloq = true; else delete o.bloq; } cambiado(); }
 function convertirPoli() { const s = sel().filter(o => ["linea", "rect", "circulo", "ovalo", "arco"].includes(o.t)); if (!s.length) { toast("Select lines, rectangles, circles, ovals or arcs"); return; } marca(); const l = listaEdit(); for (const o of s) { const p = aPolilinea(o); const n = Object.assign({}, p, {id: o.id, clase: o.clase}); for (const k of ["lw", "linea", "pluma", "relleno", "bloq"]) if (o[k] !== undefined) n[k] = o[k]; l[l.indexOf(o)] = n; selec.delete(o); selec.add(n); } cambiado(); }
 function descomponer() {
@@ -1340,6 +1344,7 @@ function unir() {
   marca(); for (const o of s) { if (dist(o.a, x) < dist(o.b, x)) o.a = [x[0], x[1]]; else o.b = [x[0], x[1]]; } cambiado();
 }
 const VISTAS3D = ["Top/Plan", "Top", "Bottom", "Front", "Back", "Left", "Right", "Right Isometric", "Left Isometric", "Right Rear Isometric", "Left Rear Isometric"];
+function en3D(h) { if (!window.Tres) return; if (!Tres.abierto()) Tres.abrir(); if (Tres.abierto()) Tres.pon3(h); }
 function vistaEstandar(v) { if (!window.Tres) return; if (v === "Top/Plan") { Tres.cerrar(); return; } Tres.abrir(v); }
 // Modify › Convert › Convert Copy to Lines: desde la vista actual (si estamos en planta, pasa antes a isométrica derecha)
 function convertirCopiaLineas() { if (!window.Tres) return; if (!Tres.abierto()) { Tres.abrir(); if (!Tres.abierto()) return; } Tres.vista2d(); }
@@ -1380,7 +1385,7 @@ function booleana(op) {
 function descomponerSolido() {
   const s = sel().filter(o => o.t === "solido"); if (!s.length) { toast("Select an added, subtracted or intersected solid"); return; }
   marca(); const l = listaEdit(); selec.clear();
-  for (const o of s) { const i = l.indexOf(o); const partes = [o.a, o.b].map(x => { x.id = x.id || nid(); if (x.t === "solido" && !x.plano) Tres.planta(x); return x; }); l.splice(i, 1, ...partes); partes.forEach(x => selec.add(x)); }
+  for (const o of s) { const i = l.indexOf(o); const partes = [o.a, o.b].filter(Boolean).map(x => { x.id = x.id || nid(); if (x.t === "solido" && !x.plano) Tres.planta(x); return x; }); l.splice(i, 1, ...partes); partes.forEach(x => selec.add(x)); }
   cambiado();
 }
 function dedup(v) { const out = []; for (const q of v) if (!out.length || dist(q, out[out.length - 1]) > 1e-6) out.push(q); if (out.length > 2 && dist(out[0], out[out.length - 1]) < 1e-6) out.pop(); return out; }
@@ -1441,10 +1446,10 @@ function superficie(op) {
 const MENUS = {
   archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", guardarDibujo, "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Download Backup (.json)", descargarJson], ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
-  vista: () => [["Zoom", null, "", false, [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
+  vista: () => [["Zoom", null, "", false, [["Fit to Window", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], ["Create Section Viewport…", () => { if (vista.tipo !== "capa") irVista("capa"); if (window.Tres) Tres.cerrar(); ponHerr("corte"); }], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
   modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⇧⌘M"], ["Move by Points", () => ponHerr("moverpts")], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")], "-", ["Distribute Horizontally (equal gaps)", () => repartir(0)], ["Distribute Vertically (equal gaps)", () => repartir(1)], ["Distribute Centers Horizontally", () => repartir(0, true)], ["Distribute Centers Vertically", () => repartir(1, true)]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], ["New or Edit Hatch…", () => nuevaTrama((sel()[0] && (atrib(sel()[0]).relleno || {}).trama) || "")], "-", ["Fillet", () => ponHerr("empalme")], ["Chamfer", () => ponHerr("chaflan")], ["Split", () => ponHerr("partir")], ["Connect/Combine", () => ponHerr("conectar")], ["Reshape", () => ponHerr("reformar")], ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], ["Edit Symbol", () => { const o = sel().find(x => x.t === "simbolo"); if (o) editaSimbolo(o); else toast("Select a symbol"); }], "-", ["Divide…", dividir], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
-  modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
+  modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], ["Sweep…", barrer], ["Push/Pull", () => en3D("push")], "-", ["Fillet Edge", () => en3D("redondeo")], ["Chamfer Edge", () => en3D("chaflan")], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Edit Solid", () => { const o = sel().find(x => x.t === "solido"); if (o) editaSolido(o); else toast("Select a solid"); }], ["Decompose Solid", descomponerSolido], "-", ["Move 3D…", mover3D], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
 };
 MENUS.aec = () => [["Wall", () => ponHerr("muro"), "W"], ["Door / Window / Opening", () => ponHerr("abertura"), "O"], ["Space", () => ponHerr("espacio")], "-", ["Redraw as Polylines (walls, objects)", BIM.redibuja], ["Create Walls from Drawing", BIM.murosDesdeDibujo], ["Create Spaces from Walls", BIM.espacios], "-", ["Mark as Study", () => BIM.estudio(true)], ["Unmark Study", () => BIM.estudio(false)], "-", ["Check Drawing…", BIM.abrePanel], ["Check Settings…", BIM.ajustes], "-", ["Export IFC", exportaIfc]];
 MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Import DWG/DXF…", () => importaDwg()], ["Import PDF as Vectors…", BIM.importaPdfVector], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
@@ -1592,7 +1597,7 @@ const GROSORES = [0.03, 0.05, 0.07, 0.10, 0.13, 0.18, 0.25, 0.35, 0.50, 0.70];
 const hex = c => "#" + (c || [0, 0, 0]).map(x => ("0" + x.toString(16)).slice(-2)).join("");
 const deHex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 function pintaPaletas() { pintaBarra(); Proy.pinta(); pintaAtr(); pintaInfo(); pintaNav(); }
-function pintaTodo() { cargaMisVis(); pintaPaletas(); ayuda(); pedir(); }
+function pintaTodo() { cargaMisVis(); verDoc++; if (window.Tres) Tres.refresca(); pintaPaletas(); ayuda(); pedir(); }
 function valorComun(lista, f) { const v = lista.map(f); return v.every(x => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : "—"; }
 /* ---- Attributes: muestras visuales (como la paleta de Vectorworks): relleno/trama, pluma, grosor y tipo de línea tal como quedan */
 const PXMM = 4;   // px de muestra por mm de papel
@@ -1657,7 +1662,7 @@ function abrePopTramas(ancla, tr, actual) {
 const nfmt = x => (Math.round(x * 100) / 100).toString().replace(".", ",");
 const pnum = v => parseFloat(String(v).replace(",", "."));
 /* ---- Object Info: lo que se ve y se cambia del objeto sin redibujar (a la manera de la paleta de Vectorworks) */
-const TIPOS = {muro: ["Wall", "Walls"], locus: ["Locus", "Loci"], tabla: ["Area Schedule", "Area Schedules"], imagen: ["Image", "Images"], simbolo: ["Symbol", "Symbols"], linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], cotar: ["Radial Dimension", "Radial Dimensions"], cotang: ["Angular Dimension", "Angular Dimensions"], llamada: ["Callout", "Callouts"], grupo: ["Group", "Groups"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
+const TIPOS = {barrido: ["Sweep", "Sweeps"], muro: ["Wall", "Walls"], locus: ["Locus", "Loci"], tabla: ["Area Schedule", "Area Schedules"], imagen: ["Image", "Images"], simbolo: ["Symbol", "Symbols"], linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], cotar: ["Radial Dimension", "Radial Dimensions"], cotang: ["Angular Dimension", "Angular Dimensions"], llamada: ["Callout", "Callouts"], grupo: ["Group", "Groups"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
 function resumenTipos(lista) { const n = {}; for (const o of lista) n[o.t] = (n[o.t] || 0) + 1; return Object.entries(n).map(([t, k]) => k + " " + (TIPOS[t] ? TIPOS[t][k > 1 ? 1 : 0] : t)).join(", "); }
 // longitud y área (mm, mm²) de lo que dibuja el objeto
 const fmtL = mm => nfmt(mm), fmtA = mm2 => (mm2 / 1e6).toFixed(2).replace(".", ",") + " m²";
@@ -1755,7 +1760,8 @@ function pintaInfo() {
     case "llamada": h += fila("Text Size", [inp("cpt", o.pt || 6)]) + '<div class="botones"><button class="btn" id="bEdLl">Edit Callout…</button></div>'; break;
     case "grupo": h += fila("Contains", [ro(resumenTipos(o.objetos))], true) + '<div class="botones"><button class="btn" id="bEdGr">Edit Group</button><button class="btn" id="bDesag">Ungroup</button></div>'; break;
     case "muro": h += BIM.info(o); break;
-    case "solido": h += fila("Operation", [ro(({suma: "Add", resta: "Subtract", interseccion: "Intersect"})[o.op] + ' · ' + componentes(o).length + ' extrudes')], true) + '<div class="botones"><button class="btn" id="bDescSol">Decompose</button></div>'; break;
+    case "solido": h += fila("Operation", [ro(({suma: "Add", resta: "Subtract", interseccion: "Intersect", redondeo: "Fillet", chaflan: "Chamfer"})[o.op] + ' · ' + (o.aristas ? o.aristas.length + ' edges' : componentes(o).length + ' pieces'))], true) + '<div class="botones"><button class="btn" id="bEdSol">Edit Solid</button><button class="btn" id="bDescSol">Decompose</button></div>' + (o.aristas ? fila(o.op === "redondeo" ? "Radius" : "Setback", [inp("cantor", o.r)]) : ""); break;
+    case "barrido": h += fila("Bottom", [inp("z0", o.z0 || 0)]) + fila("Start · Arc", [inp("bini", o.ini || 0), inp("bang", o.ang || 360)]) + fila("Center", [inp("cx", o.c[0]), inp("cy", o.c[1])]); break;
   }
   if (una && (esCerrado(o) || o.t === "extrusion")) h += fila("Space Name", ['<input data-k="espacio" value="' + esc(o.espacio || "") + '" placeholder="room name → area schedule">']) + (o.huecos ? fila("Net Area", [ro(fmtA(areaNeta(o)))], true) : "");
   if (una && o.t === "simbolo") h += fila("Symbol", ['<select data-k="snombre">' + Object.keys(D.simbolos || {}).sort().map(n => '<option' + (n === o.nombre ? " selected" : "") + '>' + esc(n) + '</option>').join("") + '</select>']) + fila("Rotation · Scale", [inp("sgiro", o.giro || 0), inp("sesc", o.escala || 1)]) + '<div class="botones"><button class="btn" id="bSimGr">Convert to Group</button></div>';
@@ -1779,6 +1785,7 @@ function pintaInfo() {
   if ($("bVIns")) $("bVIns").onclick = () => { marca(); const n = o.v.length, a = o.v[vSel], b2 = o.v[(vSel + 1) % n], nx = vSel === n - 1 && !(o.cerrada || o.t === "extrusion") ? [a[0] + (a[0] - o.v[vSel - 1][0]) / 2, a[1] + (a[1] - o.v[vSel - 1][1]) / 2] : [(a[0] + b2[0]) / 2, (a[1] + b2[1]) / 2]; o.v.splice(vSel + 1, 0, nx); vSel++; cambiado(); };
   if ($("bVDel")) $("bVDel").onclick = () => { if (o.v.length <= 2) return; marca(); o.v.splice(vSel, 1); vSel = Math.max(0, vSel - 1); cambiado(); };
   if ($("bEdLl")) $("bEdLl").onclick = () => editaLlamada(o);
+  if ($("bEdSol")) $("bEdSol").onclick = () => editaSolido(o);
   if ($("bEdGr")) $("bEdGr").onclick = () => editarGrupo(o);
   if ($("bCalib")) $("bCalib").onclick = () => calibraFondo();
   if ($("bSimGr")) $("bSimGr").onclick = simboloAGrupo;
@@ -1826,7 +1833,7 @@ function cambiaInfo(k, v, s, g) {
     case "vx": o.v[vSel][0] = n; break; case "vy": o.v[vSel][1] = n; break;
     case "vtipo": { const q = o.v[vSel]; o.v[vSel] = v === "arco" ? [q[0], q[1], "arco", q[2] === "arco" ? +q[3] || 0 : 0] : v === "bezier" || v === "cubica" ? [q[0], q[1], v] : [q[0], q[1]]; break; }
     case "vr": if (o.v[vSel][2] === "arco") o.v[vSel][3] = Math.max(0, n); break;
-    case "z0": o.z0 = n; break; case "eh": o.h = n; break;
+    case "z0": o.z0 = n; break; case "eh": o.h = n; break; case "bini": o.ini = n; Tres.planta(o); break; case "bang": o.ang = Math.min(360, n); Tres.planta(o); break; case "cantor": if (n > 0) { o.r = n; delete o.cuch; Tres.planta(o); } break;
     case "tx": o.p[0] = n; break; case "ty": o.p[1] = n; break; case "txt": o.txt = v; break; case "pt": o.pt = n; break; case "tgiro": o.giro = n; break;
     case "negrita": o.negrita = v; break; case "cursiva": o.cursiva = v; break; case "alin": o.alin = v; break;
     case "d": o.d = n; break; case "ctexto": if (v) o.texto = v; else delete o.texto; break; case "cpt": if (n > 0) o.pt = n; break;
@@ -2053,9 +2060,9 @@ async function crearViewport() {
     '<label>Drawing Title<input name="t" value=""></label>' +
     '<label>Scale<select name="e">' + [1, 2, 5, 10, 20, 25, 50, 75, 100, 200, 250, 300, 400, 500, 1000].map(e => '<option value="' + e + '"' + (e === capaAct().escala ? " selected" : "") + '>1:' + e + '</option>').join("") + '</select></label>' +
     '<div class="gris">Layers</div>' + D.capas.map(c => '<label><input type="checkbox" name="c_' + c.id + '"' + (visibles.includes(c) ? " checked" : "") + '> ' + esc(c.n) + '</label>').join("") +
-    '<div class="gris">Projection: Top/Plan · Render Mode: Wireframe · Classes: as they are now</div>';
+    (window.Tres ? '<label>View<select name="v3">' + opcSel([["", "Top/Plan"]].concat(Tres.abierto() ? [["actual", "As in the 3D view now"]] : [], Tres.DIRS().map(d => [d, d])), Tres.abierto() ? "actual" : "") + '</select></label><label>Render (3D views)<select name="m3">' + opcSel(MODOS3D, "oculta") + '</select></label>' : "") + '<div class="gris">Classes: as they are now</div>';
   const r = await dialogo("Create Viewport", html, [["Cancel", null], ["OK", 1]]); if (!r) return;
-  const e = +r.f.e, capas = D.capas.filter(c => r.f["c_" + c.id]);
+  const e = +r.f.e, capas = D.capas.filter(c => r.f["c_" + c.id]), dir3 = r.f.v3 === "actual" ? Tres.dirActual() : null;
   if (!capas.length) { toast("Choose at least one layer"); return; }
   marca();
   let h = D.hojas.find(x => x.id === r.f.h);
@@ -2071,6 +2078,7 @@ async function crearViewport() {
   const clases = {}; for (const [k, x] of Object.entries(claseVis)) if (x) clases[k] = x === 1 ? "gris" : false;
   const v = {id: nid(), n: r.f.n || "Viewport", escala: e, centro: [libreX / 2, P[1] / 2], capas: capas.map(c => c.n), recorte: [[Mc[0] - w / 2, Mc[1] - hh / 2], [Mc[0] + w / 2, Mc[1] - hh / 2], [Mc[0] + w / 2, Mc[1] + hh / 2], [Mc[0] - w / 2, Mc[1] + hh / 2]], clases, anotaciones: []};
   if (r.f.t) v.titulo = r.f.t;
+  if (r.f.v3) { v.vista3d = {vista: r.f.v3, modo: r.f.m3}; if (r.f.v3 === "actual") { v.vista3d.vista = "Custom View"; v.vista3d.dir = dir3; } Tres.cerrar(); if (!Tres.encuadraVP(v)) { hist.pop(); toast("There are no solids or walls in those layers"); return; } const q3 = cajaPts(v.recorte); w = q3[2] - q3[0]; hh = q3[3] - q3[1]; }
   (h.viewports = h.viewports || []).push(v); generaCajetin(h);
   irVista(h.id); selec.clear(); selec.add(v); ponHerr("sel"); cambiado(); encuadrar();
   if (w / e > libreX || hh / e > P[1]) toast("At 1:" + e + " the viewport is larger than the sheet: change the scale in Object Info");

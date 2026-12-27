@@ -4,6 +4,41 @@
 
 /* ======================================================================== paleta Object Info de un viewport */
 const leeEsc = t => { const m = String(t).trim().match(/^(?:1\s*[:_/]\s*)?([\d.,]+)$/), n = m ? pnum(m[1]) : NaN; return n > 0 ? n : NaN; };
+// proyección de un viewport, como en Object Info de Vectorworks: View, Background Render; y lo propio de una sección
+const MODOS3D = [["oculta", "Hidden Line"], ["discontinua", "Dashed Hidden Line"], ["alambre", "Wireframe"]];
+const opcSel = (l, v) => l.map(([k, t]) => '<option value="' + esc(k) + '"' + (k === v ? " selected" : "") + '>' + esc(t) + '</option>').join("");
+const NOM_VISTA = v => v.corte ? "Section" : !v.vista3d ? "Top/Plan" : v.vista3d.dir ? "Custom View" : v.vista3d.vista;
+function vista3dVP(o) {
+  if (!window.Tres) return ""; const w = o.corte || o.vista3d, cl = clasesLista().map(c => [c, c]);
+  return '<div class="vpT">' + (o.corte ? "Section" : "View") + '</div>' + (o.corte ? fila("Depth", ['<input data-k3="prof" inputmode="decimal" value="' + (o.corte.prof ? nfmt(o.corte.prof) : "") + '" placeholder="infinite">']) + fila("Cut Class", ['<select data-k3="clase">' + opcSel(cl, o.corte.clase || "l-0.18") + '</select>']) + fila("Cut Fill", ['<select data-k3="trama">' + opcSel([["", "White"]].concat(nombresTrama().map(t => [t, t])), o.corte.trama || "") + '</select>']) + fila("Beyond Class", ['<select data-k3="claseV">' + opcSel(cl, o.corte.claseV || "l-0.05") + '</select>'])
+    : fila("View", ['<select data-k3="vista">' + opcSel([["Top/Plan", "Top/Plan"]].concat(Tres.DIRS().map(d => [d, d]), o.vista3d && o.vista3d.dir ? [["dir", "Custom View"]] : [], Tres.abierto() || Tres.hayVista() ? [["actual", "As in the 3D view now"]] : []), !o.vista3d ? "Top/Plan" : o.vista3d.dir ? "dir" : o.vista3d.vista) + '</select>'])) +
+    (w ? fila("Render", ['<select data-k3="modo">' + opcSel(MODOS3D, w.modo || "oculta") + '</select>']) + (w.modo === "discontinua" ? fila("Hidden Class", ['<select data-k3="claseO">' + opcSel(cl, w.claseO || "l-dotted") + '</select>']) : "") + '<div class="botones">' + (o.corte ? '<button class="btn" id="bGiraC">Reverse Direction</button>' : "") + '<button class="btn" id="bEnc3">Fit Crop to Drawing</button></div>' : "");
+}
+function ataVista3d(p, o) {
+  p.querySelectorAll("[data-k3]").forEach(i => i.onchange = () => {
+    marca(); const k = i.dataset.k3, x = i.value, w = o.corte || o.vista3d;
+    if (k === "vista") { if (x === "dir") return; if (x === "Top/Plan") { delete o.vista3d; const c = cajaCapas(capasDeVP(o)); if (c) recentraVP(o, c); } else { o.vista3d = Object.assign({modo: "oculta"}, o.vista3d, {vista: x}); delete o.vista3d.dir; if (x === "actual") { o.vista3d.vista = "Custom View"; o.vista3d.dir = Tres.dirActual(); } if (!Tres.encuadraVP(o)) toast("There are no solids or walls in its layers"); } }
+    else if (k === "prof") { const n = pnum(x); if (n > 0) w.prof = n; else delete w.prof; } else if (x) w[k] = x; else delete w[k];
+    cambiado();
+  });
+  if ($("bEnc3")) $("bEnc3").onclick = () => { marca(); Tres.encuadraVP(o); cambiado(); }; if ($("bGiraC")) $("bGiraC").onclick = () => { marca(); [o.corte.a, o.corte.b] = [o.corte.b, o.corte.a]; Tres.encuadraVP(o); cambiado(); };
+}
+function cajaCapas(capas) { let c = null; for (const k of capas) for (const o of k.objetos) { escalaPintado = k.escala; const q = cajaObj(o); if (isFinite(q[0])) c = c ? [Math.min(c[0], q[0]), Math.min(c[1], q[1]), Math.max(c[2], q[2]), Math.max(c[3], q[3])] : q; } return c; }
+function recentraVP(v, c) { const w = (c[2] - c[0]) * 0.03, h = (c[3] - c[1]) * 0.03; v.recorte = rectR([c[0] - w, c[1] - h, c[2] + w, c[3] + h]); }
+/* Create Section Viewport: la línea del corte en planta, el lado hacia el que se mira y el viewport en una hoja */
+async function creaSeccion(a, b) {
+  const capas = D.capas.filter(c => visCapa(c) !== 2), usadas = D.hojas.flatMap(h => (h.viewports || []).filter(v => v.corte)).length, letra = String.fromCharCode(65 + usadas % 26), cl = clasesLista().map(c => [c, c]);
+  const r = await dialogo("Create Section Viewport", '<label>Name<input name="n" value="Section ' + letra + '"></label><label>Create on Layer<select name="h">' + opcSel(D.hojas.map(h => [h.id, h.n + (h.titulo ? " · " + h.titulo : "")]).concat([["nueva", "New Sheet Layer…"]]), (D.hojas[0] || {}).id || "nueva") + '</select></label><label>Scale 1:<input name="e" inputmode="decimal" value="' + nfmt(capaAct().escala) + '"></label><label>Depth beyond the cut (mm, empty: infinite)<input name="p" inputmode="decimal"></label><label>Cut Class<select name="cl">' + opcSel(cl, "l-0.18") + '</select></label><label>Cut Fill<select name="tr">' + opcSel([["", "White"]].concat(nombresTrama().map(t => [t, t])), "") + '</select></label><label>Render<select name="m">' + opcSel(MODOS3D, "oculta") + '</select></label>' + chkP("marca", "Draw the section line in this layer", true) + '<b style="display:block;margin-top:8px">Layers</b>' + D.capas.map(c => chkP("c_" + c.id, esc(c.n), capas.includes(c))).join(""), [["Cancel", null], ["OK", 1]]);
+  if (!r) return; const cs = D.capas.filter(c => r.f["c_" + c.id]).map(c => c.n); if (!cs.length) { toast("Choose at least one layer"); return; } marca(); const h = hojaPara(r.f.h, r.f.n), v = {id: nid(), n: r.f.n || "Section", escala: leeEsc(r.f.e) || capaAct().escala, centro: [papelDe(h)[0] / 2, papelDe(h)[1] / 2], recorte: rectR([-1000, -1000, 1000, 1000]), capas: cs, anotaciones: [], rotulo: {}, corte: {a: a.map(r3), b: b.map(r3), modo: r.f.m, clase: r.f.cl}}; if (pnum(r.f.p) > 0) v.corte.prof = pnum(r.f.p); if (r.f.tr) v.corte.trama = r.f.tr;
+  if (!Tres.encuadraVP(v)) { hist.pop(); toast("That line does not cut any solid or wall of those layers"); return; }
+  if (r.f.marca) capaAct().objetos.push(marcaCorte(a, b, letra, capaAct().escala)); h.viewports.push(v); irVista(h.id); selec.clear(); selec.add(v); ponHerr("sel"); cambiado(); encuadrar();
+}
+// marca del corte en planta: línea, flechas hacia donde se mira y la letra en cada extremo
+function marcaCorte(a, b, letra, e) {
+  const L = dist(a, b), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = [-u[1], u[0]], P = (p, x, y) => [r3(p[0] + u[0] * x * e + n[0] * y * e), r3(p[1] + u[1] * x * e + n[1] * y * e)], o = [{t: "linea", clase: "l-dashed", a: a.map(r3), b: b.map(r3)}];
+  for (const p of [a, b]) o.push({t: "linea", clase: "l-0.18", a: p.map(r3), b: P(p, 0, 5)}, {t: "polilinea", cerrada: true, clase: "l-0.05", relleno: {color: [0, 0, 0]}, v: [P(p, 0, 7), P(p, -0.7, 5), P(p, 0.7, 5)]}, {t: "texto", clase: "l-text", p: P(p, 0, 8.6), txt: letra, pt: 8, negrita: true, alin: "centro", en_modelo: true}); o.forEach(x => x.id = nid()); return {id: nid(), t: "grupo", clase: "None", nombre: "Section " + letra, objetos: o};
+}
+function hojaPara(id, titulo) { let h = D.hojas.find(x => x.id === id); if (h) { h.viewports = h.viewports || []; return h; } const n = "P-" + String(D.hojas.length + 1).padStart(2, "0"), otra = D.hojas.find(x => x.cajetin); h = {id: nid(), n, titulo: titulo || "", papel: D.papel || [841, 594], objetos: [], viewports: []}; h.cajetin = otra ? {proyecto: otra.cajetin.proyecto, emplazamiento: otra.cajetin.emplazamiento, promotor: otra.cajetin.promotor, fase: otra.cajetin.fase, codigo: n, norte: otra.cajetin.norte} : {proyecto: D.nombre, codigo: n}; D.hojas.push(h); generaCajetin(h); return h; }
 let soloYo = false;                                      // Layers y Classes de un viewport: ¿cambia para todos o solo en mi pantalla?
 const nMias = v => { const m = misVis[v.id] || {}; return Object.keys(m.clases || {}).length + Object.keys(m.capas || {}).length; };
 const paraQuien = v => '<div class="paraQ"><button type="button" class="btn' + (soloYo ? "" : " on") + '" data-pq="0">For everyone</button><button type="button" class="btn' + (soloYo ? " on" : "") + '" data-pq="1">Only me' + (nMias(v) ? " (" + nMias(v) + ")" : "") + '</button>' + (nMias(v) ? '<button type="button" class="btn" data-pq="x">Reset mine</button>' : "") + '</div><p class="notaVP">' + (soloYo ? "Only on your screen: nobody else sees it and the PDF ignores it, unless you ask for it when exporting." : "It is part of the drawing: the same for everyone, in the PDF and in Vectorworks.") + '</p>';
@@ -17,7 +52,7 @@ function infoViewport(p, o) {
     fila("Name", ['<input data-k="n" value="' + esc(o.n || "") + '">']) +
     fila("Scale 1:", ['<input data-k="escala" list="escVP" inputmode="decimal" value="' + nfmt(o.escala) + '"><datalist id="escVP">' + [1, 2, 5, 10, 20, 25, 50, 75, 100, 200, 250, 300, 400, 500, 1000].map(e => '<option value="' + e + '">').join("") + '</datalist>']) +
     (recto ? fila("ΔX · ΔY", [inp("w", (g.FR[2] - g.FR[0]) / o.escala), inp("h", (g.FR[3] - g.FR[1]) / o.escala)]) : "") + fila("Center (sheet)", [inp("cx", o.centro[0]), inp("cy", o.centro[1])]) + fila("Rotation", [inp("giro", o.giro || 0)]) +
-    '<div class="vpT">Layers and Classes</div>' + paraQuien(o) + '<div class="lista"><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>visible · grayed · invisible</span></div>' + conGrupos(D.capas.map(c => c.n).reverse(), "k", visL, n => '<div class="f" data-cvp="' + esc(n) + '">' + VIS3(visL(n), "data-x") + '<span class="n">' + esc(n) + '</span></div>', true) + '</div>' +
+    vista3dVP(o) + '<div class="vpT">Layers and Classes</div>' + paraQuien(o) + '<div class="lista"><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>visible · grayed · invisible</span></div>' + conGrupos(D.capas.map(c => c.n).reverse(), "k", visL, n => '<div class="f" data-cvp="' + esc(n) + '">' + VIS3(visL(n), "data-x") + '<span class="n">' + esc(n) + '</span></div>', true) + '</div>' +
     '<div class="vpT">What is shown and how</div><div class="botones"><button class="btn" id="bClasesVP">Classes…' + (nEst ? " (" + nEst + " overridden)" : "") + '</button><button class="btn" id="bAvanzVP">Advanced Properties…' + (av ? " •" : "") + '</button><button class="btn" id="bAplicaVP">Apply to other viewports…</button></div>' +
     '<div class="vpT">Crop</div><div class="botones"><button class="btn" id="bRecPol">Draw Crop</button><button class="btn" id="bRecSel">Crop with Shape</button>' + (recto ? "" : '<button class="btn" id="bRecRec">Rectangle</button>') + '<button class="btn" id="bMoverDib">Pan Drawing…</button></div>' +
     fila("Crop Visible", ['<select data-k="borde"><option value="">No</option>' + clasesLista().map(c => '<option' + (c === o.borde ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>']) +
@@ -35,7 +70,7 @@ function infoViewport(p, o) {
     if (k === "rotulo") { if (i.checked) o.rotulo = {}; else delete o.rotulo; } if (k === "rnum") o.rotulo.num = i.value.trim(); if (k === "rpt") o.rotulo.pt = n; if (k === "resc") o.rotulo.escala = i.checked;
     cambiado();
   });
-  const ponL = (l, vis) => { if (soloYo) { for (const n of l) ponMia(o, "capas", n, vis); pintaInfo(); pedir(); return; } marca(); for (const n of l) ponCapaVP(o, n, vis); cambiado(); };
+  ataVista3d(p, o); const ponL = (l, vis) => { if (soloYo) { for (const n of l) ponMia(o, "capas", n, vis); pintaInfo(); pedir(); return; } marca(); for (const n of l) ponCapaVP(o, n, vis); cambiado(); };
   p.querySelectorAll("[data-cvp] i").forEach(i => i.onclick = () => ponL([i.closest("[data-cvp]").dataset.cvp], +i.dataset.vis)); ataGrupos(p, () => D.capas.map(c => c.n), ponL, pintaInfo);
   p.querySelectorAll("[data-pq]").forEach(b => b.onclick = () => { if (b.dataset.pq === "x") { delete misVis[o.id]; guardaMisVis(); pedir(); } else soloYo = b.dataset.pq === "1"; pintaInfo(); });
   $("bAnot").onclick = () => entraAnot(o); $("bAlinVP").onclick = () => alineaViewport(o); $("bClasesVP").onclick = () => dlgClasesVP(o); $("bAvanzVP").onclick = () => dlgAvanzadoVP(o); $("bAplicaVP").onclick = () => dlgAplicaVP(o);
@@ -165,6 +200,7 @@ async function cargaImagenes(doc) {
   const faltan = () => conDoc(doc, () => ims.some(o => doc.imagenes && doc.imagenes[o.img] && !imagenDe(o))); for (let n = 0; n < 60 && faltan(); n++) await new Promise(ok => setTimeout(ok, 50));
 }
 // lista: [{doc, h}]. Devuelve un PDF de jsPDF con una página por hoja y su marcador
+const alMom = f => window.Tres ? Tres.alMomento(f) : f();
 async function hazPdf(lista, o, aviso) {
   const {jsPDF} = window.jspdf; let pdf = null, n = 0; const g = Math.round(255 * o.gris / 100), gris = [g, g, g];
   for (const {doc, h} of lista) {
@@ -176,8 +212,8 @@ async function hazPdf(lista, o, aviso) {
       if (pdf.outline) pdf.outline.add(null, h.n + (h.titulo ? " · " + h.titulo : ""), {pageNumber: n});
       try {
         FACB.grosor = o.mantenerGrosor && e !== 1 ? 1 / e : 1;
-        if (o.rasterizar) rasterizaHoja(pdf, h, Q, e, ox, oy, o.ppp, {gris, fondos: o.fondos});
-        else { const L = lienzoPdf(pdf); if (o.fondos) L.imagen = imagenPdf(pdf, o.ppp); pintaHoja(L, h, p => [ox + p[0] * e, Q[1] - (oy + p[1] * e)], e, {gris}); }
+        if (o.rasterizar) alMom(() => rasterizaHoja(pdf, h, Q, e, ox, oy, o.ppp, {gris, fondos: o.fondos}));
+        else { const L = lienzoPdf(pdf); if (o.fondos) L.imagen = imagenPdf(pdf, o.ppp); alMom(() => pintaHoja(L, h, p => [ox + p[0] * e, Q[1] - (oy + p[1] * e)], e, {gris})); }
       } finally { FACB.grosor = 1; FAC = facVP(null); anot = an; }
     }); } finally { MIVIS = M0; }
   }
@@ -256,7 +292,7 @@ async function publicar() {
     const av = (n, h) => toast("Publishing " + h.n + " (" + n + "/" + hojas.length + ")…", 60000);
     if (o.pdf && o.uno && hojas.length) pon(base, ".pdf", new Uint8Array((await hazPdf(hojas, o, av)).output("arraybuffer")));
     if (o.pdf && !o.uno) for (let k = 0; k < hojas.length; k++) pon(limpiaN(hojas[k].h.n + (hojas[k].h.titulo ? " " + hojas[k].h.titulo : "")), ".pdf", new Uint8Array((await hazPdf([hojas[k]], o, (_, h) => av(k + 1, h))).output("arraybuffer")));
-    if (o.dwg) { const A = await import("../lib/acad/acad-ts.min.js"); for (const doc of new Set(hojas.map(x => x.doc))) { const d = JSON.parse(JSON.stringify(doc, (k, v) => k.charAt(0) === "_" ? undefined : v)), si = hojas.filter(x => x.doc === doc).map(x => x.h.id); d.hojas = si.map(id => d.hojas.find(h => h.id === id)); const x = sinMias(() => DWG.exportar(d, A, {oculta: c => claseVis[c || "l-0.05"] === 2})); pon(limpiaN(doc === D ? D.nombre : doc.nombre), ".dwg", new Uint8Array(x.datos)); } }
+    if (o.dwg) { const A = await import("../lib/acad/acad-ts.min.js"); for (const doc of new Set(hojas.map(x => x.doc))) { const d = JSON.parse(JSON.stringify(doc, (k, v) => k.charAt(0) === "_" ? undefined : v)), si = hojas.filter(x => x.doc === doc).map(x => x.h.id); d.hojas = si.map(id => d.hojas.find(h => h.id === id)); const x = sinMias(() => alMom(() => DWG.exportar(d, A, {oculta: c => claseVis[c || "l-0.05"] === 2}))); pon(limpiaN(doc === D ? D.nombre : doc.nombre), ".dwg", new Uint8Array(x.datos)); } }
   } catch (e) { console.error(e); toast("Could not publish: " + (e.message || e), 7000); return; }
   if (!arch.length) { toast("Nothing was published"); return; }
   if (arch.length === 1) descarga(new Blob([arch[0][1]], {type: /pdf$/.test(arch[0][0]) ? "application/pdf" : "application/acad"}), arch[0][0]); else descarga(hazZip(arch), base + ".zip");

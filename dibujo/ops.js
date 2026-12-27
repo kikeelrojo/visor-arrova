@@ -59,11 +59,11 @@ const Ops = (() => {
   function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
   const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
   function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
-  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "barrido", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
   function compruebaObj(o) {
     if (!o || typeof o !== "object") fallo("object missing");
     if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
-    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
+    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], barrido: ["c"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
     for (const k of req) pt(o[k], o.t + "." + k);
     if (o.t === "polilinea" || o.t === "extrusion") { if (!Array.isArray(o.v) || o.v.length < 2) fallo(o.t + ".v needs 2+ vertices"); o.v.forEach(v => pt(v, o.t + ".v")); }
     if (o.t === "grupo") { if (!Array.isArray(o.objetos)) fallo("grupo.objetos must be a list"); o.objetos.forEach(compruebaObj); }

@@ -159,13 +159,13 @@ function extrusionesMuros(lista, capa) {
   for (const [k, ws] of grupos) {
     const [alt, z0] = k.split("|").map(Number);
     let poli; try { poli = window.PC.union(...ws.map(w => { const c = cuerpoMuro(w, muros); return [c.concat([c[0]])]; })); const hs = ws.flatMap(w => (w.aberturas || []).map(ab => { const r = rectAbertura(w, ab); return [r.concat([r[0]])]; })); if (hs.length) poli = window.PC.difference(poli, ...hs); } catch (e) { continue; }
-    for (const pol of poli) out.push({t: "extrusion", v: pol[0].slice(0, -1), huecos: pol.slice(1).map(r => r.slice(0, -1)), z0: zc + z0, h: alt, _muro: true});
+    for (const pol of poli) out.push({t: "extrusion", v: pol[0].slice(0, -1), huecos: pol.slice(1).map(r => r.slice(0, -1)), z0: zc + z0, h: alt, _muro: true, clase: ws[0].clase, relleno: ws[0].relleno});
     for (const w of ws) for (const ab of w.aberturas || []) {
       const {u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), t0 = ab.pos - ab.ancho / 2, t1 = ab.pos + ab.ancho / 2;
       const A = [w.a[0] + u[0] * t0, w.a[1] + u[1] * t0], B = [w.a[0] + u[0] * t1, w.a[1] + u[1] * t1], v = [masN(A, n, oR), masN(B, n, oR), masN(B, n, oL), masN(A, n, oL)];
       const bajo = ab.tipo === "ventana" ? +ab.antepecho || 0 : 0, arriba = bajo + (+ab.alto || 0);
-      if (bajo > 0) out.push({t: "extrusion", v, z0: zc + z0, h: Math.min(bajo, alt), _muro: true});
-      if (arriba < alt) out.push({t: "extrusion", v, z0: zc + z0 + arriba, h: alt - arriba, _muro: true});
+      if (bajo > 0) out.push({t: "extrusion", v, z0: zc + z0, h: Math.min(bajo, alt), _muro: true, clase: ws[0].clase, relleno: ws[0].relleno});
+      if (arriba < alt) out.push({t: "extrusion", v, z0: zc + z0 + arriba, h: alt - arriba, _muro: true, clase: ws[0].clase, relleno: ws[0].relleno});
     }
   }
   return out;

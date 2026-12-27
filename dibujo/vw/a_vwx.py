@@ -185,6 +185,8 @@ class Conv:
                     recoge(o.get("objetos"))
         for c in self.doc.get("capas", []):
             recoge(c.get("objetos"))
+        for l in (self.doc.get("lin3d") or {}).values():
+            recoge(l)
         for d in (self.doc.get("simbolos") or {}).values():
             recoge(d.get("objetos"))
         for h in self.doc.get("hojas", []):
@@ -340,6 +342,18 @@ class Conv:
             h = vs.LNewObj()
             if o.get("giro"):
                 vs.HRotate(h, c[0], c[1], float(o["giro"]))
+        elif t == "barrido":
+            h = self.barrido(o, T)
+        elif t == "solido" and o.get("op") in ("redondeo", "chaflan"):
+            # Fillet / Chamfer: a la pieza se le restan las mismas cuñas que calcula la app (tresd.js, calculaCuch)
+            h = self.objeto(o["a"], T, k)
+            for q in o.get("cuch") or []:
+                rr = vs.SubtractSolid(h, self.cuna(q))
+                nh = rr[1] if isinstance(rr, tuple) else rr
+                if nh:
+                    h = nh
+                else:
+                    _aviso("un canto del sólido %s no ha salido" % o.get("id"))
         elif t == "solido":
             a = self.objeto(o["a"], T, k)
             b = self.objeto(o["b"], T, k)
@@ -445,6 +459,51 @@ class Conv:
             except Exception:
                 _aviso("no se ha podido poner el texto «%s» a una cota" % o["texto"])
         self.cuenta["cotas"] += 1
+        return h
+
+    def barrido(self, o, T):
+        """Sweep de Vectorworks: gira alrededor del eje vertical de la hoja (Y), del +X hacia el +Z; se pone de pie y se lleva a su sitio."""
+        ang = min(360.0, float(o.get("ang") or 360))
+        vs.BeginSweep(0, ang, 7.5, 0)
+        vs.Locus((0, 0))                                      # el eje: sin él, Vectorworks gira alrededor del borde izquierdo del perfil
+        vs.ClosePoly()
+        vs.BeginPoly()
+        for v in o["v"]:
+            vs.AddPoint(float(v[0]), float(v[1]))
+        vs.EndPoly()
+        vs.EndSweep()
+        h = vs.LNewObj()
+        vs.Set3DRot(h, 90, 0, 0, 0, 0, 0)                     # de pie: va de −ang a 0 grados en planta
+        g = float(o.get("ini") or 0) + ang
+        if ang < 359.999 and g:
+            vs.Set3DRot(h, 0, 0, g, 0, 0, 0)
+        c = T(o["c"])
+        vs.Move3DObj(h, c[0], c[1], float(o.get("z0") or 0))
+        return h
+
+    def cuna(self, q):
+        """Prisma de sección pol (en los ejes u, w) a lo largo de e, desde p: se extruye en vertical, se tumba (giro en X) y se orienta (giro en Z)."""
+        e, u, w = q["e"], q["u"], q["w"]
+        s = math.hypot(e[0], e[1])
+        th = math.degrees(math.atan2(s, e[2]))
+        fi = math.degrees(math.atan2(e[0], -e[1])) if s > 1e-9 else 0.0
+        ct, st, cf, sf = math.cos(math.radians(th)), math.sin(math.radians(th)), math.cos(math.radians(fi)), math.sin(math.radians(fi))
+        X, Y = (cf, sf, 0.0), (-sf * ct, cf * ct, st)
+        dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+        vs.BeginXtrd(0, float(q["L"]))
+        vs.ClosePoly()
+        vs.BeginPoly()
+        for a, b in q["pol"]:
+            d = [u[i] * a + w[i] * b for i in range(3)]
+            vs.AddPoint(dot(d, X), dot(d, Y))
+        vs.EndPoly()
+        vs.EndXtrd()
+        h = vs.LNewObj()
+        if abs(th) > 1e-6:
+            vs.Set3DRot(h, th, 0, 0, 0, 0, 0)
+        if abs(fi) > 1e-6:
+            vs.Set3DRot(h, 0, 0, fi, 0, 0, 0)
+        vs.Move3DObj(h, float(q["p"][0]), float(q["p"][1]), float(q["p"][2]))
         return h
 
     def cota_curva(self, o, T, k):
@@ -734,6 +793,7 @@ class Conv:
             elif o.get("capas"):
                 _aviso("muro %s: composición a medida (%s capas); va como muro de %s mm" % (o.get("id"), len(o["capas"]), o.get("e")))
             if not con_estilo:
+                vs.DeleteAllComponents(w)                      # si la herramienta Wall tiene componentes puestos, el espesor no se deja cambiar
                 vs.SetWallThickness(w, float(o.get("e") or 300))
             zb = float(o.get("z0") or 0)
             vs.SetWallOverallHeights(w, 0, 0, "", zb, 0, 0, "", zb + float(o.get("alt") or alt_capa))
@@ -1066,6 +1126,19 @@ class Conv:
                 vs.SetName(vp, "arv_vp_" + str(v.get("id", v["n"])))
             except Exception:
                 pass
+        v3 = v.get("vista3d")
+        if v3:                                                # vista estándar o girada, con las líneas ocultas de Vectorworks
+            cod = {"Top": 7, "Bottom": 8, "Front": 3, "Back": 4, "Left": 5, "Right": 6, "Right Isometric": 9, "Left Isometric": 10, "Right Rear Isometric": 11, "Left Rear Isometric": 12}.get(v3.get("vista"))
+            d = v3.get("dir")
+            if d or not cod:
+                vs.SetObjectVariableInt(vp, 1007, 9)
+                vs.SetViewMatrix(vp, (0, 0, 0), *_euler(d or [1, -1, 1]))
+            else:
+                vs.SetObjectVariableInt(vp, 1007, cod)
+            vs.SetObjectVariableInt(vp, 1000, 0)              # ortogonal: con la «planta 2D» de la plantilla, muros y símbolos saldrían en planta
+            vs.SetObjectVariableInt(vp, 1001, {"alambre": 0, "discontinua": 7}.get(v3.get("modo"), 6))
+        if v.get("corte"):                                    # una sección no se puede crear por script: sus líneas van en su propia capa de diseño
+            v = dict(v, capas=[self.capa_corte(v, e)], capasGris=[], clases={}, estilos={})
         capas_v = set(v.get("capas") or disenio)
         capas_v |= set(self.capa_bim[n] for n in list(capas_v) if n in self.capa_bim)      # con cada capa, su capa BIM
         grises = set(v.get("capasGris") or [])                                             # en gris
@@ -1076,7 +1149,12 @@ class Conv:
                 nl = vs.GetLName(L)
                 vs.SetVPLayerVisibility(vp, L, -1 if nl not in capas_v else 2 if nl in grises else 0)
             L = vs.NextLayer(L)
-        cv = v.get("clases") or {}
+        cv = dict(v.get("clases") or {})
+        if v3:                                                # en 3D, solo las clases de lo que tiene volumen: el 2D de la planta no se ve
+            tres = self.clases_3d([c for c in self.doc.get("capas", []) if c["n"] in capas_v])
+            for c in todas_clases:
+                if c not in tres and c not in cv:
+                    cv[c] = False
         for c in todas_clases:
             x = cv.get(c, not c.startswith("3D") and c != "BIM-recintos")                 # los espacios son datos: ocultos salvo que se pidan
             vs.SetVPClassVisibility(vp, c, 2 if x == "gris" else 0 if x else -1)
@@ -1159,6 +1237,43 @@ class Conv:
             if ro.get("escala") is not False:
                 tx(x + 6, y - pt * 25.4 / 72 * 1.25, ("1_%g" % e).replace(".", ","), False)
 
+    def clases_3d(self, capas):
+        out = set(["None"])
+
+        def r(lista):
+            for o in lista or []:
+                if o.get("t") in ("extrusion", "solido", "barrido", "muro"):
+                    out.add(o.get("clase") or "l-0.05")
+                    r([x for x in (o.get("a"), o.get("b")) if isinstance(x, dict)])
+                elif o.get("t") == "grupo":
+                    n = len(out)
+                    r(o.get("objetos"))
+                    if len(out) > n:
+                        out.add(o.get("clase") or "None")
+        for c in capas:
+            r(c.get("objetos"))
+        return out
+
+    def capa_corte(self, v, e):
+        """Las líneas de una sección, calculadas por la app (doc.lin3d), en una capa de diseño propia."""
+        n = "3D " + str(v.get("n") or v.get("id"))
+        while vs.GetObject(n):
+            n += "_"
+        act = vs.GetLName(vs.ActLayer())
+        vs.Layer(n)
+        vs.SetLScale(vs.GetLayerByName(n), e)
+        ctx, self.ctx = self.ctx, e
+        l = (self.doc.get("lin3d") or {}).get(v.get("id")) or []
+        if not l:
+            _aviso("la sección «%s» no trae sus líneas: vuelve a exportar desde la app" % v.get("n"))
+        for o in l:
+            if o.get("enGris"):
+                o = dict(o, pluma=[175, 175, 175])
+            self.objeto(o, lambda p: (float(p[0]), float(p[1])))
+        self.ctx = ctx
+        vs.Layer(act)
+        return n
+
     def _estilos_vp(self, vp, est, todas_clases):
         """Class Overrides: grosor, tipo de línea, color y relleno de una clase solo en este viewport."""
         for c, x in est.items():
@@ -1182,6 +1297,17 @@ class Conv:
                     vs.SetVPClOvrdFillBack(vp, c, *_c16(r["color"]))
                 else:
                     vs.SetVPClOvrdFillStyle(vp, c, 0)
+
+
+def _euler(hacia):
+    """Giros X, Y, Z de SetViewMatrix para mirar desde «hacia» con la Z arriba: Rz·Ry·Rx lleva el modelo a la vista (comprobado con las isométricas)."""
+    m = math.sqrt(sum(x * x for x in hacia))
+    h = [x / m for x in hacia]
+    a = [-h[0] * h[2], -h[1] * h[2], 1 - h[2] * h[2]]
+    m = math.sqrt(sum(x * x for x in a))
+    a = [x / m for x in a] if m > 1e-6 else [0.0, 1.0, 0.0]
+    d = [a[1] * h[2] - a[2] * h[1], a[2] * h[0] - a[0] * h[2], a[0] * h[1] - a[1] * h[0]]
+    return (math.degrees(math.atan2(h[1], h[2])), math.degrees(math.asin(max(-1.0, min(1.0, -h[0])))), math.degrees(math.atan2(a[0], d[0])))
 
 
 def k_long(T):

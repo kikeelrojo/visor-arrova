@@ -216,7 +216,11 @@ cad.textStyles.add(s);
         L.paperSize = "ISO_full_bleed_(" + P[0].toFixed(2) + "_x_" + P[1].toFixed(2) + "_MM)"; L.unprintableMargin = Object.assign(L.unprintableMargin || {}, {left: 0, right: 0, top: 0, bottom: 0});
         L.updatePaperViewport(); cuenta.hojas++;
         for (const v of h.viewports || []) {
-          const cs = deVP(v).filter(c => desp.has(c)), g = geoVP(v);
+          const tres = es3DVP(v), cs = tres ? [] : deVP(v).filter(c => desp.has(c)), g = geoVP(v);
+          if (tres) {                                                  // vista 3D o sección: sus líneas, en la hoja
+            const l = (LIN3D ? LIN3D(v) : (doc.lin3d || {})[v.id]) || [], F = cajaPts(recorteVP(v)), g0 = geoVP(Object.assign({}, v, {giro: 0})), R = v.giro ? M.girar(v.centro, v.giro) : null;
+            FAC = facVP(null); espacio(B, 0, 1).lista(l.filter(o => { const c = cajaObj(o); return c[0] < F[2] && c[2] > F[0] && c[1] < F[3] && c[3] > F[1]; }).map(o => { const x = aPapel(o, g0.S, v.escala); return R ? transformar(x, R) : x; }));
+          }
           if (cs.length) {
             const w = new A.Viewport(); const m = g.marco, C = [(m[0][0] + m[1][0]) / 2, (m[0][1] + m[1][1]) / 2], q = g.Minv(C), gr = rad(v.giro || 0), cx = q[0] + desp.get(cs[0]);
             w.center = new A.XYZ(C[0], C[1], 0); w.width = m[1][0] - m[0][0]; w.height = m[1][1] - m[0][1];

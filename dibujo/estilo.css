@@ -305,3 +305,8 @@ html.movil .modal.ancho .caja{width:100%}html.tactil .tablaVP .vis3{grid-templat
 .impG{display:grid;grid-template-columns:1fr 1fr;gap:18px}.impCab{display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px}.impL{max-height:56vh}
 .modal .impF{display:grid;grid-template-columns:auto 10px 1fr auto;gap:7px;align-items:center;margin:0;padding:3px 2px;border-top:.5px dotted var(--ink);font-size:12px}.modal .impF:first-child{border-top:0}.impF i{width:10px;height:10px;border:.5px solid var(--ink)}.impF em{font-style:normal;opacity:.45}.impF.nov .n{opacity:.55}.impF .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.impF span:last-child{font-size:10px}
 html.movil .impG,html.tabletav .impG{grid-template-columns:1fr;gap:0}html.movil .impL{max-height:30vh}
+
+/* ---- herramientas sobre el modelo 3D */
+#barra3{position:absolute;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:0;align-items:center;z-index:3;max-width:calc(100% - 20px)}#barra3 .btn{background:var(--paper)}#barra3 .btn+.btn{border-left:0}#barra3 .btn[aria-pressed=true]{background:var(--ink);color:var(--paper)}#barra3 .btn:disabled{opacity:.4}
+#barra3 label{display:flex;align-items:center;gap:6px;margin:0 8px;font-size:12px}#barra3 input{width:78px;border:.5px solid var(--ink);padding:4px 6px;font:inherit;background:var(--paper);color:var(--ink)}#barra3 label+.btn{border-left:.5px solid var(--ink)}
+html.tactil #barra3 input{font-size:16px;min-height:34px}
