@@ -292,3 +292,7 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 ## Espacio de trabajo del ordenador (espacio.js)
 - Con `html.escritorio` (y más de 900 px) la app se coloca como Vectorworks: Basic, Tool Sets y Attributes a la izquierda; View bar y Tool bar arriba; Object Info y Navigation a la derecha; reglas, pestaña del documento y barra de estado. Se mueven los mismos elementos (`monta`/`desmonta`); en tableta y móvil no cambia nada.
 - Atajos: los de fábrica de Vectorworks 2025 en Mac (`TECLAS`, `tecla`). Los números eligen herramienta salvo con un dibujo empezado: entonces van a la barra de datos.
+
+## El dibujo como archivo: .arrova (archivo.js)
+- `{arrova: 1, id, nombre, ver, fecha, sello, pend?, base?, doc}`. La nube manda: al abrirlo se abre el dibujo `id` con lo último; si el contenido no coincide se pregunta, salvo que sea el archivo de siempre (mismo `sello`). `pend` + `base`: cambios que no llegaron a la nube; se mezclan a tres bandas.
+- Save to Disk une el archivo al dibujo (permiso en IndexedDB, por dispositivo) y ⌘S guarda los dos. Doble clic: con la app instalada desde Chrome o Edge (`file_handlers` del manifest). Safari y Firefox no lo tienen: descargan y abren con Open from Disk.

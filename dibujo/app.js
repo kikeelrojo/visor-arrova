@@ -131,7 +131,7 @@ async function guardar_(comoNuevo) {
       // otro dispositivo, otra persona o Claude ha guardado antes: se juntan los cambios, objeto a objeto, y se vuelve a guardar
       for (let n = 0; r.conflicto && n < 5; n++) { if (!await junta()) throw new Error("the drawing is no longer available"); if (Proy.activo()) { guardando = false; return; } doc = docLimpio(); r = await Cuenta.rpc("dib_guardar", {p_id: docId, p_nombre: D.nombre, p_doc: doc, p_version: docVer}); }
       if (r.conflicto) throw new Error("it keeps changing elsewhere");
-      if (comoNuevo) Proy.salir();
+      if (comoNuevo) { Proy.salir(); Archivo.suelta(); }
       docId = r.id; docVer = r.version; sync = doc; cargaMisVis();
     }
     ls("dib.ultimo", docId); history.replaceState(null, "", "?d=" + docId);
@@ -151,7 +151,7 @@ async function junta() {
   if (x.choques.length) toast(x.choques.length + " objects were changed in both places: yours stays", 5000);
   return true;
 }
-function pintaEstado(t) { $("estado").textContent = t || (Proy.activo() ? Proy.texto() : sucio ? "Not saved" : (docId ? "Saved · v" + docVer : "")); }
+function pintaEstado(t) { document.title = (D && $("nombre").value ? $("nombre").value + " · " : "") + "Dibujo arrova"; $("estado").textContent = t || (Proy.activo() ? Proy.texto() : sucio ? "Not saved" : (docId ? "Saved · v" + docVer : "")); }
 // cada 5 s: ¿ha cambiado el dibujo (Claude, otra persona u otro dispositivo)?
 async function vigila() {
   if (!docId || guardando || document.hidden || arrastre || pts.length || cadena || textoEd || editandoSimbolo() || Ref.excluye(null) || document.querySelector(".modal")) return;
@@ -172,7 +172,7 @@ async function abrir(id, vistaIgual) {
   for (const c of D.capas) if (c.vis === true) c.vis = 0; else if (c.vis === false) c.vis = 2;
   $("nombre").value = D.nombre || r.nombre; if (!vistaIgual || !(vista.tipo === "hoja" ? D.hojas : D.capas).some(x => x.id === (vista.tipo === "hoja" ? vista.id : vista.capa))) vista = {tipo: "capa", capa: (D.capas[0] || {}).id};
   ls("dib.ultimo", docId); history.replaceState(null, "", "?d=" + docId);
-  pintaTodo(); if (!vistaIgual) encuadrar(); pintaEstado(); BIM.programaChecks(); if (falta) { sucio = true; programaGuardar(); } return true;
+  pintaTodo(); if (!vistaIgual) encuadrar(); pintaEstado(); BIM.programaChecks(); await Archivo.alAbrir(); if (falta) { sucio = true; programaGuardar(); } return true;
 }
 async function dlgAbrir() {
   let lista = []; try { lista = await Cuenta.rpc("dib_lista"); } catch (e) { toast(e.message); }
@@ -183,7 +183,7 @@ async function dlgAbrir() {
 async function dlgNuevo() {
   if (sucio) await guardar();
   const r = await dialogo("New Drawing", '<input name="n" placeholder="Name">', [["Cancel", null], ["Create", 1]]); if (!r) return;
-  Proy.salir(); sync = null; entradas = []; D = docNuevo(r.f.n || "Untitled"); docId = null; docVer = 0; hist = []; fut = []; anot = null; pilaGrupo = []; selec.clear();
+  Proy.salir(); sync = null; entradas = []; D = docNuevo(r.f.n || "Untitled"); docId = null; docVer = 0; hist = []; fut = []; anot = null; pilaGrupo = []; selec.clear(); Archivo.suelta();
   $("nombre").value = D.nombre; vista = {tipo: "capa", capa: D.capas[0].id}; pintaTodo(); encuadrar(); cambiado();
 }
 async function dlgGuardarComo() { const r = await dialogo("Save As", '<input name="n" value="' + esc(D.nombre + " copia") + '">', [["Cancel", null], ["Save", 1]]); if (!r) return; $("nombre").value = r.f.n; D.nombre = r.f.n; await guardar(true); toast("Saved as «" + D.nombre + "»"); }
@@ -400,7 +400,6 @@ async function exportaDwg() {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([r.datos], {type: "application/acad"})); a.download = nombre; a.click();
   const c = r.cuenta; toast("DWG exported: " + c.objetos + " objects · " + c.capas + " layers · " + c.hojas + " layouts");
 }
-function descargarJson() { const b = new Blob([JSON.stringify(D)], {type: "application/json"}); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = (D.nombre || "dibujo") + ".arrova.json"; a.click(); }
 
 /* ======================================================================== vista en pantalla */
 const cv = $("cv"), ctx = cv.getContext("2d");
@@ -1448,7 +1447,7 @@ function superficie(op) {
 
 /* ======================================================================== menús */
 const MENUS = {
-  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], "-", ["Save", guardarDibujo, "⌘S"], ["Save As…", dlgGuardarComo], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Download Backup (.json)", descargarJson], ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()]],
+  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], Archivo.menu()[0], "-", ["Save", Archivo.guardaTodo, "⌘S"], ["Save As…", dlgGuardarComo], Archivo.menu()[1], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()], ...Archivo.menuInst().flatMap(x => ["-", x])],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
   vista: () => [["Zoom", null, "", false, [["Fit to Page Area", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], ["Create Section Viewport…", () => { if (vista.tipo !== "capa") irVista("capa"); if (window.Tres) Tres.cerrar(); ponHerr("corte"); }], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
@@ -1508,7 +1507,7 @@ addEventListener("keydown", ev => {
     const kc = (ev.code || "").replace("Key", "").toLowerCase();
     if (ev.altKey && kc === "c" && Proy.activo()) { ev.preventDefault(); Proy.enviar(false); return; }
     if (ev.altKey && ["a", "s", "i"].includes(kc)) { ev.preventDefault(); booleana({a: "suma", s: "resta", i: "interseccion"}[kc]); return; }
-    const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: guardarDibujo, o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo};
+    const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: Archivo.guardaTodo, o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo};
     if (acc[k]) { ev.preventDefault(); acc[k](); }
     return;
   }
@@ -2138,6 +2137,7 @@ async function editaCajetin(h) {
   try { BIB = await (await fetch("biblioteca.json", {cache: "no-cache"})).json(); } catch (e) { toast("Could not load the line type and hatch library"); }
   usuarioYo = await Cuenta.entrar();
   const q = new URLSearchParams(location.search).get("d") || ls("dib.ultimo");
+  if (await Archivo.inicio()) return;
   if (!(q && await abrir(q).catch(e => { console.error(e); return false; }))) {
     const loc = ls("dib.local");
     D = loc && loc.doc && !loc.id ? loc.doc : docNuevo();
