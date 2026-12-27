@@ -310,3 +310,43 @@ html.movil .impG,html.tabletav .impG{grid-template-columns:1fr;gap:0}html.movil 
 #barra3{position:absolute;left:10px;top:10px;display:flex;flex-wrap:wrap;gap:0;align-items:center;z-index:3;max-width:calc(100% - 20px)}#barra3 .btn{background:var(--paper)}#barra3 .btn+.btn{border-left:0}#barra3 .btn[aria-pressed=true]{background:var(--ink);color:var(--paper)}#barra3 .btn:disabled{opacity:.4}
 #barra3 label{display:flex;align-items:center;gap:6px;margin:0 8px;font-size:12px}#barra3 input{width:78px;border:.5px solid var(--ink);padding:4px 6px;font:inherit;background:var(--paper);color:var(--ink)}#barra3 label+.btn{border-left:.5px solid var(--ink)}
 html.tactil #barra3 input{font-size:16px;min-height:34px}
+
+/* ======== ordenador: la distribución de Vectorworks (espacio.js pone html.vw) */
+html.vw{--pal:292px;--tit:#ececec}html.vw.oscuro{--tit:#2c2c2f}
+.vbar,.izq,.docTab,.regla,#herrN{display:none}
+html.vw .app{grid-template-rows:auto auto auto minmax(0,1fr) auto}
+html.vw .menus{height:28px;border-bottom:0}html.vw .menus .marca{font-size:12px}
+html.vw .vbar{display:flex;align-items:stretch;border-top:.5px solid var(--ink);border-bottom:.5px dotted var(--ink);overflow-x:auto;scrollbar-width:none;background:var(--paper);min-width:0}
+.gv{display:flex;flex-direction:column;justify-content:space-between;padding:5px 12px 3px;border-right:.5px dotted var(--ink);flex:none}.gv:last-child{border-right:0}
+.gv>small{font-size:9px;text-align:center;opacity:.6;margin-top:3px}.gvC{display:flex;gap:4px;align-items:center;flex:1}
+.vbar select{border:.5px solid var(--ink);padding:2px 4px;background:var(--paper);font-size:11px;height:22px}#selStd{width:142px}#selZoom{width:68px}
+.dosL{display:grid;gap:3px}.dosL label{display:grid;grid-template-columns:34px 210px;align-items:center;font-size:10px}.dosL select{width:100%}
+.vbar .btn{height:24px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center}.vbar .btn.ico{min-width:26px;padding:0}.vbar .btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.1}.vbar .btn:disabled{opacity:.3}#bEscala{min-width:54px}
+.vbar .snaps{display:grid;grid-template-columns:repeat(4,26px);gap:3px}
+.vbar .sn{border:.5px solid var(--ink);background:var(--paper);height:21px;min-width:26px;font:12px Helvetica,Arial;cursor:pointer;padding:0 3px;position:relative;opacity:.45}.vbar .sn.on{background:var(--ink);color:var(--paper);opacity:1}.vbar .sn[data-s="_"]{opacity:1;font-size:9px;padding:0;letter-spacing:-.2px}.vbar .sn[data-s="_"].off{text-decoration:line-through}.vbar .sn small{font-size:7px;position:absolute;right:1px;bottom:0}.vbar .sn.orto{font-size:10px;opacity:1;height:45px;padding:0 6px}
+/* Tool bar */
+html.vw .barra{height:33px;padding:3px 10px;border-bottom:.5px solid var(--ink)}html.vw .barra #bPaletas,html.vw .barra>label,html.vw .barra>.sep,html.vw .barra #selVista3d,html.vw .barra #selVista3d+.gris,html.vw .barra #bSalirAxo,html.vw .barra #bDeshacer,html.vw .barra #bRehacer{display:none}html.vw .modo:not(:empty){border-left:0;padding-left:0;margin-left:0}
+/* tres columnas */
+html.vw .cuerpo,html.vw .cuerpo.sinpal{grid-template-columns:186px minmax(0,1fr) var(--pal);grid-template-rows:minmax(0,1fr)}html.vw .cuerpo.sinI{grid-template-columns:0 minmax(0,1fr) var(--pal)}html.vw .cuerpo.sinD{grid-template-columns:186px minmax(0,1fr) 0}html.vw .cuerpo.sinI.sinD{grid-template-columns:0 minmax(0,1fr) 0}
+html.vw .izq{display:flex;flex-direction:column;border-right:.5px solid var(--ink);min-width:0;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+html.vw section[data-pal]>h4{background:var(--tit);margin:0;padding:4px 8px;font-size:11px;border-bottom:.5px solid var(--ink);cursor:default;position:sticky;top:0;z-index:2}
+html.vw section.palF{display:none!important}html.vw section.palC>:not(h4){display:none!important}html.vw section.palC{flex:none!important}
+html.vw .izq section{border-bottom:.5px solid var(--ink)}html.vw .izq section.atr{flex:1;border-bottom:0}html.vw .izq section.atr #pAtr{padding:8px}
+html.vw .basic,.setsH{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;padding:5px;border-right:0;overflow:visible}
+html.vw .basic button,#sets button{height:31px;border:0;background:none;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:3px}
+html.vw .basic button svg,#sets button svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
+html.vw .basic button:hover,#sets button:hover{background:var(--tit)}html.vw .basic button[aria-pressed=true],#sets button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.setsT{display:flex;align-items:center;gap:1px;padding:4px 5px;border-bottom:.5px dotted var(--ink)}#sets .setsT button{width:30px;height:26px}#sets .setsT button.on{box-shadow:inset 0 0 0 .5px var(--ink);background:var(--tit)}.setsT span{margin-left:auto;font-size:10px;font-weight:700;padding-right:4px}
+html.vw .izq .filaAt{grid-template-columns:52px minmax(0,1fr) auto auto;gap:4px}html.vw .izq .filaAt select{max-width:none;width:100%;min-width:0}html.vw .izq .filaAt .mu canvas{max-width:30px}html.vw .izq .filaAt .mu.ancho canvas{max-width:64px}
+/* derecha: Object Info arriba y Navigation abajo, cada una con su desplazamiento */
+html.vw .paletas{display:flex;flex-direction:column;overflow:hidden;padding:0;border-left:.5px solid var(--ink);min-height:0}html.vw .paletas section{padding:0;border-bottom:.5px solid var(--ink);overflow-y:auto;min-height:0}html.vw .paletas .info{flex:1 1 52%}html.vw .paletas .nav{flex:1 1 48%;border-bottom:0}html.vw .paletas #pInfo{padding:8px 10px}html.vw .paletas .nav .tabs{margin:7px 10px 6px}html.vw .paletas .nav #pNav{padding:0 10px 12px}html.vw .nav .tabs button{font-size:10px;padding:4px 0;flex:1 1 auto;white-space:nowrap;letter-spacing:-.1px}
+html.vw .cuerpo.sinD .paletas,html.vw .cuerpo.sinI .izq{border:0}
+/* documento y reglas */
+html.vw .centro{display:grid;grid-template-columns:18px minmax(0,1fr);grid-template-rows:21px 18px minmax(0,1fr);min-width:0;min-height:0}
+html.vw .docTab{display:flex;grid-column:1/-1;background:var(--tit);border-bottom:.5px solid var(--ink);align-items:stretch;font-size:11px;min-width:0}.docTab b{background:var(--paper);border-right:.5px solid var(--ink);padding:0 14px;display:flex;align-items:center;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:-.5px}
+html.vw .regla{display:block}html.vw .regla.rh{grid-column:2;border-bottom:.5px solid var(--ink)}html.vw .regla.esq{grid-column:1;grid-row:2;border-bottom:.5px solid var(--ink);border-right:.5px solid var(--ink)}html.vw .regla.rv{grid-column:1;grid-row:3;border-right:.5px solid var(--ink)}html.vw .centro #vista{grid-column:2;grid-row:3}
+html.vw .centro.sinR{grid-template-columns:0 minmax(0,1fr);grid-template-rows:21px 0 minmax(0,1fr)}html.vw .centro.sinR .regla{display:none}html.vw .centro:has(#v3d:not([hidden])) .regla{opacity:.25}
+html.vw #herrN{display:inline;white-space:nowrap;flex:none}html.vw .pie{height:24px}html.vw #pila{display:none!important}
+html.vw .menus input.nombre{max-width:260px;margin-left:auto}
+.qs{position:fixed;left:50%;top:88px;transform:translateX(-50%);z-index:45;width:min(520px,92vw);background:var(--paper);border:.5px solid var(--ink);box-shadow:0 4px 18px rgba(0,0,0,.18)}.qs input{width:100%;border:0;border-bottom:.5px dotted var(--ink);padding:11px 14px;font-size:15px;outline:none;background:none}.qs .it{display:flex;justify-content:space-between;gap:14px;padding:6px 14px;cursor:default}.qs .it small{opacity:.6}.qs .it.act,.qs .it:hover{background:var(--ink);color:var(--paper)}
+#herrT{display:none}html.vw #herrT{display:inline;font-size:11px;margin-right:6px;flex:none}

@@ -288,3 +288,7 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 - `superficie {P: [u][v] = [x, y, z], gu, gv, grosor?, tapas?, iso?, de?}`: rejilla de puntos de control con nudos uniformes y extremos fijos, los que pone Vectorworks (comprobado: misma superficie). `grosor`: Shell, hacia la normal u×v (negativo, al otro lado). `tapas`: sólido, con los extremos en v cerrados. `iso`: isolíneas que se dibujan (4 si falta).
 - `de {tipo: "loft" | "bordes" | "camino", c: [curva3…], reglado?, cierra?, base?}`: las curvas de las que sale; Edit Curves las abre y al salir se rehace. Al mover puntos sueltos (Reshape) se pierde.
 - En el .vwx: NURBS Curve y NURBS Surface con los mismos puntos; Shell y Loft como sólidos genéricos (el Shell se convierte a genérico antes de borrar su superficie: si no, las restas salen mal).
+
+## Espacio de trabajo del ordenador (espacio.js)
+- Con `html.escritorio` (y más de 900 px) la app se coloca como Vectorworks: Basic, Tool Sets y Attributes a la izquierda; View bar y Tool bar arriba; Object Info y Navigation a la derecha; reglas, pestaña del documento y barra de estado. Se mueven los mismos elementos (`monta`/`desmonta`); en tableta y móvil no cambia nada.
+- Atajos: los de fábrica de Vectorworks 2025 en Mac (`TECLAS`, `tecla`). Los números eligen herramienta salvo con un dibujo empezado: entonces van a la barra de datos.
