@@ -12,7 +12,7 @@ function vista3dVP(o) {
   if (!window.Tres) return ""; const w = o.corte || o.vista3d, cl = clasesLista().map(c => [c, c]);
   return '<div class="vpT">' + (o.corte ? "Section" : "View") + '</div>' + (o.corte ? fila("Depth", ['<input data-k3="prof" inputmode="decimal" value="' + (o.corte.prof ? nfmt(o.corte.prof) : "") + '" placeholder="infinite">']) + fila("Cut Class", ['<select data-k3="clase">' + opcSel(cl, o.corte.clase || "l-0.18") + '</select>']) + fila("Cut Fill", ['<select data-k3="trama">' + opcSel([["", "White"]].concat(nombresTrama().map(t => [t, t])), o.corte.trama || "") + '</select>']) + fila("Beyond Class", ['<select data-k3="claseV">' + opcSel(cl, o.corte.claseV || "l-0.05") + '</select>'])
     : fila("View", ['<select data-k3="vista">' + opcSel([["Top/Plan", "Top/Plan"]].concat(Tres.DIRS().map(d => [d, d]), o.vista3d && o.vista3d.dir ? [["dir", "Custom View"]] : [], Tres.abierto() || Tres.hayVista() ? [["actual", "As in the 3D view now"]] : []), !o.vista3d ? "Top/Plan" : o.vista3d.dir ? "dir" : o.vista3d.vista) + '</select>'])) +
-    (w ? fila("Render", ['<select data-k3="modo">' + opcSel(MODOS3D, w.modo || "oculta") + '</select>']) + (w.modo === "discontinua" ? fila("Hidden Class", ['<select data-k3="claseO">' + opcSel(cl, w.claseO || "l-dotted") + '</select>']) : "") + '<div class="botones">' + (o.corte ? '<button class="btn" id="bGiraC">Reverse Direction</button>' : "") + '<button class="btn" id="bEnc3">Fit Crop to Drawing</button></div>' : "");
+    (w ? fila("Render", ['<select data-k3="modo">' + opcSel(MODOS3D, w.modo || "oculta") + '</select>']) + (w.modo === "discontinua" ? fila("Hidden Class", ['<select data-k3="claseO">' + opcSel(cl, w.claseO || "l-dotted") + '</select>']) : "") + '<div class="botones">' + (o.corte ? '<button class="btn" id="bGiraC">Reverse Direction</button>' : "") + '<button class="btn" id="bEnc3">Fit Crop to Drawing</button><button class="btn" id="bLin3">Convert to Lines…</button></div>' : "");
 }
 function ataVista3d(p, o) {
   p.querySelectorAll("[data-k3]").forEach(i => i.onchange = () => {
@@ -21,7 +21,7 @@ function ataVista3d(p, o) {
     else if (k === "prof") { const n = pnum(x); if (n > 0) w.prof = n; else delete w.prof; } else if (x) w[k] = x; else delete w[k];
     cambiado();
   });
-  if ($("bEnc3")) $("bEnc3").onclick = () => { marca(); Tres.encuadraVP(o); cambiado(); }; if ($("bGiraC")) $("bGiraC").onclick = () => { marca(); [o.corte.a, o.corte.b] = [o.corte.b, o.corte.a]; Tres.encuadraVP(o); cambiado(); };
+  if ($("bEnc3")) $("bEnc3").onclick = () => { marca(); Tres.encuadraVP(o); cambiado(); }; if ($("bLin3")) $("bLin3").onclick = () => Tres.vpALineas(o); if ($("bGiraC")) $("bGiraC").onclick = () => { marca(); [o.corte.a, o.corte.b] = [o.corte.b, o.corte.a]; Tres.encuadraVP(o); cambiado(); };
 }
 function cajaCapas(capas) { let c = null; for (const k of capas) for (const o of k.objetos) { escalaPintado = k.escala; const q = cajaObj(o); if (isFinite(q[0])) c = c ? [Math.min(c[0], q[0]), Math.min(c[1], q[1]), Math.max(c[2], q[2]), Math.max(c[3], q[3])] : q; } return c; }
 function recentraVP(v, c) { const w = (c[2] - c[0]) * 0.03, h = (c[3] - c[1]) * 0.03; v.recorte = rectR([c[0] - w, c[1] - h, c[2] + w, c[3] + h]); }

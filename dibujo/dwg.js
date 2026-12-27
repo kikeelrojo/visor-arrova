@@ -252,6 +252,6 @@ cad.textStyles.add(s);
     if (x.t === "cadena") { const g = {t: "grupo", objetos: x.pts.slice(1).map((q, i) => Object.assign({}, x, {t: "cota", a: x.pts[i], b: q, pts: undefined}))}; m(g); r(g); return g; }
     m(x); r(x); return x;
   }
-  return {exportar};
+  return {aPapel, exportar};
 })();
 if (typeof window !== "undefined") window.DWG = DWG;

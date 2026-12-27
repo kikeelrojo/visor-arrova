@@ -1347,7 +1347,7 @@ const VISTAS3D = ["Top/Plan", "Top", "Bottom", "Front", "Back", "Left", "Right",
 function en3D(h) { if (!window.Tres) return; if (!Tres.abierto()) Tres.abrir(); if (Tres.abierto()) Tres.pon3(h); }
 function vistaEstandar(v) { if (!window.Tres) return; if (v === "Top/Plan") { Tres.cerrar(); return; } Tres.abrir(v); }
 // Modify › Convert › Convert Copy to Lines: desde la vista actual (si estamos en planta, pasa antes a isométrica derecha)
-function convertirCopiaLineas() { if (!window.Tres) return; if (!Tres.abierto()) { Tres.abrir(); if (!Tres.abierto()) return; } Tres.vista2d(); }
+function convertirCopiaLineas() { if (!window.Tres) return; if (vista.tipo !== "capa") { const v = sel().find(o => o.recorte && es3DVP(o)); if (v) Tres.vpALineas(v); else toast("Select a 3D or section viewport"); return; } if (!Tres.abierto()) { Tres.abrir(); if (!Tres.abierto()) return; } Tres.vista2d(); }
 async function dlgTrama() {
   const s0 = sel()[0], act = s0 ? (atrib(s0).relleno || {}).trama : "";
   const r = await dialogo("Hatch", '<select name="t"><option value="clase">Class Style</option><option value="">None</option>' + nombresTrama().map(t => '<option' + (t === act ? " selected" : "") + '>' + esc(t) + '</option>').join("") + '</select><canvas class="muestraT" width="380" height="110"></canvas>', [["Cancel", null], ["New or Edit…", "nueva"], ["OK", 1]], m => { const q = m.querySelector("select"), p = () => { const c = m.querySelector("canvas"); c.hidden = !defTrama(q.value); if (!c.hidden) pintaMuestra(c, defTrama(q.value)); }; q.onchange = p; p(); });

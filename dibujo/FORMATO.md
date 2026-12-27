@@ -281,3 +281,4 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 - Las líneas las calcula tresd.js y se rehacen solas al cambiar el modelo; no se guardan, salvo `lin3d {viewport: líneas}` al exportar a .vwx.
 - En el .vwx, las vistas 3D son viewports de Vectorworks (proyección ortogonal, Hidden Line); las secciones, líneas en una capa «3D <nombre>», porque
   Vectorworks no deja crear Section Viewports por script.
+- Convert to Lines (Object Info del viewport, o Modify › Convert › Convert Copy to Lines): grupo de líneas en la hoja, en mm de papel, recortadas por el recorte; junto al viewport o en su lugar. En la vista 3D convierte lo elegido o todo lo visible.

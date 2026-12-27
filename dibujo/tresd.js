@@ -433,22 +433,26 @@ const Tres = (() => {
     if ($("selVista3d")) $("selVista3d").value = vistaAct;
   }
   function cerrar() { if (!abiertoYa) return; abiertoYa = false; div.hidden = true; cv.style.visibility = ""; $("axoEd").hidden = true; elegidas = []; h3 = "sel"; ayuda(); pedir(); }
+  // el cuadro de Vectorworks: Wireframe / Hidden Line / Dashed Hidden Line y la clase de lo oculto
+  async function pideLineas(titulo, extra, modo0, clase0) {
+    const oc = opt.ocultas || {modo: "oculta", clase: "l-dotted"}, m0 = modo0 || oc.modo, c0 = clase0 || oc.clase, ra = (n, k, t) => '<label><input type="radio" name="' + n + '" ' + (m0 === k ? "checked" : "") + '> ' + t + '</label>';
+    const r = await dialogo(titulo, ra("m_w", "alambre", "Wireframe") + ra("m_h", "oculta", "Hidden Line") + ra("m_d", "discontinua", "Dashed Hidden Line") +
+      '<label style="margin-top:10px">Hidden lines class<select name="cl">' + clasesLista().map(c => '<option' + (c === c0 ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select></label>' + (extra || ""),
+      [["Cancel", null], ["OK", 1]], m => { const rs = [...m.querySelectorAll("input[type=radio]")]; rs.forEach(x => x.onchange = () => rs.forEach(y => y.checked = y === x)); });
+    if (!r) return null; r.modo = r.f.m_w ? "alambre" : r.f.m_d ? "discontinua" : "oculta"; opt.ocultas = {modo: r.modo, clase: r.f.cl}; guardaOpt(); return r;
+  }
+  // los sólidos y muros elegidos (también dentro de un grupo)
+  function solidosElegidos() { const c = capaAct(), l = listaEdit().filter(o => selec.has(o)); return l.length ? solidosDeCapa(Object.assign({}, c, {objetos: l})) : []; }
   async function vista2d() {
     if (!abiertoYa) return;
-    const clases = clasesLista(), oc = opt.ocultas || {modo: "oculta", clase: "l-dotted"};
-    const r = await dialogo("Convert Copy to Lines", '<label><input type="radio" name="m_w" ' + (oc.modo === "alambre" ? "checked" : "") + '> Wireframe</label>' +
-      '<label><input type="radio" name="m_h" ' + (oc.modo === "oculta" ? "checked" : "") + '> Hidden Line</label>' +
-      '<label><input type="radio" name="m_d" ' + (oc.modo === "discontinua" ? "checked" : "") + '> Dashed Hidden Line</label>' +
-      '<label style="margin-top:10px">Hidden lines class<select name="cl">' + clases.map(c => '<option' + (c === oc.clase ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select></label>',
-      [["Cancel", null], ["OK", 1]], m => { const rs = [...m.querySelectorAll("input[type=radio]")]; rs.forEach(x => x.onchange = () => rs.forEach(y => y.checked = y === x)); });
-    if (!r) return;
-    const modo = r.f.m_w ? "alambre" : r.f.m_d ? "discontinua" : "oculta";
-    opt.ocultas = {modo, clase: r.f.cl}; guardaOpt();
+    const eleg = solidosElegidos();
+    const r = await pideLineas("Convert Copy to Lines", eleg.length ? '<label>Objects<select name="que"><option value="sel">Selected</option><option value="todo">All visible</option></select></label>' : "");
+    if (!r) return; const modo = r.modo, piezasL = eleg.length && r.f.que === "sel" ? eleg : solidosVisibles();
     const dir = new THREE.Vector3(); cam.getWorldDirection(dir); const haciaCam = dir.clone().negate();
     const der = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), arr = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
     toast("Calculating…", 8000);
     setTimeout(() => {
-      const res = lineasVistas(solidosVisibles(), haciaCam, der, arr, modo === "discontinua", modo === "alambre");
+      const res = lineasVistas(piezasL, haciaCam, der, arr, modo === "discontinua", modo === "alambre");
       const vis = Array.isArray(res) ? res : res.vis, ocu = Array.isArray(res) ? [] : res.ocu;
       if (!vis.length) { toast("No lines"); return; }
       const cajaL = cajaPts(vis.concat(ocu).flat()); let cajaM = null; for (const o of capaAct().objetos) { escalaPintado = capaAct().escala; const q = cajaObj(o); if (isFinite(q[0])) cajaM = cajaM ? [Math.min(cajaM[0], q[0]), Math.min(cajaM[1], q[1]), Math.max(cajaM[2], q[2]), Math.max(cajaM[3], q[3])] : q; } cajaM = cajaM || [0, 0, 0, 0];
@@ -462,6 +466,32 @@ const Tres = (() => {
       D.capas.push(capa); cerrar(); irVista(capa.id); cambiado();
       toast("Converted: " + vis.length + " visible" + (ocu.length ? " + " + ocu.length + " hidden (" + r.f.cl + ")" : "") + " lines in layer «" + nombre + "»", 5000);
     }, 30);
+  }
+  // trozos de un segmento que caen dentro del recorte
+  function recortaSeg(a, b, R) {
+    const ts = [0, 1], dx = b[0] - a[0], dy = b[1] - a[1]; for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length], ex = q[0] - p[0], ey = q[1] - p[1], d = dx * ey - dy * ex; if (Math.abs(d) < 1e-9) continue; const t = ((p[0] - a[0]) * ey - (p[1] - a[1]) * ex) / d, u = ((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / d; if (t > 0 && t < 1 && u >= 0 && u <= 1) ts.push(t); }
+    ts.sort((x, y) => x - y); const at = t => [a[0] + dx * t, a[1] + dy * t], en = p => dentro(p, R), out = [];
+    for (let i = 1; i < ts.length; i++) { if (ts[i] - ts[i - 1] < 1e-9 || !en(at((ts[i] + ts[i - 1]) / 2))) continue; const u = out[out.length - 1]; if (u && u[1] === ts[i - 1]) u[1] = ts[i]; else out.push([ts[i - 1], ts[i]]); } return out.map(([x, y]) => [at(x), at(y)]);
+  }
+  // un viewport 3D o una sección → grupo de líneas en la hoja, en mm de papel
+  function lineasVP(h, v, modo, claseO) {
+    const w = Object.assign({}, v.corte || v.vista3d, {modo, claseO}), v1 = Object.assign({}, v, v.corte ? {corte: w} : {vista3d: w}), R = recorteVP(v), g0 = geoVP(Object.assign({}, v, {giro: 0})), gir = v.giro ? M.girar(v.centro, v.giro) : null, cerr = r => r.concat([r[0]]), out = [];
+    for (const o of calculaVP(v1)) {
+      if (visClaseVP(v, o.clase || "l-0.05") === 2) continue; const b = Object.assign({}, o, (v.estilos || {})[o.clase]); delete b._gris; delete b._corte; if (o._gris || visClaseVP(v, o.clase || "l-0.05") === 1) b.pluma = [175, 175, 175];
+      if (o.t === "linea") for (const [p, q] of recortaSeg(o.a, o.b, R)) out.push(Object.assign({}, b, {id: nid(), a: p, b: q}));
+      else for (const P of window.PC.intersection([[cerr(o.v.map(p => [p[0], p[1]]))].concat((o.huecos || []).map(cerr))], [[cerr(R)]])) { const x = Object.assign({}, b, {id: nid(), v: P[0].slice(0, -1)}); delete x.huecos; if (P.length > 1) x.huecos = P.slice(1).map(r => r.slice(0, -1)); out.push(x); }
+    }
+    const pasa = o => { const x = DWG.aPapel(o, g0.S, v.escala); return gir ? transformar(x, gir) : x; };
+    return {lineas: out.map(pasa), anot: (v.anotaciones || []).flatMap(o => ANOTX.includes(o.t) ? expandeAnot(o, v.escala) : [o]).map(pasa).concat(v.borde ? [{t: "polilinea", clase: v.borde, cerrada: true, relleno: null, v: geoVP(v).pol.map(p => p.slice())}] : [], v.rotulo ? rotuloVP(h, v).map(clon) : [])};
+  }
+  async function vpALineas(v) {
+    const h = hojaAct(); if (!h || !(h.viewports || []).includes(v)) return; const w = v.corte || v.vista3d;
+    const r = await pideLineas("Convert to Lines", '<label>Viewport<select name="que"><option value="copia">Keep it (lines beside it)</option><option value="cambia">Replace it with the lines</option></select></label>', w.modo || "oculta", w.claseO); if (!r) return;
+    if (v.bloq && r.f.que === "cambia") { toast("It is locked"); return; }
+    toast("Calculating…", 8000); await new Promise(x => setTimeout(x, 30)); const L = sinMias(() => lineasVP(h, v, r.modo, r.f.cl)); if (!L.lineas.length) { toast("No lines"); return; }
+    marca(); const cambia = r.f.que === "cambia", g = {id: nid(), t: "grupo", clase: "None", objetos: L.lineas.concat(cambia ? L.anot : [])}; g.objetos.forEach(o => o.id = nid());
+    if (cambia) h.viewports.splice(h.viewports.indexOf(v), 1); else { const c = geoVP(v).marco; const T = M.mover(c[1][0] - c[0][0] + 10, 0); g.objetos = g.objetos.map(o => transformar(o, T)); }
+    h.objetos = h.objetos || []; h.objetos.push(g); selec.clear(); selec.add(g); cambiado(); pintaPaletas(); toast(L.lineas.length + " lines, grouped");
   }
   /* ---- STL binario a escala: triángulos de los sólidos (mm), ×f, apoyado en z = 0 y en la esquina 0,0 */
   function triangulos(lista) {
@@ -486,7 +516,7 @@ const Tres = (() => {
   }
   // para las pruebas: punto del modelo → pantalla, y las flechas
   const _pt = p => { const q = aPant(p), r = ren.domElement.getBoundingClientRect(); return [q[0] + r.left, q[1] + r.top]; }, _fl = k => { const f = vivo.children.find(x => x.userData.fl === k).userData; return [_pt(arr3(f.c.clone().lerp(f.z, 0.8))), _pt(arr3(f.z.clone().addScaledVector(f.d, 1000)))]; };
-  return {alMomento, encuadraVP, deVP, calculaVP, dirActual, hayVista: () => !!cam, DIRS: () => Object.keys(DIRS), _pt, _fl, triangulos, cajaTri, stl, solidosVisibles: () => solidosVisibles(), refresca, marcaSel, pon3: h => { pon3(h); }, geoSolido, aristas, lineasVistas, solidosDeCapa, calculaCuch, abrir, cerrar, tam, vista2d, abierto: () => abiertoYa, booleana, planta, solidosDe};
+  return {alMomento, encuadraVP, deVP, calculaVP, dirActual, hayVista: () => !!cam, DIRS: () => Object.keys(DIRS), _pt, _fl, triangulos, cajaTri, stl, solidosVisibles: () => solidosVisibles(), refresca, marcaSel, pon3: h => { pon3(h); }, geoSolido, aristas, lineasVistas, solidosDeCapa, calculaCuch, abrir, cerrar, tam, vista2d, vpALineas, abierto: () => abiertoYa, booleana, planta, solidosDe};
 })();
 window.Tres = Tres;
 $("bSalirAxo").onclick = () => Tres.cerrar();
