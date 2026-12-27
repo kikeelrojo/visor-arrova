@@ -257,3 +257,10 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 - `publicar`: juegos de Publish guardados en el dibujo: `[{id, n, items: [{d (otro dibujo) | null, h, on}], opciones}]`.
 - PDF: líneas y textos en vectorial; la resolución (ppp) manda en las imágenes incluidas o en toda la hoja si se rasteriza.
 - Editar un símbolo: la instancia se abre como grupo temporal (`_sim`); mientras está abierta no se guarda y al salir cambian todas.
+
+## Import DWG/DXF (importa.js)
+
+- Lee de la R12 a la 2018 con acad-ts. Unidades: se deducen de las hojas de puerta (arcos de 90°), de lo que dice el archivo y del tamaño; se pueden cambiar.
+- Las capas del DWG pasan a clases (o a capas de diseño) con un prefijo. Los nombres con el mismo prefijo antes del primer «-» se pliegan juntos en Navigation.
+- `origenDwg`: desplazamiento (mm) del primer DWG llevado al origen; los siguientes usan el mismo para que casen.
+- «Only me» en un viewport: lo que alguien oculta solo en su pantalla (`dib.misvis.<dibujo>` en su navegador, `MIVIS` en nucleo.js). No va en el dibujo.

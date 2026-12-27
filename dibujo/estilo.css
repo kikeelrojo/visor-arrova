@@ -296,3 +296,12 @@ html.tumbado .basic button{width:46px}
 canvas.muestraT{width:100%;border:.5px solid var(--ink);margin-top:8px}html.oscuro canvas.muestraT{filter:invert(.9) hue-rotate(180deg)}
 .mbt{display:inline-flex}.mbt .btn+.btn{border-left:0}
 html.movil .modal.ancho .caja{width:100%}html.tactil .tablaVP .vis3{grid-template-columns:repeat(3,20px)}
+
+/* ---- grupos por prefijo, «Only me» e Import DWG */
+.lista .grN .n{font-weight:700}.lista .enGr{padding-left:10px;border-left:.5px dotted var(--ink);margin-left:4px}
+.paraQ{display:flex;gap:0;margin:4px 0}.paraQ .btn+.btn{border-left:0}.paraQ .btn.on{background:var(--ink);color:var(--paper)}.paraQ .btn[data-pq=x]{border:0;text-decoration:underline;margin-left:auto}
+.tablaVP .grT td{background:var(--paper);border-top:.5px solid var(--ink)}.tablaVP .grT .nom{cursor:pointer}
+.modal.mio .tablaVP th:nth-child(n+3),.modal.mio .tablaVP td:nth-child(n+3){display:none}
+.impG{display:grid;grid-template-columns:1fr 1fr;gap:18px}.impCab{display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px}.impL{max-height:56vh}
+.modal .impF{display:grid;grid-template-columns:auto 10px 1fr auto;gap:7px;align-items:center;margin:0;padding:3px 2px;border-top:.5px dotted var(--ink);font-size:12px}.modal .impF:first-child{border-top:0}.impF i{width:10px;height:10px;border:.5px solid var(--ink)}.impF em{font-style:normal;opacity:.45}.impF.nov .n{opacity:.55}.impF .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.impF span:last-child{font-size:10px}
+html.movil .impG,html.tabletav .impG{grid-template-columns:1fr;gap:0}html.movil .impL{max-height:30vh}

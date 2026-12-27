@@ -457,10 +457,11 @@ function geoVP(v) {
   const pol = recorteVP(v).map(S), b = cajaPts(pol);
   return {FR, Mc, e, S, Minv, pol, marco: [[b[0], b[1]], [b[2], b[3]]]};
 }
-function capasDeVP(v) { const s = new Set(v.capas && v.capas.length ? v.capas : D.capas.map(c => c.n)); return D.capas.filter(c => s.has(c.n)); }
-// visibilidad en el viewport: 0 visible · 1 en gris · 2 invisible. Es del viewport, no de quien lo mira: igual para todos y en el .vwx
-function visClaseVP(v, c) { if (v.clases && c in v.clases) return v.clases[c] === "gris" ? 1 : v.clases[c] ? 0 : 2; return c === "BIM-recintos" || /^3D/.test(c) ? 2 : 0; }
-function visCapaVP(v, n) { if (v.capas && v.capas.length && !v.capas.includes(n)) return 2; return (v.capasGris || []).includes(n) ? 1 : 0; }
+function capasDeVP(v) { const s = new Set(v.capas && v.capas.length ? v.capas : D.capas.map(c => c.n)), m = MIVIS && MIVIS[v.id] && MIVIS[v.id].capas; return D.capas.filter(c => m && c.n in m ? m[c.n] !== 2 : s.has(c.n)); }
+// visibilidad en el viewport: 0 visible · 1 en gris · 2 invisible. Es del viewport: igual para todos y en el .vwx; encima, lo que cada uno oculte solo en su pantalla
+let MIVIS = null;                                        // lo que quien mira ha ocultado solo para sí (app.js); null al exportar y en el servidor
+function visClaseVP(v, c) { const m = MIVIS && MIVIS[v.id] && MIVIS[v.id].clases; if (m && c in m) return m[c]; if (v.clases && c in v.clases) return v.clases[c] === "gris" ? 1 : v.clases[c] ? 0 : 2; return c === "BIM-recintos" || /^3D/.test(c) ? 2 : 0; }
+function visCapaVP(v, n) { const m = MIVIS && MIVIS[v.id] && MIVIS[v.id].capas; if (m && n in m) return m[n]; if (v.capas && v.capas.length && !v.capas.includes(n)) return 2; return (v.capasGris || []).includes(n) ? 1 : 0; }
 // un lienzo en el que los textos giran con el viewport
 function lienzoGirado(L, g) { return g ? Object.assign(Object.create(L), {texto(p, t, h, n, al, giro, col, sup, cur) { L.texto(p, t, h, n, al, (giro || 0) + g, col, sup, cur); }}) : L; }
 /* El pintor de un viewport: el mismo en pantalla, PDF, imagen de Claude y miniaturas. op.gris: color de lo que va en gris; op.estudio: también lo de estudio; op.color: todo de ese color (al anotar encima) */

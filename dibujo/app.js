@@ -56,6 +56,24 @@ let vista = {tipo: "capa", capa: null, id: null};     // capa (modelo) u hoja
 let anot = null;                                       // {hoja, vp}: anotaciones de un viewport
 let pilaGrupo = [];                                    // grupos en edición (Editar grupo)
 let claseVis = ls("dib.clasesvis2") || {};             // 0 visible, 1 gris, 2 oculta
+let navCol = ls("dib.navcol") || {};                   // grupos plegados en Navigation (por prefijo): "c:d" clases d-…, "k:d" capas d-…
+/* lo que cada uno oculta o pone en gris en un viewport solo para sí, en su pantalla: {vp: {clases: {c: 0|1|2}, capas: {n: 0|1|2}}}. Es de cada persona:
+   no se guarda en el dibujo, no le llega a nadie más, y el PDF no lo usa salvo que se pida */
+let misVis = {}, misVisDe = undefined;
+function cargaMisVis() { if (misVisDe === docId) return; const sin = misVisDe === null && docId ? misVis : null; misVisDe = docId; misVis = sin && Object.keys(sin).length ? sin : (docId && ls("dib.misvis." + docId)) || {}; MIVIS = misVis; if (sin) guardaMisVis(); }
+function guardaMisVis() { for (const k of Object.keys(misVis)) { const v = misVis[k]; if (!Object.keys(v.clases || {}).length) delete v.clases; if (!Object.keys(v.capas || {}).length) delete v.capas; if (!Object.keys(v).length) delete misVis[k]; } if (docId) ls("dib.misvis." + docId, misVis); }
+const sinMias = f => { const m = MIVIS; MIVIS = null; try { return f(); } finally { MIVIS = m; } };
+/* nombres con prefijo («d-muros», «d-cotas»): se juntan bajo «d» y se pliegan de una vez, como las clases de Vectorworks */
+const grupoDe = n => { const i = String(n).indexOf("-"); return i > 0 && i < String(n).length - 1 ? String(n).slice(0, i) : null; };
+function conGrupos(lista, tipo, visDe, fila, seguidos) {
+  const cu = {}; for (const n of lista) { const g = grupoDe(n); if (g) cu[g] = (cu[g] || 0) + 1; }
+  const cab = (g, l) => { const v = l.map(visDe), ig = v.every(x => x === v[0]) ? v[0] : -1, p = !!navCol[tipo + ":" + g]; return '<div class="f grN" data-gr="' + esc(tipo + ":" + g) + '">' + VIS3(ig, "data-grv") + '<span class="n">' + (p ? "▸ " : "▾ ") + esc(g) + '</span><span class="esc">' + l.length + '</span></div>'; };
+  const pon = (g, l) => cab(g, l) + (navCol[tipo + ":" + g] ? "" : '<div class="enGr">' + l.map(fila).join("") + '</div>'); let h = "";
+  if (seguidos) { for (let i = 0; i < lista.length;) { const g = grupoDe(lista[i]); let j = i + 1; if (g) while (j < lista.length && grupoDe(lista[j]) === g) j++; const l = lista.slice(i, j); h += g && l.length > 1 ? pon(g, l) : l.map(fila).join(""); i = j; } return h; }
+  const ya = new Set(); for (const n of lista) { const g = grupoDe(n); if (g && cu[g] > 1) { if (ya.has(g)) continue; ya.add(g); h += pon(g, lista.filter(x => grupoDe(x) === g)); } else h += fila(n); } return h;
+}
+// cabeceras de grupo: el nombre pliega; los círculos cambian todo el grupo. poner(nombres, vis), repinta()
+function ataGrupos(p, nombres, poner, repinta) { p.querySelectorAll("[data-gr]").forEach(el => el.onclick = ev => { ev.stopPropagation(); const k = el.dataset.gr, v = ev.target.dataset.vis; if (v !== undefined) { poner(nombres().filter(n => k.slice(2) === grupoDe(n)), +v); return; } navCol[k] = !navCol[k]; ls("dib.navcol", navCol); repinta(); }); }
 let defAtr = {};                                       // atributos para lo nuevo (paleta Atributos sin selección): vacío = por clase
 const selec = new Set();
 let portapapeles = null;
@@ -373,7 +391,7 @@ function exportaIfc() {
 /* ---- Export DWG: lo escribe dwg.js en el navegador (la biblioteca de AutoCAD se carga la primera vez) */
 async function exportaDwg() {
   let r; toast("Writing the DWG…");
-  try { const A = await import("../lib/acad/acad-ts.min.js"); r = DWG.exportar(JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v)), A, {oculta: c => claseVis[c || "l-0.05"] === 2}); }
+  try { const A = await import("../lib/acad/acad-ts.min.js"); const M0 = MIVIS; MIVIS = null; try { r = DWG.exportar(JSON.parse(JSON.stringify(D, (k, v) => k.charAt(0) === "_" ? undefined : v)), A, {oculta: c => claseVis[c || "l-0.05"] === 2}); } finally { MIVIS = M0; } }
   catch (e) { console.error(e); toast("The DWG could not be made: " + (e.message || e)); return; }
   const nombre = (D.nombre || "dibujo").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim() + ".dwg";
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([r.datos], {type: "application/acad"})); a.download = nombre; a.click();
@@ -388,7 +406,7 @@ function tam() { const r = $("vista").getBoundingClientRect(); dpr = window.devi
 addEventListener("resize", tam);
 const aP = (x, y) => [W / 2 + (x - cx) * z, H / 2 - (y - cy) * z];
 const aM = (px, py) => [cx + (px - W / 2) / z, cy - (py - H / 2) / z];
-let pend = false; function pedir() { if (!pend) { pend = true; requestAnimationFrame(() => { pend = false; dibujar(); if (document.documentElement.classList.contains("tactil")) pintaAcciones(); }); } }
+let pend = false; function pedir() { if (!pend) { pend = true; requestAnimationFrame(() => { pend = false; cargaMisVis(); dibujar(); if (document.documentElement.classList.contains("tactil")) pintaAcciones(); }); } }
 const AZUL = [0, 64, 255], GRIS = [175, 175, 175];
 /* ---- Layer Options / Class Options (como en Vectorworks): papel de calco — se dibuja encima viendo lo de debajo */
 const OPCIONES = [["activa", "Active Only"], ["gris", "Gray Others"], ["grisIman", "Gray/Snap Others"], ["mostrar", "Show Others"], ["mostrarIman", "Show/Snap Others"], ["modificar", "Show/Snap/Modify Others"]];
@@ -1429,7 +1447,7 @@ const MENUS = {
   modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Decompose Solid", descomponerSolido], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
 };
 MENUS.aec = () => [["Wall", () => ponHerr("muro"), "W"], ["Door / Window / Opening", () => ponHerr("abertura"), "O"], ["Space", () => ponHerr("espacio")], "-", ["Redraw as Polylines (walls, objects)", BIM.redibuja], ["Create Walls from Drawing", BIM.murosDesdeDibujo], ["Create Spaces from Walls", BIM.espacios], "-", ["Mark as Study", () => BIM.estudio(true)], ["Unmark Study", () => BIM.estudio(false)], "-", ["Check Drawing…", BIM.abrePanel], ["Check Settings…", BIM.ajustes], "-", ["Export IFC", exportaIfc]];
-MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Import DXF as Underlay…", BIM.importaDxf], ["Import PDF as Vectors…", BIM.importaPdfVector], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
+MENUS.herramientas = () => [["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Import DWG/DXF…", () => importaDwg()], ["Import PDF as Vectors…", BIM.importaPdfVector], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
 let menuAbierto = null;
 function cierraMenus() { $("desplegable").hidden = true; document.querySelectorAll(".menu.abierto").forEach(m => m.classList.remove("abierto")); menuAbierto = null; const s = document.querySelector(".desplegable.sub"); if (s) s.remove(); }
 function hojaMenu(items, atras) {
@@ -1574,7 +1592,7 @@ const GROSORES = [0.03, 0.05, 0.07, 0.10, 0.13, 0.18, 0.25, 0.35, 0.50, 0.70];
 const hex = c => "#" + (c || [0, 0, 0]).map(x => ("0" + x.toString(16)).slice(-2)).join("");
 const deHex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 function pintaPaletas() { pintaBarra(); Proy.pinta(); pintaAtr(); pintaInfo(); pintaNav(); }
-function pintaTodo() { pintaPaletas(); ayuda(); pedir(); }
+function pintaTodo() { cargaMisVis(); pintaPaletas(); ayuda(); pedir(); }
 function valorComun(lista, f) { const v = lista.map(f); return v.every(x => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : "—"; }
 /* ---- Attributes: muestras visuales (como la paleta de Vectorworks): relleno/trama, pluma, grosor y tipo de línea tal como quedan */
 const PXMM = 4;   // px de muestra por mm de papel
@@ -1874,24 +1892,26 @@ function pintaNav() {
   if (navTab === "capas") {
     // la de arriba es la última que se pinta: encima de todas (como una hoja de calco)
     p.innerHTML = '<div class="fila"><span>Layer Options</span>' + selOpc("nOpCapas", opCapas()) + '</div><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>Design Layer (top = in front)</span></div>' +
-      D.capas.slice().reverse().map(c => { const act = vista.tipo === "capa" && c === capaAct(), e = estadoCapa(c); return '<div class="f' + (act ? " act" : "") + (e.ver === 1 && !act ? " gr" : e.ver === 2 && !act ? " oc" : "") + '" data-id="' + c.id + '">' + VIS3(visCapa(c), "data-capav") + '<span class="n">' + (act ? "✓ " : "") + esc(c.n) + '</span><span class="esc">1:' + c.escala + ' · ' + c.objetos.length + '</span>' + Proy.etiqueta("c:" + c.id) + '<span class="ord"><i data-ord="1" title="Bring forward">▲</i><i data-ord="-1" title="Send backward">▼</i></span></div>'; }).join("") +
+      conGrupos(D.capas.map(c => c.n).reverse(), "k", n => visCapa(D.capas.find(c => c.n === n)), n => { const c = D.capas.find(x => x.n === n); const act = vista.tipo === "capa" && c === capaAct(), e = estadoCapa(c); return '<div class="f' + (act ? " act" : "") + (e.ver === 1 && !act ? " gr" : e.ver === 2 && !act ? " oc" : "") + '" data-id="' + c.id + '">' + VIS3(visCapa(c), "data-capav") + '<span class="n">' + (act ? "✓ " : "") + esc(c.n) + '</span><span class="esc">1:' + c.escala + ' · ' + c.objetos.length + '</span>' + Proy.etiqueta("c:" + c.id) + '<span class="ord"><i data-ord="1" title="Bring forward">▲</i><i data-ord="-1" title="Send backward">▼</i></span></div>'; }, true) +
       '<div class="nuevo"><button class="btn" id="bNuevaCapa">New Design Layer…</button> <button class="btn" id="bEdCapa">Edit Design Layer…</button></div>';
-    p.querySelectorAll(".f").forEach(el => el.onclick = ev => { const c = D.capas.find(x => x.id === el.dataset.id), t = ev.target.dataset;
+    ataGrupos(p, () => D.capas.map(c => c.n), (l, v) => { for (const c of D.capas) if (l.includes(c.n)) c.vis = v; cambiado(); }, pintaNav);
+    p.querySelectorAll(".f[data-id]").forEach(el => el.onclick = ev => { const c = D.capas.find(x => x.id === el.dataset.id), t = ev.target.dataset;
       if (t.vis !== undefined) { c.vis = +t.vis; cambiado(); return; } if (t.ord) { moverCapa(c, +t.ord); return; } irVista(c.id); });
     $("nOpCapas").onchange = e => { opt.capasOp = e.target.value; guardaOpt(); pintaPaletas(); pedir(); };
     $("bNuevaCapa").onclick = nuevaCapa; $("bEdCapa").onclick = () => editaCapa(capaAct());
   } else if (navTab === "clases") {
     const n = cuentaClases(), cl = clasesLista().slice().sort((a, b) => (!!n[b] - !!n[a]));
     p.innerHTML = '<div class="fila"><span>Class Options</span>' + selOpc("nOpClases", opClases()) + '</div><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>Class (bold = active · number = objects)</span></div>' +
-      cl.map(c => { const d = defClase(c), v = claseVis[c] || 0, act = c === claseAct(); return '<div class="f' + (act ? " act" : "") + (!n[c] ? " vac" : "") + '" data-c="' + esc(c) + '">' + VIS3(v, "data-clv") + '<span class="n">' + (act ? "✓ " : "") + esc(c) + '</span><span class="esc">' + (n[c] ? n[c] + " · " : "") + (d.lw || 0.05).toFixed(2).replace(".", ",") + (d.linea ? " · " + esc(d.linea.replace(/^(ISO|VW)-\d+ /, "")) : "") + (d.relleno && d.relleno.trama ? " · " + esc(d.relleno.trama) : "") + '</span></div>'; }).join("") +
+      conGrupos(cl, "c", c => claseVis[c] || 0, c => { const d = defClase(c), v = claseVis[c] || 0, act = c === claseAct(); return '<div class="f' + (act ? " act" : "") + (!n[c] ? " vac" : "") + '" data-c="' + esc(c) + '">' + VIS3(v, "data-clv") + '<span class="n">' + (act ? "✓ " : "") + esc(c) + '</span><span class="esc">' + (n[c] ? n[c] + " · " : "") + (d.lw || 0.05).toFixed(2).replace(".", ",") + (d.linea ? " · " + esc(d.linea.replace(/^(ISO|VW)-\d+ /, "")) : "") + (d.relleno && d.relleno.trama ? " · " + esc(d.relleno.trama) : "") + '</span></div>'; }) +
       '<div class="nuevo"><button class="btn" id="bNuevaCl">New…</button> <button class="btn" id="bEdCl">Edit…</button> <button class="btn" id="bDupCl">Duplicate</button> <button class="btn" id="bBorCl">Delete…</button></div>' +
       '<div class="nuevo"><button class="btn" id="bTodasCl">' + (mostrarTodas ? "Show usual only" : "Show all (" + Object.keys(BIB.clases).length + ")") + '</button></div>';
-    p.querySelectorAll(".f").forEach(el => el.onclick = ev => { const c = el.dataset.c, t = ev.target.dataset;
+    ataGrupos(p, () => cl, (l, v) => { for (const c of l) claseVis[c] = v; ls("dib.clasesvis2", claseVis); pintaNav(); pintaPila(); pedir(); }, pintaNav);
+    p.querySelectorAll(".f[data-c]").forEach(el => el.onclick = ev => { const c = el.dataset.c, t = ev.target.dataset;
       if (t.vis !== undefined) { claseVis[c] = +t.vis; ls("dib.clasesvis2", claseVis); pintaNav(); pintaPila(); pedir(); return; }
       $("selClase").value = c; $("selClase").onchange(); pintaNav(); });
     $("nOpClases").onchange = e => { opt.clasesOp = e.target.value; guardaOpt(); pintaPaletas(); pedir(); };
     $("bTodasCl").onclick = () => { mostrarTodas = !mostrarTodas; pintaPaletas(); };
-    p.querySelectorAll(".f").forEach(el => el.ondblclick = () => dlgClase(el.dataset.c));
+    p.querySelectorAll(".f[data-c]").forEach(el => el.ondblclick = () => dlgClase(el.dataset.c));
     $("bNuevaCl").onclick = () => dlgClase(null); $("bEdCl").onclick = () => dlgClase(claseAct()); $("bDupCl").onclick = () => duplicaClase(claseAct()); $("bBorCl").onclick = () => borraClase(claseAct());
   } else {
     p.innerHTML = D.hojas.map(h => '<div class="f' + (vista.tipo === "hoja" && vista.id === h.id ? " act" : "") + '" data-id="' + h.id + '"><span>' + esc(h.n) + '</span><span class="gris">' + esc(h.titulo || "") + '</span><span class="esc">' + (h.viewports || []).length + ' vp</span>' + Proy.etiqueta("h:" + h.id) + '</div>').join("") + '<div class="nuevo"><button class="btn" id="bNuevaHoja">New Sheet Layer…</button> ' + (vista.tipo === "hoja" ? '<button class="btn" id="bEdHoja">Edit Sheet Layer…</button> <button class="btn" id="bDupHoja">Duplicate Sheet Layer…</button> <button class="btn" id="bCaj">Title Block…</button>' : "") + '</div>';

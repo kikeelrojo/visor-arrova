@@ -241,55 +241,7 @@ const BIM = (() => {
     cambiado(); corre();
   }
 
-  /* ---- importar DXF (y DWG/JWW convertidos a DXF) y PDF vectorial: a una capa nueva de fondo, bloqueada y por capas */
-  function leeDxf(txt) {
-    const L = txt.split(/\r?\n/), pares = []; for (let i = 0; i + 1 < L.length; i += 2) pares.push([parseInt(L[i].trim(), 10), L[i + 1]]);
-    let i = 0, uni = 4; const bloques = {}, ents = [];
-    const ent = () => { const e = {tipo: pares[i][1].trim(), g: []}; i++; while (i < pares.length && pares[i][0] !== 0) { e.g.push(pares[i]); i++; } return e; };
-    while (i < pares.length) {
-      const [c, v] = pares[i];
-      if (c === 9 && v.trim() === "$INSUNITS") { uni = parseInt(pares[i + 1][1], 10) || 4; i += 2; continue; }
-      if (c === 0 && v.trim() === "SECTION") {
-        const nom = pares[i + 1][1].trim(); i += 2;
-        if (nom === "BLOCKS") { let b = null; while (i < pares.length && !(pares[i][0] === 0 && pares[i][1].trim() === "ENDSEC")) { if (pares[i][0] === 0 && pares[i][1].trim() === "BLOCK") { const e = ent(); b = {nombre: (e.g.find(x => x[0] === 2) || [0, ""])[1].trim(), base: [+((e.g.find(x => x[0] === 10) || [0, 0])[1]), +((e.g.find(x => x[0] === 20) || [0, 0])[1])], ents: []}; bloques[b.nombre] = b; continue; } if (pares[i][0] === 0 && pares[i][1].trim() === "ENDBLK") { b = null; ent(); continue; } if (pares[i][0] === 0) { const e = ent(); if (b) b.ents.push(e); continue; } i++; } continue; }
-        if (nom === "ENTITIES") { while (i < pares.length && !(pares[i][0] === 0 && pares[i][1].trim() === "ENDSEC")) { if (pares[i][0] === 0) ents.push(ent()); else i++; } continue; }
-        continue;
-      }
-      i++;
-    }
-    const f = {1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 14: 100}[uni] || 1;
-    return {ents, bloques, f};
-  }
-  function dxfAObjetos(dxf) {
-    const out = [], g1 = (e, c) => { const x = e.g.find(p => p[0] === c); return x ? x[1].trim() : null; }, gn = (e, c, d) => { const x = g1(e, c); return x === null ? d : +x; };
-    const conv = (e, m, prof) => {
-      const capa = g1(e, 8) || "0", P = (x, y) => { const q = mAp(m, [x, y]); return [r3(q[0] * dxf.f), r3(q[1] * dxf.f)]; }, push = o => { o.id = nid(); o.clase = "l-0.05"; o._capa = capa; out.push(o); };
-      switch (e.tipo) {
-        case "LINE": push({t: "linea", a: P(gn(e, 10, 0), gn(e, 20, 0)), b: P(gn(e, 11, 0), gn(e, 21, 0))}); break;
-        case "CIRCLE": { const c = P(gn(e, 10, 0), gn(e, 20, 0)), r = gn(e, 40, 0) * dxf.f * Math.hypot(m[0], m[1]); push({t: "circulo", c, r: r3(r)}); break; }
-        case "ARC": { const c = P(gn(e, 10, 0), gn(e, 20, 0)), r = gn(e, 40, 0) * dxf.f * Math.hypot(m[0], m[1]), rot = grad(Math.atan2(m[1], m[0])); let a0 = gn(e, 50, 0), a1 = gn(e, 51, 360); const esp = m[0] * m[3] - m[1] * m[2] < 0; if (esp) { const t = a0; a0 = 180 - a1; a1 = 180 - t; } push({t: "arco", c, r: r3(r), ini: ((a0 + rot) % 360 + 360) % 360, barrido: ((a1 - a0) % 360 + 360) % 360 || 360}); break; }
-        case "LWPOLYLINE": {
-          const v = [], cerr = (gn(e, 70, 0) & 1) === 1; let cur = null;
-          for (const [c, val] of e.g) { if (c === 10) { cur = {x: +val, y: 0, b: 0}; v.push(cur); } else if (c === 20 && cur) cur.y = +val; else if (c === 42 && cur) cur.b = +val; }
-          const vs_ = []; v.forEach((q, k) => { vs_.push(P(q.x, q.y)); const nx = v[(k + 1) % v.length]; if (q.b && (cerr || k < v.length - 1)) { const A = [q.x, q.y], B = [nx.x, nx.y], L = dist(A, B); if (L < 1e-9) return; const nn = [-(B[1] - A[1]) / L, (B[0] - A[0]) / L], sc = (1 - q.b * q.b) / (2 * q.b), C = [(A[0] + B[0]) / 2 + nn[0] * L / 2 * sc, (A[1] + B[1]) / 2 + nn[1] * L / 2 * sc], r = dist(A, C), a0 = Math.atan2(A[1] - C[1], A[0] - C[0]), th = 4 * Math.atan(q.b), n = Math.max(4, Math.ceil(Math.abs(th) / 0.2)); for (let s_ = 1; s_ < n; s_++) { const g = a0 + th * s_ / n; vs_.push(P(C[0] + r * Math.cos(g), C[1] + r * Math.sin(g))); } } });
-          if (vs_.length >= 2) push({t: "polilinea", cerrada: cerr, v: vs_}); break;
-        }
-        case "TEXT": case "MTEXT": { const t = (g1(e, 1) || "").replace(/\\P/g, "\n").replace(/\\[A-Za-z][^;]*;/g, "").replace(/[{}]/g, ""); if (t) push({t: "texto", p: P(gn(e, 10, 0), gn(e, 20, 0)), txt: t, pt: 6, en_modelo: true}); break; }
-        case "INSERT": {
-          if (prof > 6) break; const b = dxf.bloques[g1(e, 2)]; if (!b) break;
-          const sx = gn(e, 41, 1), sy = gn(e, 42, 1), rot = gn(e, 50, 0), ix = gn(e, 10, 0), iy = gn(e, 20, 0);
-          let mb = M.mover(-b.base[0], -b.base[1]); const mul = (A, B) => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
-          mb = mul(M.escalar([0, 0], sx, sy), mb); mb = mul(M.girar([0, 0], rot), mb); mb = mul(M.mover(ix, iy), mb);
-          for (const x of b.ents) conv(x, mul(m, mb), prof + 1); break;
-        }
-        case "POLYLINE": break;
-      }
-    };
-    // POLYLINE + VERTEX + SEQEND (DXF antiguo)
-    const lista = []; for (let k = 0; k < dxf.ents.length; k++) { const e = dxf.ents[k]; if (e.tipo === "POLYLINE") { const vv = []; let j = k + 1; while (j < dxf.ents.length && dxf.ents[j].tipo === "VERTEX") { vv.push([10, dxf.ents[j].g.find(p => p[0] === 10)[1]], [20, dxf.ents[j].g.find(p => p[0] === 20)[1]], [42, (dxf.ents[j].g.find(p => p[0] === 42) || [0, "0"])[1]]); j++; } lista.push({tipo: "LWPOLYLINE", g: e.g.filter(p => p[0] === 8 || p[0] === 70).concat(vv)}); k = j; } else lista.push(e); }
-    for (const e of lista) conv(e, [1, 0, 0, 1, 0, 0], 0);
-    return out;
-  }
+  /* ---- importar PDF vectorial (el DWG y el DXF, en importa.js): a una capa nueva de fondo, bloqueada y por capas */
   function aCapaFondo(objs, nombre) {
     const capas = {}; for (const o of objs) { (capas[o._capa] = capas[o._capa] || []).push(o); delete o._capa; }
     const grupos = Object.entries(capas).map(([n, l]) => ({id: nid(), t: "grupo", clase: "None", nombre: n, bloq: true, objetos: l}));
@@ -297,22 +249,6 @@ const BIM = (() => {
     D.capas.push(c); cambiado();
     toast("«" + nombre + "»: " + objs.length + " objects in " + grupos.length + " groups (one per layer), locked. Draw on another layer on top of it (View › Layer Options › Gray/Snap Others)", 6000);
     return c;
-  }
-  function importaDxf() {
-    const i = document.createElement("input"); i.type = "file"; i.accept = ".dxf,.dwg,.jww";
-    i.onchange = async () => {
-      const f = i.files[0]; if (!f) return;
-      const ext = f.name.toLowerCase().split(".").pop();
-      if (ext === "dwg") { toast("DWG cannot be read here: save it as DXF (AutoCAD «Save As» or ODA File Converter), or import it in Vectorworks", 6000); return; }
-      if (ext === "jww") { toast("JWW cannot be read: in Jw_cad, File › Save as DXF", 6000); return; }
-      try {
-        const objs = dxfAObjetos(leeDxf(await f.text()));
-        if (!objs.length) { toast("No lines found in the DXF"); return; }
-        const c = aCapaFondo(objs, "Underlay · " + f.name.replace(/\.[^.]+$/, ""));
-        vista = {tipo: "capa", capa: vista.capa}; pintaTodo(); encuadrar(); void c;
-      } catch (e) { console.error(e); toast("Could not read the DXF: " + e.message); }
-    };
-    i.click();
   }
   async function importaPdfVector() {
     const i = document.createElement("input"); i.type = "file"; i.accept = ".pdf";
@@ -355,5 +291,5 @@ const BIM = (() => {
   }
 
   setTimeout(() => { if ($("bChecks")) $("bChecks").onclick = abrePanel; }, 0);
-  return {HERRS, temporal, clic, modo, ataModo, ayudaDe, info, ataInfo, cambiaInfo, asas, murosDesdeDibujo: murosDesdeDibujo_, redibuja: redibuja_, espacios: espacios_, estudio, programaChecks, corre, abrePanel, ajustes, importaDxf, importaPdfVector, aplica, leeDxf, dxfAObjetos};
+  return {HERRS, temporal, clic, modo, ataModo, ayudaDe, info, ataInfo, cambiaInfo, asas, murosDesdeDibujo: murosDesdeDibujo_, redibuja: redibuja_, espacios: espacios_, estudio, programaChecks, corre, abrePanel, ajustes, importaPdfVector, aplica};
 })();

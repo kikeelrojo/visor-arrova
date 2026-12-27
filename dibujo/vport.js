@@ -4,14 +4,20 @@
 
 /* ======================================================================== paleta Object Info de un viewport */
 const leeEsc = t => { const m = String(t).trim().match(/^(?:1\s*[:_/]\s*)?([\d.,]+)$/), n = m ? pnum(m[1]) : NaN; return n > 0 ? n : NaN; };
+let soloYo = false;                                      // Layers y Classes de un viewport: ¿cambia para todos o solo en mi pantalla?
+const nMias = v => { const m = misVis[v.id] || {}; return Object.keys(m.clases || {}).length + Object.keys(m.capas || {}).length; };
+const paraQuien = v => '<div class="paraQ"><button type="button" class="btn' + (soloYo ? "" : " on") + '" data-pq="0">For everyone</button><button type="button" class="btn' + (soloYo ? " on" : "") + '" data-pq="1">Only me' + (nMias(v) ? " (" + nMias(v) + ")" : "") + '</button>' + (nMias(v) ? '<button type="button" class="btn" data-pq="x">Reset mine</button>' : "") + '</div><p class="notaVP">' + (soloYo ? "Only on your screen: nobody else sees it and the PDF ignores it, unless you ask for it when exporting." : "It is part of the drawing: the same for everyone, in the PDF and in Vectorworks.") + '</p>';
+// pone lo mío de un viewport: si coincide con lo de todos, no hace falta guardarlo
+function ponMia(v, k, n, vis) { const m = misVis[v.id] = misVis[v.id] || {}; m[k] = m[k] || {}; const t = sinMias(() => k === "capas" ? visCapaVP(v, n) : visClaseVP(v, n)); if (t === vis) delete m[k][n]; else m[k][n] = vis; guardaMisVis(); }
 function infoViewport(p, o) {
   const g = geoVP(o), recto = recorteRecto(o), nEst = Object.keys(o.estilos || {}).length, av = Object.keys(o.avanzado || {}).length, R = o.rotulo;
   const chk = (k, on, t) => '<label><input type="checkbox" data-k="' + k + '"' + (on ? " checked" : "") + '> ' + t + '</label>';
+  const visL = n => soloYo ? visCapaVP(o, n) : sinMias(() => visCapaVP(o, n));
   p.innerHTML = '<div class="cab"><b>Viewport</b>' + (o.giro ? " · rotated" : "") + (recto ? "" : " · shaped crop") + '</div>' +
     fila("Name", ['<input data-k="n" value="' + esc(o.n || "") + '">']) +
     fila("Scale 1:", ['<input data-k="escala" list="escVP" inputmode="decimal" value="' + nfmt(o.escala) + '"><datalist id="escVP">' + [1, 2, 5, 10, 20, 25, 50, 75, 100, 200, 250, 300, 400, 500, 1000].map(e => '<option value="' + e + '">').join("") + '</datalist>']) +
     (recto ? fila("ΔX · ΔY", [inp("w", (g.FR[2] - g.FR[0]) / o.escala), inp("h", (g.FR[3] - g.FR[1]) / o.escala)]) : "") + fila("Center (sheet)", [inp("cx", o.centro[0]), inp("cy", o.centro[1])]) + fila("Rotation", [inp("giro", o.giro || 0)]) +
-    '<div class="vpT">Layers</div><div class="lista"><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>visible · grayed · invisible</span></div>' + D.capas.slice().reverse().map(c => '<div class="f" data-cvp="' + esc(c.n) + '">' + VIS3(visCapaVP(o, c.n), "data-x") + '<span class="n">' + esc(c.n) + '</span></div>').join("") + '</div>' +
+    '<div class="vpT">Layers and Classes</div>' + paraQuien(o) + '<div class="lista"><div class="cabcol"><span class="vis3"><b>V</b><b>G</b><b>I</b></span><span>visible · grayed · invisible</span></div>' + conGrupos(D.capas.map(c => c.n).reverse(), "k", visL, n => '<div class="f" data-cvp="' + esc(n) + '">' + VIS3(visL(n), "data-x") + '<span class="n">' + esc(n) + '</span></div>', true) + '</div>' +
     '<div class="vpT">What is shown and how</div><div class="botones"><button class="btn" id="bClasesVP">Classes…' + (nEst ? " (" + nEst + " overridden)" : "") + '</button><button class="btn" id="bAvanzVP">Advanced Properties…' + (av ? " •" : "") + '</button><button class="btn" id="bAplicaVP">Apply to other viewports…</button></div>' +
     '<div class="vpT">Crop</div><div class="botones"><button class="btn" id="bRecPol">Draw Crop</button><button class="btn" id="bRecSel">Crop with Shape</button>' + (recto ? "" : '<button class="btn" id="bRecRec">Rectangle</button>') + '<button class="btn" id="bMoverDib">Pan Drawing…</button></div>' +
     fila("Crop Visible", ['<select data-k="borde"><option value="">No</option>' + clasesLista().map(c => '<option' + (c === o.borde ? " selected" : "") + '>' + esc(c) + '</option>').join("") + '</select>']) +
@@ -29,7 +35,9 @@ function infoViewport(p, o) {
     if (k === "rotulo") { if (i.checked) o.rotulo = {}; else delete o.rotulo; } if (k === "rnum") o.rotulo.num = i.value.trim(); if (k === "rpt") o.rotulo.pt = n; if (k === "resc") o.rotulo.escala = i.checked;
     cambiado();
   });
-  p.querySelectorAll("[data-cvp] i").forEach(i => i.onclick = () => { marca(); ponCapaVP(o, i.closest("[data-cvp]").dataset.cvp, +i.dataset.vis); cambiado(); });
+  const ponL = (l, vis) => { if (soloYo) { for (const n of l) ponMia(o, "capas", n, vis); pintaInfo(); pedir(); return; } marca(); for (const n of l) ponCapaVP(o, n, vis); cambiado(); };
+  p.querySelectorAll("[data-cvp] i").forEach(i => i.onclick = () => ponL([i.closest("[data-cvp]").dataset.cvp], +i.dataset.vis)); ataGrupos(p, () => D.capas.map(c => c.n), ponL, pintaInfo);
+  p.querySelectorAll("[data-pq]").forEach(b => b.onclick = () => { if (b.dataset.pq === "x") { delete misVis[o.id]; guardaMisVis(); pedir(); } else soloYo = b.dataset.pq === "1"; pintaInfo(); });
   $("bAnot").onclick = () => entraAnot(o); $("bAlinVP").onclick = () => alineaViewport(o); $("bClasesVP").onclick = () => dlgClasesVP(o); $("bAvanzVP").onclick = () => dlgAvanzadoVP(o); $("bAplicaVP").onclick = () => dlgAplicaVP(o);
   $("bRecPol").onclick = () => { recVP = o; ponHerr("recvp"); toast("Click the corners of the crop on the sheet; double click or Enter to finish"); };
   $("bRecSel").onclick = () => recortaConForma(o);
@@ -47,7 +55,7 @@ function ponCapaVP(v, n, vis) {
 async function dlgClasesVP(o) {
   const usadas = new Set(), rec = l => { for (const x of l || []) { usadas.add(x.clase || "l-0.05"); if (x.t === "grupo") rec(x.objetos); if (x.t === "simbolo") rec(((D.simbolos || {})[x.nombre] || {}).objetos); } };
   for (const c of capasDeVP(o)) rec(c.objetos); rec(o.anotaciones);
-  const todas = clasesLista(), lista = todas.slice().sort((a, b) => usadas.has(b) - usadas.has(a)), vis = {}, est = clon(o.estilos || {}); for (const c of lista) vis[c] = visClaseVP(o, c);
+  const todas = clasesLista(), lista = todas.slice().sort((a, b) => usadas.has(b) - usadas.has(a)), vis = {}, est = clon(o.estilos || {}), mio = soloYo; for (const c of lista) vis[c] = mio ? visClaseVP(o, c) : sinMias(() => visClaseVP(o, c));
   const tramas = Object.keys(BIB.tramas).filter(t => /^arv/.test(t)).concat(Object.keys((D.recursos || {}).tramas || {}), Object.keys(BIB.tramas).filter(t => !/^arv/.test(t)));
   const op = (l, v) => l.map(([k, t]) => '<option value="' + esc(k) + '"' + (k === v ? " selected" : "") + '>' + esc(t) + '</option>').join("");
   const relK = r => r === undefined ? "=" : r === null ? "" : r.trama ? "t:" + r.trama : "c:" + hexC(r.color);
@@ -56,17 +64,21 @@ async function dlgClasesVP(o) {
     '<td><select data-e="linea">' + op([["=", "By class"], ["", "Solid"]].concat(Object.keys(BIB.lineas).map(k => [k, k])), e.linea === undefined ? "=" : e.linea || "") + '</select></td>' +
     '<td class="pl"><input type="checkbox" data-e="plOn"' + (e.pluma ? " checked" : "") + '><input type="color" data-e="pluma" value="' + hexC(e.pluma || d.pluma) + '"></td>' +
     '<td><select data-e="relleno">' + op([["=", "By class"], ["", "None"], ["c:#ffffff", "White"]].concat(rk.startsWith("c:") && rk !== "c:#ffffff" ? [[rk, "Color " + rk.slice(2)]] : [], [["c?", "Color…"]], tramas.map(t => ["t:" + t, t])), rk) + '</select></td></tr>'; };
+  // las clases con el mismo prefijo, juntas bajo una fila que se pliega y cambia todas
+  const gCl = c => { const g = grupoDe(c); return g && lista.filter(x => grupoDe(x) === g).length > 1 ? g : null; };
+  const filasG = () => { const ya = new Set(); return lista.map(c => { const g = gCl(c); if (!g) return filaC(c); if (ya.has(g)) return ""; ya.add(g); return '<tr class="grT" data-g="' + esc(g) + '"><td>' + VIS3(-1, "data-x") + '</td><td class="nom" colspan="5"></td></tr>' + lista.filter(x => grupoDe(x) === g).map(filaC).join(""); }).join(""); };
   const html = '<div class="herrVP"><input id="fClVP" placeholder="Search class"><label><input type="checkbox" id="fUsVP" checked> Only classes in this viewport</label><span class="tresB">All shown: <button class="btn" data-todas="0">Visible</button><button class="btn" data-todas="1">Gray</button><button class="btn" data-todas="2">Invisible</button></span></div>' +
-    '<datalist id="lwVP">' + GROSORES.map(x => '<option value="' + nfmt(x) + '">').join("") + '</datalist><div class="tablaVP"><table><thead><tr><th>V G I</th><th>Class</th><th>Line (mm)</th><th>Line Type</th><th>Pen</th><th>Fill</th></tr></thead><tbody>' + lista.map(filaC).join("") + '</tbody></table></div><p class="notaVP">Empty or «By class» follows the class. It only changes this viewport, and objects drawn with attributes by class.</p>';
+    '<datalist id="lwVP">' + GROSORES.map(x => '<option value="' + nfmt(x) + '">').join("") + '</datalist><div class="tablaVP"><table><thead><tr><th>V G I</th><th>Class</th><th>Line (mm)</th><th>Line Type</th><th>Pen</th><th>Fill</th></tr></thead><tbody>' + filasG() + '</tbody></table></div><p class="notaVP">' + (mio ? "Only on your screen. To change it for everyone, choose «For everyone» in Object Info." : "Empty or «By class» follows the class. It only changes this viewport, and objects drawn with attributes by class.") + '</p>';
   let quitar = false;
-  const r = await dialogo("Classes · " + (o.n || "viewport"), html, [["Remove Overrides", "quita"], ["Cancel", null], ["OK", 1]], m => {
-    m.classList.add("ancho"); const filas = [...m.querySelectorAll("tr[data-c]")];
-    const filtra = () => { const q = m.querySelector("#fClVP").value.toLowerCase(), u = m.querySelector("#fUsVP").checked; filas.forEach(f => f.hidden = (u && f.classList.contains("nousa") && !q) || !f.dataset.c.toLowerCase().includes(q)); }; filtra();
+  const r = await dialogo("Classes · " + (o.n || "viewport") + (mio ? " · only me" : ""), html, (mio ? [] : [["Remove Overrides", "quita"]]).concat([["Cancel", null], ["OK", 1]]), m => {
+    m.classList.add("ancho"); if (mio) m.classList.add("mio"); const filas = [...m.querySelectorAll("tr[data-c]")];
+    const filtra = () => { const q = m.querySelector("#fClVP").value.toLowerCase(), u = m.querySelector("#fUsVP").checked; filas.forEach(f => f.hidden = (u && f.classList.contains("nousa") && !q) || !f.dataset.c.toLowerCase().includes(q)); grupos(q); }; const plT = Object.assign({}, navCol);
+    const grupos = q => m.querySelectorAll("tr.grT").forEach(t => { const g = t.dataset.g, l = filas.filter(f => gCl(f.dataset.c) === g), v = l.filter(f => !f.hidden), pl = !q && plT["c:" + g]; t.hidden = !v.length; t.querySelector(".nom").textContent = (pl ? "▸ " : "▾ ") + g + " (" + v.length + ")"; const vs = v.map(f => vis[f.dataset.c]); t.querySelectorAll(".vis3 i").forEach(i => { i.classList.toggle("on", vs.length && vs.every(x => x === +i.dataset.vis)); i.onclick = () => { l.filter(f => !f._fuera).forEach(f => { vis[f.dataset.c] = +i.dataset.vis; pinta(f); }); filtra(); }; }); l.forEach(f => f._fuera = f.hidden); t.querySelector(".nom").onclick = () => { plT["c:" + g] = !plT["c:" + g]; filtra(); }; if (pl) l.forEach(f => f.hidden = true); });
     m.querySelector("#fClVP").oninput = filtra; m.querySelector("#fUsVP").onchange = filtra;
-    const pinta = f => f.querySelectorAll(".vis3 i").forEach(i => i.classList.toggle("on", +i.dataset.vis === vis[f.dataset.c]));
+    setTimeout(filtra, 0); const pinta = f => f.querySelectorAll(".vis3 i").forEach(i => i.classList.toggle("on", +i.dataset.vis === vis[f.dataset.c]));
     filas.forEach(f => {
       const c = f.dataset.c, e = () => est[c] = est[c] || {};
-      f.querySelectorAll(".vis3 i").forEach(i => i.onclick = () => { vis[c] = +i.dataset.vis; pinta(f); });
+      f.querySelectorAll(".vis3 i").forEach(i => i.onclick = () => { vis[c] = +i.dataset.vis; pinta(f); filtra(); });
       f.querySelector("[data-e=lw]").onchange = ev => { const n = pnum(ev.target.value); if (n > 0) e().lw = n; else { delete e().lw; ev.target.value = ""; } };
       f.querySelector("[data-e=linea]").onchange = ev => { if (ev.target.value === "=") delete e().linea; else e().linea = ev.target.value || null; };
       const co = f.querySelector("[data-e=pluma]"), on = f.querySelector("[data-e=plOn]"); co.oninput = () => { on.checked = true; e().pluma = rgbH(co.value); }; on.onchange = () => { if (on.checked) e().pluma = rgbH(co.value); else delete e().pluma; };
@@ -75,9 +87,9 @@ async function dlgClasesVP(o) {
         else { const i = document.createElement("input"); i.type = "color"; i.value = "#cccccc"; i.style.cssText = "width:34px;height:24px"; ev.target.after(i); i.oninput = () => e().relleno = {color: rgbH(i.value)}; e().relleno = {color: rgbH(i.value)}; i.click(); }
       };
     });
-    m.querySelectorAll("[data-todas]").forEach(b => b.onclick = () => filas.filter(f => !f.hidden).forEach(f => { vis[f.dataset.c] = +b.dataset.todas; pinta(f); }));
+    m.querySelectorAll("[data-todas]").forEach(b => b.onclick = () => { filas.filter(f => !f.hidden || (f._fuera === false)).forEach(f => { vis[f.dataset.c] = +b.dataset.todas; pinta(f); }); filtra(); });
   });
-  if (!r) return; marca(); quitar = r.v === "quita";
+  if (!r) return; if (mio) { for (const c of lista) ponMia(o, "clases", c, vis[c]); pintaInfo(); pedir(); return; } marca(); quitar = r.v === "quita";
   o.clases = Object.assign({}, o.clases || {}); for (const c of lista) { if (vis[c] === visClaseVP({clases: {}}, c)) delete o.clases[c]; else o.clases[c] = vis[c] === 1 ? "gris" : vis[c] === 0; }
   for (const c of Object.keys(est)) if (!Object.keys(est[c]).length) delete est[c];
   if (quitar || !Object.keys(est).length) delete o.estilos; else o.estilos = est;
@@ -157,7 +169,7 @@ async function hazPdf(lista, o, aviso) {
   const {jsPDF} = window.jspdf; let pdf = null, n = 0; const g = Math.round(255 * o.gris / 100), gris = [g, g, g];
   for (const {doc, h} of lista) {
     n++; if (aviso) { aviso(n, h); await new Promise(res => setTimeout(res, 10)); } if (o.fondos || o.rasterizar) await cargaImagenes(doc);
-    conDoc(doc, () => {
+    const M0 = MIVIS; MIVIS = o.mias && doc === D ? misVis : null; try { conDoc(doc, () => {
       const P = papelDe(h), Q0 = o.papel === "hoja" ? P : PAPEL_PDF[o.papel], Q = (Q0[0] >= Q0[1]) === (P[0] >= P[1]) ? Q0 : [Q0[1], Q0[0]];
       const e = o.papel === "hoja" ? 1 : o.ajustar ? Math.min(Q[0] / P[0], Q[1] / P[1]) : 1, ox = (Q[0] - P[0] * e) / 2, oy = (Q[1] - P[1] * e) / 2, an = anot; anot = null;
       if (!pdf) pdf = new jsPDF({unit: "mm", format: [Q[0], Q[1]], orientation: Q[0] > Q[1] ? "landscape" : "portrait", compress: true}); else pdf.addPage([Q[0], Q[1]], Q[0] > Q[1] ? "landscape" : "portrait");
@@ -167,7 +179,7 @@ async function hazPdf(lista, o, aviso) {
         if (o.rasterizar) rasterizaHoja(pdf, h, Q, e, ox, oy, o.ppp, {gris, fondos: o.fondos});
         else { const L = lienzoPdf(pdf); if (o.fondos) L.imagen = imagenPdf(pdf, o.ppp); pintaHoja(L, h, p => [ox + p[0] * e, Q[1] - (oy + p[1] * e)], e, {gris}); }
       } finally { FACB.grosor = 1; FAC = facVP(null); anot = an; }
-    });
+    }); } finally { MIVIS = M0; }
   }
   return pdf;
 }
@@ -175,10 +187,10 @@ const chkP = (n, t, on) => '<label><input type="checkbox" name="' + n + '"' + (o
 function opcionesPdf(o) {
   return '<div class="grupoDlg resol"><b>Resolution</b><div class="ppp">' + PPP.map(n => '<button type="button" class="btn' + (n === o.ppp ? " on" : "") + '" data-ppp="' + n + '">' + n + '</button>').join("") + '<input name="ppp" value="' + o.ppp + '" inputmode="numeric"><span>dpi (pixels per inch)</span></div>' +
     chkP("fondos", "Include images and underlays, at this resolution", o.fondos) + chkP("rasterizar", "Rasterize everything at this resolution (text is no longer live)", o.rasterizar) + '<p class="notaVP">Lines and text always go as vectors unless you rasterize.</p></div>' +
-    '<div class="grupoDlg"><b>Page</b><label>Paper<select name="papel"><option value="hoja"' + (o.papel === "hoja" ? " selected" : "") + '>As sheet layer (Page Setup)</option>' + Object.keys(PAPEL_PDF).map(k => '<option' + (o.papel === k ? " selected" : "") + '>' + k + '</option>').join("") + '</select></label>' + chkP("ajustar", "Scale to fit (otherwise 1:1, centred)", o.ajustar) + chkP("mantenerGrosor", "Keep real line weights when scaled", o.mantenerGrosor) + '<label>Gray level for grayed layers and classes (%)<input name="gris" value="' + o.gris + '" inputmode="numeric"></label></div>';
+    '<div class="grupoDlg"><b>Page</b><label>Paper<select name="papel"><option value="hoja"' + (o.papel === "hoja" ? " selected" : "") + '>As sheet layer (Page Setup)</option>' + Object.keys(PAPEL_PDF).map(k => '<option' + (o.papel === k ? " selected" : "") + '>' + k + '</option>').join("") + '</select></label>' + chkP("ajustar", "Scale to fit (otherwise 1:1, centred)", o.ajustar) + chkP("mantenerGrosor", "Keep real line weights when scaled", o.mantenerGrosor) + '<label>Gray level for grayed layers and classes (%)<input name="gris" value="' + o.gris + '" inputmode="numeric"></label>' + (D.hojas.some(h => (h.viewports || []).some(nMias)) ? chkP("mias", "As I see it: also hide what I have hidden only for me", !!o.mias) : "") + '</div>';
 }
 function ataPpp(m) { const i = m.querySelector("[name=ppp]"), b = [...m.querySelectorAll("[data-ppp]")], p = () => b.forEach(x => x.classList.toggle("on", +x.dataset.ppp === +i.value)); b.forEach(x => x.onclick = () => { i.value = x.dataset.ppp; p(); }); i.oninput = p; }
-function leePdf(f, o) { Object.assign(o, {papel: f.papel, ajustar: f.ajustar, mantenerGrosor: f.mantenerGrosor, rasterizar: f.rasterizar, fondos: f.fondos, ppp: Math.min(2500, Math.max(72, Math.round(pnum(f.ppp)) || 300))}); const g = pnum(f.gris); o.gris = Math.min(100, Math.max(0, isFinite(g) ? Math.round(g) : 50)); return o; }
+function leePdf(f, o) { Object.assign(o, {papel: f.papel, ajustar: f.ajustar, mantenerGrosor: f.mantenerGrosor, rasterizar: f.rasterizar, fondos: f.fondos, mias: !!f.mias, ppp: Math.min(2500, Math.max(72, Math.round(pnum(f.ppp)) || 300))}); const g = pnum(f.gris); o.gris = Math.min(100, Math.max(0, isFinite(g) ? Math.round(g) : 50)); return o; }
 const limpiaN = n => String(n || "").replace(/[^\p{L}\p{N} ._()-]+/gu, " ").replace(/\s+/g, " ").trim() || "drawing";
 function descarga(blob, nombre, abrir) { const u = URL.createObjectURL(blob); if (abrir && window.open(u, "_blank")) return; const a = document.createElement("a"); a.href = u; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
 const comoSalio = o => o.rasterizar ? "rasterized at " + o.ppp + " dpi" : "vector, live text" + (o.fondos ? " · images at " + o.ppp + " dpi" : "");
@@ -244,7 +256,7 @@ async function publicar() {
     const av = (n, h) => toast("Publishing " + h.n + " (" + n + "/" + hojas.length + ")…", 60000);
     if (o.pdf && o.uno && hojas.length) pon(base, ".pdf", new Uint8Array((await hazPdf(hojas, o, av)).output("arraybuffer")));
     if (o.pdf && !o.uno) for (let k = 0; k < hojas.length; k++) pon(limpiaN(hojas[k].h.n + (hojas[k].h.titulo ? " " + hojas[k].h.titulo : "")), ".pdf", new Uint8Array((await hazPdf([hojas[k]], o, (_, h) => av(k + 1, h))).output("arraybuffer")));
-    if (o.dwg) { const A = await import("../lib/acad/acad-ts.min.js"); for (const doc of new Set(hojas.map(x => x.doc))) { const d = JSON.parse(JSON.stringify(doc, (k, v) => k.charAt(0) === "_" ? undefined : v)), si = hojas.filter(x => x.doc === doc).map(x => x.h.id); d.hojas = si.map(id => d.hojas.find(h => h.id === id)); const x = DWG.exportar(d, A, {oculta: c => claseVis[c || "l-0.05"] === 2}); pon(limpiaN(doc === D ? D.nombre : doc.nombre), ".dwg", new Uint8Array(x.datos)); } }
+    if (o.dwg) { const A = await import("../lib/acad/acad-ts.min.js"); for (const doc of new Set(hojas.map(x => x.doc))) { const d = JSON.parse(JSON.stringify(doc, (k, v) => k.charAt(0) === "_" ? undefined : v)), si = hojas.filter(x => x.doc === doc).map(x => x.h.id); d.hojas = si.map(id => d.hojas.find(h => h.id === id)); const x = sinMias(() => DWG.exportar(d, A, {oculta: c => claseVis[c || "l-0.05"] === 2})); pon(limpiaN(doc === D ? D.nombre : doc.nombre), ".dwg", new Uint8Array(x.datos)); } }
   } catch (e) { console.error(e); toast("Could not publish: " + (e.message || e), 7000); return; }
   if (!arch.length) { toast("Nothing was published"); return; }
   if (arch.length === 1) descarga(new Blob([arch[0][1]], {type: /pdf$/.test(arch[0][0]) ? "application/pdf" : "application/acad"}), arch[0][0]); else descarga(hazZip(arch), base + ".zip");
