@@ -46,7 +46,7 @@ Se guarda en Supabase (tabla `dibujos`, columna `doc`). El script del puente (`V
           "centro": [200, 300],                       // mm de papel: dónde cae el centro del recorte en la hoja
           "recorte": [[x,y], …],                      // mm de modelo (polígono); null = todo
           "capas": ["1.50 planos generales"],
-          "clases": { "l-0.05": true, "3D-…": false },  // visibilidad de clases EN el viewport (VW la exige explícita)
+          "clases": { "l-0.05": true, "3D-…": false, "f-muebles": "gris" },  // visibilidad de clases EN el viewport (VW la exige explícita)
           "anotaciones": [ … objetos en mm de papel, relativos al centro … ] }
       ],
       "objetos": [ … cajetín, leyendas, títulos (mm de papel) … ] }
@@ -231,3 +231,29 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 ## Dispositivos
 
 `dispositivo()` en `app.js` pone en `<html>` la clase `escritorio`, `tableta` o `movil` (y `tumbado`) según el puntero y el tamaño; se fuerza en View › Interface. Los estilos están al final de `estilo.css`.
+
+## Viewports: qué se ve y cómo (Classes, Layers, Class Overrides), recorte, giro y rótulo
+
+- `capas`: capas que se ven (ausente = todas); `capasGris`: de esas, las que van en gris.
+- `clases`: `{clase: true | false | "gris"}`. Lo que no está decidido se ve, salvo `BIM-recintos` y las clases `3D…`. Es igual para todos y en el .vwx:
+  no depende de la visibilidad de clases que tenga puesta cada uno (`visClaseVP`).
+- `estilos`: `{clase: {lw, linea, pluma, relleno}}` = Class Overrides: solo en ese viewport y solo para lo dibujado con atributos por clase.
+- `avanzado`: ver «Propiedades avanzadas».
+- `recorte`: polígono cualquiera en mm de modelo; `centro` es dónde cae en la hoja el centro de la caja del recorte. `giro` (grados) gira el
+  viewport entero (dibujo, recorte y anotaciones) alrededor de `centro`. `borde`: clase con la que se dibuja el recorte (Crop Visible).
+- `rotulo`: `{num, pos, pt, escala}` = título del dibujo (número, `titulo` o `n`, y escala). Sin `num`, el número es su orden entre los que llevan rótulo.
+- Todo se pinta en `pintaViewport` (nucleo.js), que usan la pantalla, el PDF y la imagen que ve Claude. En el DWG no hay gris ni overrides por viewport.
+
+## Cotas curvas y llamadas
+
+- `cotar {c, r, ang, ext, diam, pt, texto}`: radio o diámetro → `CircularDim` (tipo 0 radio, 1 diámetro; comprobado en VW 2025).
+- `cotang {c, r, ini, barrido, pt, texto}`: ángulo → `AngularDim` (con el 2 en textFlag mide el menor de 180°; sin él, el mayor).
+- `llamada {p, q, txt, pt, punta}`: tramos rectos en horizontal y vertical, punta y texto vivo → grupo en Vectorworks.
+- Se expanden a líneas, arcos y textos con `expandeAnot`.
+
+## Tramas propias, Export PDF y Publish
+
+- `recursos.tramas[nombre]`: trama hecha a partir de otra (`base`, `escala`, `angulo`, `lw`) con sus `niveles` ya calculados; pasa al .vwx con su nombre.
+- `publicar`: juegos de Publish guardados en el dibujo: `[{id, n, items: [{d (otro dibujo) | null, h, on}], opciones}]`.
+- PDF: líneas y textos en vectorial; la resolución (ppp) manda en las imágenes incluidas o en toda la hoja si se rasteriza.
+- Editar un símbolo: la instancia se abre como grupo temporal (`_sim`); mientras está abierta no se guarda y al salir cambian todas.

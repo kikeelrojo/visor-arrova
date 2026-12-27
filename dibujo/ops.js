@@ -30,7 +30,7 @@ const Ops = (() => {
     add_sheet: "Add a sheet layer {name, title?, paper?: [w,h] mm} → id.",
     update_sheet: "Change a sheet layer {sheet, set: {...}}.",
     add_viewport: "Add a viewport {sheet, name, scale, layers: [names], crop: [[x,y],[x,y]] model mm (rectangle), center: [x,y] paper mm} → id.",
-    update_viewport: "Change a viewport {sheet, viewport, set: {...}}.",
+    update_viewport: "Change a viewport {sheet, viewport, set: {...}}. Fields: escala, centro, giro (degrees), recorte (polygon, model mm, any shape), capas (layers shown), capasGris (of those, grayed), clases {class: true|false|\"gris\"}, estilos (class overrides only here: {class: {lw, linea, pluma, relleno}}), avanzado {grosor, tipo, trama, texto} (multipliers for line weight, line type, hatch, text), borde (class of the visible crop line), titulo, rotulo {num, pos, pt, escala} (drawing label).",
     define_class: "Create or edit a class {name, lw?, linea?, pluma?, relleno?}.",
   };
   const fallo = m => { throw new Error(m); };
@@ -59,11 +59,11 @@ const Ops = (() => {
   function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
   const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
   function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
-  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "solido", "muro", "imagen"];
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
   function compruebaObj(o) {
     if (!o || typeof o !== "object") fallo("object missing");
     if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
-    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], locus: ["p"]}[o.t] || [];
+    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
     for (const k of req) pt(o[k], o.t + "." + k);
     if (o.t === "polilinea" || o.t === "extrusion") { if (!Array.isArray(o.v) || o.v.length < 2) fallo(o.t + ".v needs 2+ vertices"); o.v.forEach(v => pt(v, o.t + ".v")); }
     if (o.t === "grupo") { if (!Array.isArray(o.objetos)) fallo("grupo.objetos must be a list"); o.objetos.forEach(compruebaObj); }
@@ -382,14 +382,7 @@ const Ops = (() => {
     for (const o of vis) if (o.t !== "muro") pintaObj(L, o, T, k, e, {color: gris});
   }
   function pintaHojaSvg(L, h, T, k) {
-    for (const v of h.viewports || []) {
-      const g = geoVP(v), Tm = p => T(g.S(p)); FAC = facVP(v);
-      L.save(); const m0 = g.marco[0], m1 = g.marco[1]; L.moveTo(T(m0)); L.lineTo(T([m1[0], m0[1]])); L.lineTo(T(m1)); L.lineTo(T([m0[0], m1[1]])); L.close(); L.clip();
-      for (const c of capasDeVP(v)) { const l = c.objetos.filter(o => !(v.clases && v.clases[o.clase] === false) && !(o.clase === "BIM-recintos" && !(v.clases && v.clases[o.clase]))); pintaListaSvg(L, l, Tm, k, v.escala, null); }
-      L.restore();
-      for (const o of v.anotaciones || []) if (!o.estudio) pintaObj(L, o, Tm, k, v.escala, {});
-      FAC = facVP(null);
-    }
+    for (const v of h.viewports || []) pintaViewport(L, h, v, T, k, {});
     for (const o of h.objetos || []) if (!o.estudio) pintaObj(L, o, T, k, 1, {});
   }
 

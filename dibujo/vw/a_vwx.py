@@ -378,6 +378,10 @@ class Conv:
             return [self.cota(dict(o, t="cota", a=pts[i], b=pts[i + 1]), T, k) for i in range(len(pts) - 1)]
         elif t == "tabla":
             return self.objeto(dict(o, t="grupo"), T, k)
+        elif t in ("cotar", "cotang"):
+            return self.cota_curva(o, T, k)
+        elif t == "llamada":
+            return self.objeto({"t": "grupo", "clase": o.get("clase") or "l-text", "objetos": self._llamada(o)}, T, k)
         elif t == "simbolo":
             n = self.nombre_simbolo(o["nombre"], getattr(self, "ctx", 1.0))
             if not vs.GetObject(n):
@@ -443,6 +447,73 @@ class Conv:
         self.cuenta["cotas"] += 1
         return h
 
+    def cota_curva(self, o, T, k):
+        """Cotas de radio, diámetro (CircularDim) y ángulo (AngularDim), reales, en la clase Dimension.
+        cotar {c, r, ang, ext, diam}; cotang {c, r, ini, barrido}."""
+        kk = k_long(T)
+        c, r = T(o["c"]), float(o["r"]) * kk
+        P = lambda g, d: (c[0] + d * math.cos(math.radians(g)), c[1] + d * math.sin(math.radians(g)))
+        vs.TextFont(vs.GetFontID("Helvetica"))
+        vs.TextSize(float(o.get("pt", 6)) * k)
+        vs.TextFace(0)
+        if o["t"] == "cotar":
+            g = float(o.get("ang", 0))
+            diam = bool(o.get("diam"))
+            # comprobado en VW 2025: tipo 0 radio, 1 diámetro; flechas 1 + 2: la línea también por dentro del círculo; texto 256 + 512:
+            # encima de la línea y alineado con ella, y + 2: dentro del círculo. Fuera, la separación es del círculo al principio del texto
+            ext = float(o.get("ext") or 0) * kk
+            fuera = ext > 4 * self.ctx
+            med = "%.2f" % (float(o["r"]) * (2 if diam else 1) / 1000)
+            ancho = (len(str(o.get("texto") or med)) + 2) * float(o.get("pt", 6)) * 0.5 * 25.4 / 72 * self.ctx
+            vs.CircularDim(P(g + 180, r) if diam else c, P(g, r), (c[0] - r, c[1] + r), (c[0] + r, c[1] - r),
+                           max(0.3 * self.ctx, (ext - ancho) / 2) if fuera else 0, 1 if diam else 0, 3, 1 + 256 + 512 + (0 if fuera else 2), 0)
+        else:
+            a, b = float(o["ini"]), float(o["ini"]) + float(o["barrido"])
+            # con el 2 en el texto mide el ángulo menor; sin él, el mayor de 180°
+            vs.AngularDim(P(a, r), P(b, r), c, r, 3, 1 + 256 + 512 + (2 if b - a <= 180 else 0), (b - a) / 2)
+        h = vs.LNewObj()
+        if o["t"] == "cotar" and not o.get("texto"):
+            vs.SetObjectVariableString(h, 9, "Ø " if diam else "R ")
+            vs.ResetObject(h)
+        vs.SetClass(h, "Dimension")
+        if o.get("texto"):
+            try:
+                vs.SetDimText(h, str(o["texto"]))
+            except Exception:
+                _aviso("no se ha podido poner el texto «%s» a una cota" % o["texto"])
+        self.cuenta["cotas"] += 1
+        return h
+
+    def _llamada(self, o):
+        """Llamada: tramos rectos (horizontal y vertical), la punta y el texto vivo. Lo mismo que expandeAnot en nucleo.js."""
+        e = self.ctx
+        p, q = [float(x) for x in o["p"][:2]], [float(x) for x in o["q"][:2]]
+        cl = o.get("clase") or "l-text"
+        pt = float(o.get("pt") or 6)
+        der = q[0] >= p[0]
+        dy, dx = q[1] - p[1], q[0] - p[0]
+        base = {"clase": cl}
+        for x in ("lw", "linea", "pluma"):
+            if o.get(x) is not None:
+                base[x] = o[x]
+        out, codo = [], [p[0], q[1]]
+        if abs(dy) > 1e-6:
+            out.append(dict(base, t="linea", a=p, b=codo))
+        if abs(dx) > 1e-6:
+            out.append(dict(base, t="linea", a=codo, b=q))
+        u = (0.0, math.copysign(1.0, dy)) if abs(dy) > 1e-6 else (1.0 if der else -1.0, 0.0)
+        punta = o.get("punta") or "punto"
+        negro = {"color": [0, 0, 0]}
+        if punta == "punto":
+            out.append({"t": "circulo", "clase": cl, "c": p, "r": 0.35 * e, "relleno": negro})
+        elif punta == "flecha":
+            L, a, n = 1.6 * e, 0.35 * e, (-u[1], u[0])
+            out.append({"t": "polilinea", "clase": cl, "cerrada": True, "relleno": negro,
+                        "v": [p, [p[0] + u[0] * L + n[0] * a, p[1] + u[1] * L + n[1] * a], [p[0] + u[0] * L - n[0] * a, p[1] + u[1] * L - n[1] * a]]})
+        out.append({"t": "texto", "clase": cl, "p": [q[0] + (e if der else -e), q[1] - pt * 25.4 / 72 * e * 0.36], "txt": o.get("txt") or "", "pt": pt,
+                    "alin": "izq" if der else "der", "negrita": o.get("negrita"), "cursiva": o.get("cursiva")})
+        return out
+
     # ---------------------------------------------------------- capas de diseño
     def capas(self):
         # las capas BIM, antes: las nuevas van encima, y en la app los muros se pintan primero y lo dibujado va por delante (una puerta
@@ -470,7 +541,7 @@ class Conv:
                 if o.get("clase") == "BIM-recintos" and o.get("espacio") and o.get("t") == "polilinea":
                     espacios.append(o)
                     continue
-                if o.get("t") in ("cota", "cadena") or (o.get("t") == "texto" and not o.get("en_modelo")):
+                if o.get("t") in ("cota", "cadena", "cotar", "cotang", "llamada") or (o.get("t") == "texto" and not o.get("en_modelo")):
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
                 self.objeto(o, lambda p: (float(p[0]), float(p[1])))
             if muros or espacios:
@@ -964,9 +1035,10 @@ class Conv:
             for o in hj.get("objetos", []):
                 if not o.get("estudio"):
                     self.objeto(o, HS, 1.0)
+            con_rotulo = [v for v in hj.get("viewports", []) if v.get("rotulo") is not None]
             for v in hj.get("viewports", []):
                 if modelo:
-                    self.viewport(v, S, PC, O, modelo, disenio, todas_clases)
+                    self.viewport(v, S, PC, O, modelo, disenio, todas_clases, con_rotulo.index(v) + 1 if v in con_rotulo else 0)
         if modelo:
             hm = vs.GetParent(modelo)
             if vs.GetObject("_vp_modelo_bajo"):
@@ -975,7 +1047,7 @@ class Conv:
             if hm and vs.GetLName(hm) == "_modelo":
                 vs.DelObject(hm)
 
-    def viewport(self, v, S, PC, O, modelo, disenio, todas_clases):
+    def viewport(self, v, S, PC, O, modelo, disenio, todas_clases, numero=0):
         e = float(v.get("escala", 100))
         # nivel de detalle: por script no se puede cambiar (el selector 1047 es de solo lectura: 1 bajo, 2 medio, 4 alto), así que la
         # plantilla trae dos viewports modelo: bajo y medio. Mismo corte que la app: a 1:100 los muros no enseñan sus componentes (muros y
@@ -996,14 +1068,19 @@ class Conv:
                 pass
         capas_v = set(v.get("capas") or disenio)
         capas_v |= set(self.capa_bim[n] for n in list(capas_v) if n in self.capa_bim)      # con cada capa, su capa BIM
+        grises = set(v.get("capasGris") or [])                                             # en gris
+        grises |= set(self.capa_bim[n] for n in list(grises) if n in self.capa_bim)
         L = vs.FLayer()
         while L:
             if vs.GetObjectVariableInt(L, 154) == 1:
-                vs.SetVPLayerVisibility(vp, L, 0 if vs.GetLName(L) in capas_v else -1)
+                nl = vs.GetLName(L)
+                vs.SetVPLayerVisibility(vp, L, -1 if nl not in capas_v else 2 if nl in grises else 0)
             L = vs.NextLayer(L)
         cv = v.get("clases") or {}
         for c in todas_clases:
-            vs.SetVPClassVisibility(vp, c, 0 if cv.get(c, not c.startswith("3D") and c != "BIM-recintos") else -1)   # los espacios son datos: ocultos salvo que se pidan
+            x = cv.get(c, not c.startswith("3D") and c != "BIM-recintos")                 # los espacios son datos: ocultos salvo que se pidan
+            vs.SetVPClassVisibility(vp, c, 2 if x == "gris" else 0 if x else -1)
+        self._estilos_vp(vp, v.get("estilos") or {}, todas_clases)
         # recorte rectangular en mm de modelo y centro del marco en mm de papel
         rec = v.get("recorte")
         xs = [p[0] for p in rec]
@@ -1025,6 +1102,25 @@ class Conv:
         vs.UpdateVP(vp)
         vs.ResetBBox(vp)
         self.cuenta["viewports"] += 1
+        # recorte que no es un rectángulo: un polígono nuevo en coordenadas de hoja (q = PC + (recorte ampliado − PC) / e), donde está el rectángulo
+        poli = [(float(p[0]), float(p[1])) for p in rec]
+        recto = len(poli) == 4 and all(min(abs(p[0] - FR[0]), abs(p[0] - FR[2])) < 1e-6 and min(abs(p[1] - FR[1]), abs(p[1] - FR[3])) < 1e-6 for p in poli)
+        if not recto and len(poli) > 2:
+            vs.Layer(vs.GetLName(S))
+            (a, b), (cc, dd) = vs.GetBBox(vs.GetVPCropObject(vp))
+            C = ((a + cc) / 2.0, (b + dd) / 2.0)
+            vs.ClosePoly()
+            vs.BeginPoly()
+            for p in poli:
+                vs.AddPoint(PC[0] + (C[0] + p[0] - Mc[0] - PC[0]) / e, PC[1] + (C[1] + p[1] - Mc[1] - PC[1]) / e)
+            vs.EndPoly()
+            hr = vs.LNewObj()
+            vs.SetFPat(hr, 0)
+            if not vs.SetVPCropObject(vp, hr):
+                _aviso("no se pudo poner el recorte con forma en «%s»: queda el rectángulo" % v.get("n"))
+                vs.DelObject(hr)
+            vs.UpdateVP(vp)
+            vs.ResetBBox(vp)
         # anotaciones: vienen en mm de MODELO; modelo → papel → espacio ampliado de anotación
         def A(p, Mc=Mc, sc=sc, e=e, PC=PC):
             sx = sc[0] + (float(p[0]) - Mc[0]) / e
@@ -1032,7 +1128,8 @@ class Conv:
             return (PC[0] + (sx - PC[0]) * e, PC[1] + (sy - PC[1]) * e)
         A.k_long = 1.0                                        # en el espacio ampliado las longitudes de modelo no cambian
         self.ctx = e
-        for o in v.get("anotaciones", []):
+        borde = [{"t": "polilinea", "cerrada": True, "clase": v["borde"], "relleno": None, "v": [list(p) for p in poli]}] if v.get("borde") else []
+        for o in (v.get("anotaciones") or []) + borde:
             if o.get("estudio"):
                 continue
             hs = self.objeto(o, A, e)
@@ -1040,6 +1137,51 @@ class Conv:
                 if h:
                     vs.AddVPAnnotationObject(vp, h)
                     self.cuenta["anotaciones"] += 1
+        g = float(v.get("giro") or 0)
+        if g:                                                 # gira entero: dibujo, recorte y anotaciones
+            vs.HRotate(vp, sc[0], sc[1], g)
+            vs.UpdateVP(vp)
+            vs.ResetBBox(vp)
+        if v.get("rotulo") is not None:                       # título del dibujo: número, nombre y escala, en la hoja (como rotuloVP en nucleo.js)
+            ro = v["rotulo"]
+            cg, sg = math.cos(math.radians(g)), math.sin(math.radians(g))
+            m = [((p[0] - Mc[0]) / e, (p[1] - Mc[1]) / e) for p in poli]
+            m = [(float(v["centro"][0]) + x * cg - y * sg, float(v["centro"][1]) + x * sg + y * cg) for x, y in m]
+            pos = ro.get("pos") or [0, -6]
+            x, y = min(q[0] for q in m) + float(pos[0]), min(q[1] for q in m) + float(pos[1])
+            pt = float(ro.get("pt") or 8)
+            HS = lambda p: (O[0] + float(p[0]), O[1] + float(p[1]))
+            vs.Layer(vs.GetLName(S))
+            self.ctx = 1.0
+            tx = lambda px, py, t, neg: self.objeto({"t": "texto", "clase": "l-text", "p": [px, py], "txt": t, "pt": pt, "negrita": neg, "alin": "izq"}, HS, 1.0)
+            tx(x, y, str(ro.get("num") or numero), True)
+            tx(x + 6, y, v.get("titulo") or v.get("n") or "", True)
+            if ro.get("escala") is not False:
+                tx(x + 6, y - pt * 25.4 / 72 * 1.25, ("1_%g" % e).replace(".", ","), False)
+
+    def _estilos_vp(self, vp, est, todas_clases):
+        """Class Overrides: grosor, tipo de línea, color y relleno de una clase solo en este viewport."""
+        for c, x in est.items():
+            if c not in todas_clases:
+                continue
+            vs.CreateVPClOvrd(vp, c)
+            if x.get("lw") is not None:
+                vs.SetVPClOvrdLnWeight(vp, c, _mils(x["lw"]))
+            if "linea" in x:
+                vs.SetVPClOvrdLineStyle(vp, c, _tipo_linea(x["linea"]))
+            if x.get("pluma"):
+                vs.SetVPClOvrdPenFore(vp, c, *_c16(x["pluma"]))
+            if "relleno" in x:
+                r = x["relleno"]
+                if r and r.get("trama"):
+                    i = _trama(r["trama"], self.tramas.get(r["trama"]))
+                    if i:
+                        vs.SetVPClOvrdFillStyle(vp, c, -i)
+                elif r and r.get("color"):
+                    vs.SetVPClOvrdFillStyle(vp, c, 1)
+                    vs.SetVPClOvrdFillBack(vp, c, *_c16(r["color"]))
+                else:
+                    vs.SetVPClOvrdFillStyle(vp, c, 0)
 
 
 def k_long(T):

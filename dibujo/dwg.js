@@ -138,7 +138,7 @@ cad.textStyles.add(s);
         }
         return falta ? out.filter(x => x.length > 1 && x.reduce((t, q, i) => i ? t + dist(q, x[i - 1]) : 0, 0) > 0.5) : null;
       };
-      const plana = l => l.flatMap(o => SIN(o) ? [] : o.t === "grupo" ? plana(o.objetos) : o.t === "simbolo" ? plana(expandeSimbolo(o, e)) : o.t === "tabla" ? plana(expandeTabla(o, e)) : [o]);
+      const plana = l => l.flatMap(o => SIN(o) ? [] : o.t === "grupo" ? plana(o.objetos) : o.t === "simbolo" ? plana(expandeSimbolo(o, e)) : o.t === "tabla" ? plana(expandeTabla(o, e)) : ANOTX.includes(o.t) ? plana(expandeAnot(o, e)) : [o]);
       function objeto(o, op2, T) {
         if (SIN(o) || (op2.fuera && op2.fuera(o))) return; escalaPintado = e;
         if (T && T.length) {
@@ -218,14 +218,21 @@ cad.textStyles.add(s);
         for (const v of h.viewports || []) {
           const cs = deVP(v).filter(c => desp.has(c)), g = geoVP(v);
           if (cs.length) {
-            const w = new A.Viewport(); w.center = new A.XYZ(v.centro[0], v.centro[1], 0); w.width = (g.FR[2] - g.FR[0]) / v.escala; w.height = (g.FR[3] - g.FR[1]) / v.escala;
-            w.viewCenter = new A.XY(g.Mc[0] + desp.get(cs[0]), g.Mc[1]); w.viewHeight = g.FR[3] - g.FR[1]; w.viewTarget = new A.XYZ(0, 0, 0); w.viewDirection = new A.XYZ(0, 0, 1); w.layer = marcos;
+            const w = new A.Viewport(); const m = g.marco, C = [(m[0][0] + m[1][0]) / 2, (m[0][1] + m[1][1]) / 2], q = g.Minv(C), gr = rad(v.giro || 0), cx = q[0] + desp.get(cs[0]);
+            w.center = new A.XYZ(C[0], C[1], 0); w.width = m[1][0] - m[0][0]; w.height = m[1][1] - m[0][1];
+            w.viewCenter = new A.XY(cx * Math.cos(gr) - q[1] * Math.sin(gr), cx * Math.sin(gr) + q[1] * Math.cos(gr)); w.viewHeight = w.height * v.escala; w.twistAngle = gr; w.viewTarget = new A.XYZ(0, 0, 0); w.viewDirection = new A.XYZ(0, 0, 1); w.layer = marcos;
             w.status = A.ViewportStatusFlags.CurrentlyAlwaysEnabled | A.ViewportStatusFlags.LockZoom | A.ViewportStatusFlags.FastZoom;
-            for (const [n, x] of capas) if (v.clases && v.clases[n] === false) w.frozenLayers.push(x.l);
+            for (const [n, x] of capas) if (visClaseVP(v, n) === 2) w.frozenLayers.push(x.l);
+            if (v.giro || !recorteRecto(v)) {                      // recorte con forma (o girado): polilínea de recorte
+              const pl = new A.LwPolyline(); for (const p of g.pol) pl.vertices.push(new A.LwPolylineVertex(new A.XY(p[0], p[1]))); pl.isClosed = true; pl.layer = marcos; B.entities.add(pl);
+              w.boundary = pl; w.status |= A.ViewportStatusFlags.NonRectangularClipping;
+            }
             L.addViewport(w); cuenta.viewports++;
           }
           // anotaciones del viewport: en la hoja, en mm de papel
-          if ((v.anotaciones || []).length) { FAC = facVP(null); const s = p => g.S(p), mm = v.anotaciones.map(o => aPapel(o, s, v.escala)); espacio(B, 0, 1).lista(mm); }
+          if ((v.anotaciones || []).length) { FAC = facVP(null); const g0 = v.giro ? geoVP(Object.assign({}, v, {giro: 0})) : g, R = v.giro ? M.girar(v.centro, v.giro) : null, mm = v.anotaciones.flatMap(o => ANOTX.includes(o.t) ? expandeAnot(o, v.escala) : [o]).map(o => { const x = aPapel(o, g0.S, v.escala); return R ? transformar(x, R) : x; }); espacio(B, 0, 1).lista(mm); }
+          if (v.borde) espacio(B, 0, 1).lista([{t: "polilinea", clase: v.borde, cerrada: true, relleno: null, v: g.pol.map(p => p.slice())}]);
+          if (v.rotulo) espacio(B, 0, 1).lista(rotuloVP(h, v));
         }
         espacio(B, 0, 1).lista(h.objetos || []);
       });
