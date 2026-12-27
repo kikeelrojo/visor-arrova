@@ -209,7 +209,7 @@ html.palencima .cuerpo.conpal #pila{display:none}
 .panelProy{width:360px;max-height:calc(100vh - 90px)}
 .panelProy h5{font-size:11px;margin:10px 0 2px;padding-top:7px;border-top:.5px dotted var(--ink)}
 .panelProy p{line-height:1.4}
-.panelProy .ps{padding:3px 0;line-height:1.35}.panelProy .ps b{display:block}
+.panelProy .ps{padding:3px 0;line-height:1.35}.panelProy .ps b,.panelProy .ps span{display:block}.chkBtn[hidden]{display:none}
 .panelProy .pb{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
 .btn.fuerte{background:var(--ink);color:var(--paper);font-weight:700}
 .panelProy .pf{display:grid;grid-template-columns:1fr 74px 76px;gap:6px;align-items:center;padding:3px 0}

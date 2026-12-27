@@ -28,8 +28,24 @@
    },
    "icons": [
     {
-     "src": "../icono-512.png",
-     "sizes": "512x512",
+     "src": "archivo-trabajo.png",
+     "sizes": "256x256",
+     "type": "image/png"
+    }
+   ],
+   "launch_type": "multiple-clients"
+  },
+  {
+   "action": "./?archivo=2",
+   "accept": {
+    "application/vnd.arrova.proyecto+json": [
+     ".arrovap"
+    ]
+   },
+   "icons": [
+    {
+     "src": "archivo-madre.png",
+     "sizes": "256x256",
      "type": "image/png"
     }
    ],

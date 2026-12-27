@@ -42,7 +42,7 @@ const Cuenta = (() => {
   const rpc = async (f, a) => pide("/rest/v1/rpc/" + f, "POST", a || {}, await token());
   async function entrar() {
     for (;;) {
-      if (await token()) { try { const yo = await rpc("mi_usuario"); if (yo) return yo; } catch (e) { /* */ } }
+      if (await token()) { try { const yo = await rpc("mi_usuario"); if (yo) { ls("dib.yo", yo); return yo; } } catch (e) { if (!e.status && ls("dib.yo")) return ls("dib.yo"); /* sin conexión: quien ya había entrado en este equipo */ } }
       const r = await dialogo("arrova · dibujo", '<input name="u" placeholder="User" autocapitalize="none"><input name="c" type="password" placeholder="Password"><p style="font-size:11px">Same account as the Visor.</p>', [["Log In", 1]]);
       try { guarda(await pide("/auth/v1/token?grant_type=password", "POST", {email: correo(r.f.u), password: r.f.c})); } catch (e) { toast("Wrong user or password"); }
     }
@@ -185,6 +185,12 @@ async function dlgNuevo() {
   const r = await dialogo("New Drawing", '<input name="n" placeholder="Name">', [["Cancel", null], ["Create", 1]]); if (!r) return;
   Proy.salir(); sync = null; entradas = []; D = docNuevo(r.f.n || "Untitled"); docId = null; docVer = 0; hist = []; fut = []; anot = null; pilaGrupo = []; selec.clear(); Archivo.suelta();
   $("nombre").value = D.nombre; vista = {tipo: "capa", capa: D.capas[0].id}; pintaTodo(); encuadrar(); cambiado();
+}
+async function cerrarDibujo() {
+  while (editandoSimbolo()) salirGrupo(); if (sucio) await Archivo.guardaTodo(true); if (sucio) { toast("Not closed: the drawing could not be saved"); return; }
+  Proy.salir(); sync = null; entradas = []; D = docNuevo(); docId = null; docVer = 0; hist = []; fut = []; anot = null; pilaGrupo = []; selec.clear(); marcado = false; estadoVwx = null; Archivo.suelta(); clearTimeout(tGuardar);
+  ls("dib.ultimo", ""); ls("dib.local", {}); history.replaceState(null, "", location.pathname);
+  $("nombre").value = D.nombre; vista = {tipo: "capa", capa: D.capas[0].id}; pintaTodo(); encuadrar(); pintaEstado(); dlgAbrir();
 }
 async function dlgGuardarComo() { const r = await dialogo("Save As", '<input name="n" value="' + esc(D.nombre + " copia") + '">', [["Cancel", null], ["Save", 1]]); if (!r) return; $("nombre").value = r.f.n; D.nombre = r.f.n; await guardar(true); toast("Saved as «" + D.nombre + "»"); }
 let estadoVwx = null;
@@ -1447,7 +1453,7 @@ function superficie(op) {
 
 /* ======================================================================== menús */
 const MENUS = {
-  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], Archivo.menu()[0], "-", ["Save", Archivo.guardaTodo, "⌘S"], ["Save As…", dlgGuardarComo], Archivo.menu()[1], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()], ...Archivo.menuInst().flatMap(x => ["-", x])],
+  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], Archivo.menu()[0], "-", ["Close", () => cerrarDibujo()], ["Save", () => Archivo.guardaTodo(), "⌘S"], ...Proy.ordenes(), ["Save As…", dlgGuardarComo], Archivo.menu()[1], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()], ...Archivo.menuInst().flatMap(x => ["-", x])],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
   vista: () => [["Zoom", null, "", false, [["Fit to Page Area", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], ["Create Section Viewport…", () => { if (vista.tipo !== "capa") irVista("capa"); if (window.Tres) Tres.cerrar(); ponHerr("corte"); }], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
@@ -1507,7 +1513,7 @@ addEventListener("keydown", ev => {
     const kc = (ev.code || "").replace("Key", "").toLowerCase();
     if (ev.altKey && kc === "c" && Proy.activo()) { ev.preventDefault(); Proy.enviar(false); return; }
     if (ev.altKey && ["a", "s", "i"].includes(kc)) { ev.preventDefault(); booleana({a: "suma", s: "resta", i: "interseccion"}[kc]); return; }
-    const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: Archivo.guardaTodo, o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo};
+    const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: () => Archivo.guardaTodo(), o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo};
     if (acc[k]) { ev.preventDefault(); acc[k](); }
     return;
   }
@@ -2139,7 +2145,7 @@ async function editaCajetin(h) {
   const q = new URLSearchParams(location.search).get("d") || ls("dib.ultimo");
   if (await Archivo.inicio()) return;
   if (!(q && await abrir(q).catch(e => { console.error(e); return false; }))) {
-    const loc = ls("dib.local");
+    const loc = ls("dib.local"); if (!navigator.onLine) toast("No connection: open your file with File › Open from Disk", 8000);
     D = loc && loc.doc && !loc.id ? loc.doc : docNuevo();
     $("nombre").value = D.nombre; vista = {tipo: "capa", capa: D.capas[0].id}; pintaTodo(); encuadrar(); pintaEstado();
   }

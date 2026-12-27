@@ -89,7 +89,7 @@ const Espacio = (() => {
   function reglas() { if (on && D && !opt.sinReglas && $("rH")) { regla($("rH"), true); regla($("rV"), false); } }
   function trasDibujar() {
     if (!on || !D) return; reglas(); apunta(); const p = Math.round(pct()), s = $("selZoom"); if (s && +s.dataset.p !== p) { s.dataset.p = p; s.innerHTML = [...new Set([p, 10, 25, 50, 100, 200, 400, 800, 1600])].sort((a, b) => a - b).map(x => '<option value="' + x + '"' + (x === p ? " selected" : "") + ">" + x + "%</option>").join(""); }
-    const e = vista.tipo === "capa" ? "1:" + String(capaAct().escala).replace(".", ",") : anot ? "1:" + anot.vp.escala : "1:1"; if ($("bEscala").textContent !== e) $("bEscala").textContent = e; const n = nombreHerr() + " Tool"; if ($("herrN").textContent !== n) { $("herrN").textContent = n; $("herrT").textContent = nombreHerr(); marcaH(); } const dn = $("nombre").value + (vista.tipo === "hoja" ? " · " + (hojaAct() || {}).n : ""); if ($("docN").textContent !== dn) $("docN").textContent = dn; $("selStd").disabled = vista.tipo === "hoja";
+    const e = vista.tipo === "capa" ? "1:" + String(capaAct().escala).replace(".", ",") : anot ? "1:" + anot.vp.escala : "1:1"; if ($("bEscala").textContent !== e) $("bEscala").textContent = e; const n = nombreHerr() + " Tool"; if ($("herrN").textContent !== n) { $("herrN").textContent = n; $("herrT").textContent = nombreHerr(); marcaH(); } const dn = Archivo.titulo() + (vista.tipo === "hoja" ? " · " + (hojaAct() || {}).n : ""); if ($("docN").textContent !== dn) $("docN").textContent = dn; $("selStd").disabled = vista.tipo === "hoja";
   }
   let tR = 0; $("cv").addEventListener("pointermove", () => { if (on && !tR) tR = requestAnimationFrame(() => { tR = 0; reglas(); }); });
 
