@@ -575,3 +575,129 @@ function murosDesdeDibujo(objs, otros, op) {
   }
   return {muros, usados: [...usados], origen: [...new Set(segs.map(s => s.o))]};
 }
+
+/* ======================================================================== escaleras
+   Escalera: {t: "escalera", p (centro o extremo del arranque, según alin), ang (grados: hacia dónde sube el primer tramo), ancho, huella,
+   tramos: [peldaños de cada tramo], giros: [entre tramo y tramo: 1 izquierda, -1 derecha, 0 recto, 2 vuelta a la izquierda, -2 vuelta a la
+   derecha], ojo (entre los dos tramos de una vuelta), alin: "centro" | "izq" | "der", h (altura que sube, mm), losa (canto),
+   caso: "arranque" | "superpuesta" | "llegada", corte (altura del plano de corte), sobre: "contorno" | "peldanos" | "nada", z0?}.
+   Contrahuellas = peldaños + descansos + 1 (la última llega al forjado). El dibujo sigue las plantas de Enrique:
+   - arranque (la planta más baja): se ve hasta la contrahuella donde corta el plano; lo de encima, a trazos o nada.
+   - superpuesta (plantas intermedias): la que sube, hasta una línea de corte de esquina a esquina de un peldaño, y desde ahí la que llega de abajo.
+   - llegada (la planta de arriba): entera. Es solo dibujo: el cuerpo (3D, IFC) es el de la planta donde arranca. */
+const ESC = {ancho: 900, huella: 270, losa: 150, corte: 1500, ojo: 100, casos: ["arranque", "superpuesta", "llegada"], sobre: ["contorno", "peldanos", "nada"]};
+const contrasEsc = o => o.tramos.reduce((s, n) => s + n, 0) + o.tramos.length;
+const contraEsc = o => (+o.h || 0) / contrasEsc(o);
+// número de contrahuellas para una altura: la que deja 2C + H más cerca de 640, sin pasar de 185 mm
+function repartoEsc(h, huella) { let m = 2, d = Infinity; for (let n = Math.max(2, Math.ceil(h / 185 - 1e-9)); n <= Math.ceil(h / 120) + 1; n++) { const x = Math.abs(2 * h / n + huella - 640); if (x < d - 1e-9) { d = x; m = n; } } return m; }
+// los peldaños y descansos en orden de subida: {tipo, v (contorno), k (contrahuella que lo sube)}, y el eje de la flecha
+function plantaEsc(o) {
+  const w = +o.ancho, g = +o.huella, a0 = rad(o.ang || 0), items = [], eje = [], tr = [];
+  let u = [Math.cos(a0), Math.sin(a0)], n = [-u[1], u[0]], c = masN(o.p, n, o.alin === "izq" ? w / 2 : o.alin === "der" ? -w / 2 : 0), k = 0;
+  const P = (x, y) => [c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y];
+  o.tramos.forEach((m, i) => {
+    tr.push({c: c.slice(), u: u.slice(), n: n.slice(), m, k0: k}); eje.push({p: c.slice(), k});
+    for (let j = 0; j < m; j++) items.push({tipo: "peldano", k: ++k, v: [P(j * g, -w / 2), P((j + 1) * g, -w / 2), P((j + 1) * g, w / 2), P(j * g, w / 2)]});
+    c = P(m * g, 0); if (i === o.tramos.length - 1) { eje.push({p: c.slice(), k: k + 1}); return; }
+    const G = (o.giros || [])[i] || 0, s = Math.sign(G); k++;
+    if (Math.abs(G) === 2) {
+      const y = w / 2 + (+o.ojo || 0), q = [[0, -s * w / 2], [w, -s * w / 2], [w, s * (y + w)], [0, s * (y + w)], [0, s * y], [0, s * w / 2]].map(z => P(...z));
+      items.push({tipo: "descanso", k, v: s > 0 ? q : q.reverse()}); const m2 = s * (w + (+o.ojo || 0)); eje.push({p: P(w / 2, 0), k}, {p: P(w / 2, m2), k});
+      c = P(0, m2); u = [-u[0], -u[1]]; n = [-n[0], -n[1]];
+    } else {
+      items.push({tipo: "descanso", k, v: [P(0, -w / 2), P(w, -w / 2), P(w, w / 2), P(0, w / 2)]});
+      if (!G) c = P(w, 0); else { eje.push({p: P(w / 2, 0), k}); c = P(w / 2, s * w / 2); u = [n[0] * s, n[1] * s]; n = [-u[1], u[0]]; }
+    }
+  });
+  return {items, eje, tr};
+}
+// peldaño por el que pasa el plano de corte (su orden en items), o -1 si la escalera queda entera por debajo
+function corteEsc(o, items) { const r = contraEsc(o), z = +o.corte || ESC.corte; for (let i = 1; i < items.length; i++) if (items[i].tipo === "peldano" && items[i].k * r >= z - 1e-6) return i; return -1; }
+// aristas de unos peldaños: las de dentro (contrahuellas) y las de fuera, juntando las que siguen en la misma recta
+function lineasPeldanos(items, sin) {
+  const M_ = new Map(), clave = (a, b) => Math.round((a[0] + b[0]) * 5) + "," + Math.round((a[1] + b[1]) * 5) + "," + Math.round(dist(a, b));
+  for (const it of items) it.v.forEach((a, i) => { const b = it.v[(i + 1) % it.v.length]; if (dist(a, b) < 0.5) return; const k = clave(a, b), x = M_.get(k); if (x) x.n++; else M_.set(k, {a, b, n: 1}); });
+  const quita = new Set((sin || []).map(([a, b]) => clave(a, b))), dentro_ = [], fuera = [];
+  for (const [k, x] of M_) if (!quita.has(k)) (x.n > 1 ? dentro_ : fuera).push([x.a, x.b]);
+  for (let i = 0; i < fuera.length; i++) for (let j = i + 1; j < fuera.length; j++) {
+    const [a, b] = fuera[i], [c, d] = fuera[j], L = dist(a, b), v = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+    const junta = dist(b, c) < 0.5 ? [a, d] : dist(a, d) < 0.5 ? [c, b] : dist(b, d) < 0.5 ? [a, c] : dist(a, c) < 0.5 ? [b, d] : null;
+    if (!junta || Math.abs((d[0] - c[0]) * v[1] - (d[1] - c[1]) * v[0]) > 1e-3 * dist(c, d)) continue;
+    fuera[i] = junta; fuera.splice(j, 1); i = -1; break;
+  }
+  return {dentro: dentro_, fuera};
+}
+// el dibujo en planta: líneas (y las discontinuas, en l-dashed). e: escala, para la punta de la flecha (0,7 mm de papel)
+function expandeEscalera(o, e) {
+  const {items, eje} = plantaEsc(o), caso = o.caso || "arranque", ic = caso === "llegada" ? -1 : corteEsc(o, items), out = [], cl = o.clase || "l-0.05", N = items.length;
+  const at = {}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) at[k] = o[k];
+  const lin = (a, b, c) => out.push(Object.assign({t: "linea", clase: c || cl, a: a.slice(), b: b.slice()}, c ? (at.pluma ? {pluma: at.pluma} : {}) : at));
+  const entrada = i => [items[i].v[0], items[i].v[3]], salida = i => { const v = items[i].v; return [v[1], v[2]]; };
+  // flecha: del arranque k0 al k1 (contrahuellas), por el eje
+  const flecha = (d, h) => {
+    const P = [d.p].concat(eje.filter(q => q.k > d.k && q.k < h.k).map(q => q.p)).concat([h.p]).filter((p, i, l) => !i || dist(p, l[i - 1]) > 1);
+    for (let i = P.length - 2; i > 0; i--) if (Math.abs((P[i][0] - P[i - 1][0]) * (P[i + 1][1] - P[i][1]) - (P[i][1] - P[i - 1][1]) * (P[i + 1][0] - P[i][0])) < 1) P.splice(i, 1);
+    for (let i = 1; i < P.length; i++) lin(P[i - 1], P[i]); if (P.length < 2) return;
+    const b = P[P.length - 1], a = P[P.length - 2], L = dist(a, b), v = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], t = Math.min(0.63 * (e || 50), L / 2), s = t * 0.57;
+    for (const y of [1, -1]) lin(b, [b[0] - v[0] * t - v[1] * s * y, b[1] - v[1] * t + v[0] * s * y]);
+  };
+  const medio = ([a, b]) => lerp2(a, b), ini = {p: eje[0].p, k: 0}, fin = {p: eje[eje.length - 1].p, k: Infinity};
+  if (ic < 0) { const l = lineasPeldanos(items); [...l.fuera, ...l.dentro].forEach(s => lin(...s)); flecha(ini, fin); return out; }
+  const e0 = entrada(ic);
+  if (caso === "superpuesta") {
+    const l = lineasPeldanos(items); [...l.fuera, ...l.dentro].forEach(s => lin(...s));
+    lin(items[ic].v[0], items[ic].v[2]);                                        // el corte, de esquina a esquina del peldaño
+    flecha(ini, {p: medio(e0), k: items[ic].k}); if (ic < N - 1) flecha({p: medio(salida(ic)), k: items[ic].k + 0.5}, fin);
+    return out;
+  }
+  const l = lineasPeldanos(items.slice(0, ic)); [...l.fuera, ...l.dentro].forEach(s => lin(...s)); flecha(ini, {p: medio(e0), k: items[ic].k});
+  if (o.sobre !== "nada") { const r = lineasPeldanos(items.slice(ic), [e0]); [...r.fuera, ...(o.sobre === "peldanos" ? r.dentro : [])].forEach(s => lin(...s, "l-dashed")); }
+  return out;
+}
+const lerp2 = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const cuerpoEsc = o => o.t === "escalera" && !o.estudio && (o.caso || "arranque") !== "llegada";
+// el cuerpo: prismas {p, e (dirección), u, w (ejes de la sección), L, pol}. Cada tramo, su perfil dentado con la losa inclinada; cada descanso, una losa
+function prismasEsc(o) {
+  const {items, tr} = plantaEsc(o), w = +o.ancho, g = +o.huella, r = contraEsc(o), z0 = +o.z0 || 0, t = +o.losa || ESC.losa, v = t * Math.hypot(g, r) / g, out = [], R = x => Math.round(x * 1e3) / 1e3;
+  tr.forEach((q, i) => {
+    if (!q.m) return; const pol = [], base = q.k0 * r, abajo = i ? -Math.min(t, v) : 0, ult = i === tr.length - 1;
+    for (let j = 0; j < q.m; j++) pol.push([j * g, j * r], [j * g, (j + 1) * r]);
+    pol.push([q.m * g, q.m * r]);
+    // hasta la cara de abajo del descanso; en el último, hasta el borde del forjado
+    if (ult || r <= t) pol.push([q.m * g, q.m * r - (ult ? v : 0)]);
+    if (!ult) { const zb = (q.m + 1) * r - t; if (r > t) pol.push([q.m * g, zb]); else pol[pol.length - 1] = [q.m * g, zb]; pol.push([(zb + v) * g / r, zb]); }
+    pol.push([(abajo + v) * g / r, abajo], ...(abajo ? [[0, abajo]] : []));
+    const lim = pol.filter((p, j) => { const s = pol[(j + 1) % pol.length]; return Math.hypot(p[0] - s[0], p[1] - s[1]) > 1e-6; });
+    out.push({p: [q.c[0] + q.n[0] * w / 2, q.c[1] + q.n[1] * w / 2, z0 + base].map(R), e: [-q.n[0], -q.n[1], 0], u: [q.u[0], q.u[1], 0], w: [0, 0, 1], L: w, pol: lim.map(p => p.map(R)), tipo: "tramo"});
+  });
+  for (const it of items) if (it.tipo === "descanso") out.push({p: [0, 0, R(z0 + it.k * r - t)], e: [0, 0, 1], u: [1, 0, 0], w: [0, 1, 0], L: t, pol: it.v.filter((p, j) => dist(p, it.v[(j + 1) % it.v.length]) > 0.5).map(p => p.map(R)), tipo: "descanso"});
+  return out;
+}
+// la capa a la que llega: la de cota inmediatamente superior
+function capaSobre(doc, c) { const z = +c.cota || 0; return (doc.capas || []).filter(x => x !== c && !x.fondo && (+x.cota || 0) > z + 500).sort((a, b) => (+a.cota || 0) - (+b.cota || 0))[0] || null; }
+function alturaPlanta(doc, c) { const s = capaSobre(doc, c); return s ? (+s.cota || 0) - (+c.cota || 0) : (+c.altMuro || MURO.alt) + 300; }
+/* la escalera que sale al ir marcando puntos: clics[0] el arranque, los demás, descansos; cur, el cursor. Devuelve {o, fin}: fin si cur ya cae al final */
+function trazaEsc(base, clics, cur, N) {
+  const Q = clics.slice(1).concat(cur ? [cur] : []); if (!Q.length || dist(Q[0], clics[0]) < 1) return null;
+  const o = Object.assign({}, base, {p: clics[0].slice(), ang: grad(Math.atan2(Q[0][1] - clics[0][1], Q[0][0] - clics[0][0])), tramos: [], giros: []}); o.ang = Math.round(o.ang * 1000) / 1000;
+  let resto = N - 1, fin = false;
+  for (let i = 0; i < Q.length; i++) {
+    const t = Object.assign({}, o, {tramos: o.tramos.concat([0]), giros: o.giros.slice()}), q = Q[i];
+    if (o.tramos.length) {                                                     // hacia dónde se sigue desde el descanso: según el cursor
+      const pl = plantaEsc(Object.assign({}, o, {giros: o.giros.slice(0, -1)})), f = pl.tr[pl.tr.length - 1], c = [f.c[0] + f.u[0] * (f.m * o.huella + o.ancho / 2), f.c[1] + f.u[1] * (f.m * o.huella + o.ancho / 2)];
+      const a = (q[0] - c[0]) * f.u[0] + (q[1] - c[1]) * f.u[1], b = (q[0] - c[0]) * f.n[0] + (q[1] - c[1]) * f.n[1], s = b >= 0 ? 1 : -1;
+      const G = a < -o.ancho / 2 ? 2 * s : Math.abs(b) >= Math.abs(a) ? s : 0; o.giros[o.giros.length - 1] = G; t.giros = o.giros.slice();
+    }
+    const f = plantaEsc(t).tr.pop(), d = (q[0] - f.c[0]) * f.u[0] + (q[1] - f.c[1]) * f.u[1], m = Math.max(1, Math.round(d / o.huella));
+    if (i === Q.length - 1 && cur) { fin = m >= resto; o.tramos.push(resto); return {o, fin, m: Math.min(m, resto)}; }
+    if (m >= resto - 1) { o.tramos.push(resto); return {o, fin: true, m: resto}; }
+    o.tramos.push(m); o.giros.push(0); resto -= m + 1;
+  }
+  o.tramos.push(resto); return {o, fin};
+}
+function validaEsc(o) {
+  if (!Array.isArray(o.tramos) || !o.tramos.length || o.tramos.some(n => !(n >= 1) || n % 1)) return "flights must be whole numbers of treads (1 or more)";
+  if (!Array.isArray(o.giros) || o.giros.length !== o.tramos.length - 1 || o.giros.some(g => ![0, 1, -1, 2, -2].includes(g))) return "there must be one turn between each two flights";
+  for (const [k, n] of [["ancho", "width"], ["huella", "tread"], ["h", "height"]]) if (!(+o[k] > 0)) return n + " must be greater than 0";
+  return null;
+}

@@ -76,7 +76,7 @@ function conectar(p) {
   if (!hx.o1) { if (!editable2(o, ["linea", "polilinea"]) || o.cerrada) { toast("Click a line or open polyline, near the end to connect"); return; } hx = {o1: o, p1: p}; pts = [p]; ayuda(); return; }
   const {o1, p1} = hx, e1 = extremoLibre(o1, p1); hx = {}; pts = []; tmp = null; ayuda(); if (!o || o === o1) { toast("Click a different object"); return; }
   if (modo === "uno") {
-    let P; try { P = o.t === "muro" ? segmentosObj(o).slice(1).map(l => ({l})) : o.t === "grupo" || o.t === "simbolo" ? segmentosObj(o).map(l => ({l})) : primDe(o).P; } catch (x) { P = []; }
+    let P; try { P = o.t === "muro" ? segmentosObj(o).slice(1).map(l => ({l})) : o.t === "grupo" || o.t === "simbolo" || o.t === "escalera" ? segmentosObj(o).map(l => ({l})) : primDe(o).P; } catch (x) { P = []; }
     const d = [e1.fin[0] - e1.fijo[0], e1.fin[1] - e1.fijo[1]], B = [e1.fijo[0] + d[0], e1.fijo[1] + d[1]], ts = [];
     for (const pr of P) { if (pr.l) { const x = cruce(e1.fijo, B, pr.l[0], pr.l[1], true); if (x && x[3] >= -1e-9 && x[3] <= 1 + 1e-9) ts.push(x[2]); } else for (const t of corteCirculo(pr.a.c, pr.a.r, e1.fijo, B)) { const u = tEnArcoCompleto(pr.a, [e1.fijo[0] + d[0] * t, e1.fijo[1] + d[1] * t]); if (u <= 1 + 1e-7) ts.push(t); } }
     const t = ts.filter(x => x > 1e-9).sort((a, b) => Math.abs(a - 1) - Math.abs(b - 1))[0]; if (t === undefined) { toast("It does not reach that object"); return; } marca(); e1.set([e1.fijo[0] + d[0] * t, e1.fijo[1] + d[1] * t]); cambiado(); return;
@@ -96,7 +96,7 @@ function moverPuntos(p) {
 /* Reshape: tocar un vértice o un lado y arrastrarlo; o marcar varios con un recuadro (de uno o de muchos objetos) y arrastrarlos juntos */
 const Ref = (() => {
   let S = new Map(), caja = null, drag = null;
-  const vert = o => o.t === "linea" || o.t === "cota" || o.t === "muro" ? [o.a, o.b] : o.t === "polilinea" || o.t === "extrusion" ? o.v : o.t === "rect" ? esquinasRect(o) : o.t === "cadena" ? o.pts : o.t === "texto" || o.t === "simbolo" || o.t === "locus" ? [o.p] : o.t === "circulo" || o.t === "arco" || o.t === "ovalo" ? [o.c] : o.t === "llamada" ? [o.p, o.q] : [];
+  const vert = o => o.t === "linea" || o.t === "cota" || o.t === "muro" ? [o.a, o.b] : o.t === "polilinea" || o.t === "extrusion" ? o.v : o.t === "rect" ? esquinasRect(o) : o.t === "cadena" ? o.pts : o.t === "texto" || o.t === "simbolo" || o.t === "escalera" || o.t === "locus" ? [o.p] : o.t === "circulo" || o.t === "arco" || o.t === "ovalo" ? [o.c] : o.t === "llamada" ? [o.p, o.q] : [];
   const lados = o => { const v = vert(o), n = v.length; if (["linea", "muro"].includes(o.t)) return [[0, 1]]; if (o.t === "rect" || o.t === "extrusion" || (o.t === "polilinea" && o.cerrada)) return v.map((_, i) => [i, (i + 1) % n]); return o.t === "polilinea" ? v.slice(1).map((_, i) => [i, i + 1]) : []; };
   const cand = () => { const s = sel(); return (s.length ? s : listaEdit()).filter(o => !o.bloq && !o.caj && estadoClase(o, anot && anot.vp).mod); };
   function mueve(o0, idx, d) {

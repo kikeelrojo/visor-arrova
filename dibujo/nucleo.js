@@ -164,6 +164,7 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "ovalo": return [o.c].concat([0, 90, 180, 270].map(a => rotP([o.c[0] + o.rx * Math.cos(rad(a)), o.c[1] + o.ry * Math.sin(rad(a))], o.c, o.giro || 0)));
     case "arco": return [o.c, [o.c[0] + o.r * Math.cos(rad(o.ini)), o.c[1] + o.r * Math.sin(rad(o.ini))], [o.c[0] + o.r * Math.cos(rad(o.ini + o.barrido)), o.c[1] + o.r * Math.sin(rad(o.ini + o.barrido))]];
     case "texto": case "tabla": case "imagen": case "locus": return [o.p];
+    case "escalera": return [o.p].concat(plantaEsc(o).items.flatMap(x => x.v));
     case "simbolo": return [o.p].concat(expandeSimbolo(o, escalaPintado).flatMap(puntosObj));
     case "cota": return [o.a, o.b];
     case "cadena": return o.pts;
@@ -179,6 +180,7 @@ function puntosObj(o) {               // puntos característicos (imán)
 function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; recortar)
   if (o.t === "grupo") return o.objetos.flatMap(segmentosObj);
   if (o.t === "simbolo") return expandeSimbolo(o, escalaPintado).flatMap(segmentosObj);
+  if (o.t === "escalera") return expandeEscalera(o, escalaPintado).flatMap(segmentosObj);
   if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
   if (o.t === "solido" || o.t === "barrido" || o.t === "superficie") return o.plano || [];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena" || ANOTX.includes(o.t)) return [];
@@ -192,6 +194,7 @@ function cajaObj(o) {
   if (o.t === "grupo") return cajaPts(o.objetos.map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "texto") return cajaTexto(o);
   if (o.t === "simbolo") return cajaPts(expandeSimbolo(o, escalaPintado).map(cajaObj).flatMap(c => isFinite(c[0]) ? [[c[0], c[1]], [c[2], c[3]]] : []));
+  if (o.t === "escalera") return cajaPts(plantaEsc(o).items.filter((x, i, l) => (o.caso || "arranque") !== "arranque" || o.sobre !== "nada" || corteEsc(o, l) < 0 || i < corteEsc(o, l)).flatMap(x => x.v));
   if (o.t === "tabla") return cajaPts(expandeTabla(o, escalaPintado).map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "imagen") return [o.p[0], o.p[1], o.p[0] + o.w, o.p[1] + o.h];
   if (o.t === "locus") { const d = 1.5 * (escalaPintado || 1); return [o.p[0] - d, o.p[1] - d, o.p[0] + d, o.p[1] + d]; }
@@ -217,6 +220,7 @@ function dentro(p, pol) { let c = false; for (let i = 0, j = pol.length - 1; i <
 function distObj(p, o) {
   if (o.t === "grupo") return Math.min(...o.objetos.map(x => distObj(p, x)));
   if (o.t === "simbolo") return Math.min(...expandeSimbolo(o, escalaPintado).map(x => distObj(p, x)));
+  if (o.t === "escalera") return Math.min(...expandeEscalera(o, escalaPintado).map(x => distSeg(p, x.a, x.b)));
   if (o.t === "locus") return dist(p, o.p);
   if (ANOTX.includes(o.t)) return Math.min(...expandeAnot(o, escalaPintado).map(x => distObj(p, x)));
   if (o.t === "tabla" || o.t === "imagen") { const b = cajaObj(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
@@ -261,6 +265,8 @@ function transformar(o, m) {
       o.ini = (o.ini % 360 + 360) % 360; return o;
     }
     case "tabla": case "imagen": case "locus": P(o.p); return o;
+    case "escalera": P(o.p); o.ang = (((I.espejo ? I.ang - (o.ang || 0) : (o.ang || 0) + I.ang) % 360) + 360) % 360; if (I.uniforme && I.sx !== 1) for (const k of ["ancho", "huella", "ojo"]) if (o[k]) o[k] = r3(o[k] * I.sx);
+      if (I.espejo) { o.giros = (o.giros || []).map(g => g ? -g : 0); if (o.alin === "izq") o.alin = "der"; else if (o.alin === "der") o.alin = "izq"; } return o;
     case "simbolo": P(o.p); o.giro = ((o.giro || 0) + (I.espejo ? -I.ang : I.ang)) % 360; if (I.espejo) o.espejo = !o.espejo; if (I.uniforme) o.escala = r3((o.escala || 1) * I.sx); return o;
     case "texto": P(o.p); if (!I.espejo) o.giro = ((o.giro || 0) + I.ang) % 360; if (!I.uniforme || I.sx !== 1) o.pt = r3((o.pt || 6) * Math.sqrt(I.sx * I.sy)); return o;
     case "cota": { P(o.a); P(o.b); if (I.sx !== 1 || I.sy !== 1) o.d *= Math.sqrt(I.sx * I.sy); if (Math.abs(I.ang % 180) > 1e-6) { o.orient = "a"; } return o; }
@@ -413,6 +419,7 @@ function pintaObj(L, o, T, k, e, op) {
   if (o.t === "muro") { pintaMuros(L, [o], T, k, e, () => op, true); return; }
   if (o.t === "grupo") { for (const x of o.objetos) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "simbolo") { for (const x of expandeSimbolo(o, e)) pintaObj(L, x, T, k, e, op); return; }
+  if (o.t === "escalera") { for (const x of expandeEscalera(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "tabla") { for (const x of expandeTabla(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (ANOTX.includes(o.t)) { for (const x of expandeAnot(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "imagen") { if (L.imagen) L.imagen(o, T, op); return; }

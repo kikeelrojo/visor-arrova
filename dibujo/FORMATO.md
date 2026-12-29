@@ -119,6 +119,13 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   muros o redibujar (el cajón de las empotradas, en `cajones` de redibujo.js). En `operation` (ops.js): swing, double_acting, barn, pocket,
   sliding, folding. En .vwx, objeto Door con `Config` (Swing Simple/Bi-part, Barn, Pocket, Slider, Bi-fold); el vaivén va como batiente y el
   otro barrido, dibujado: el «Double Acting» de VW es otra cosa.
+- `escalera` (muros.js): `{p (arranque), ang, ancho, huella, tramos: [peldaños de cada tramo], giros: [entre tramos: 1 izq, -1 der, 0 recto,
+  ±2 vuelta], ojo, alin, h (lo que sube), losa, caso, corte (altura del plano de corte, 1500), sobre, z0?}`. Contrahuellas = peldaños +
+  descansos + 1. `caso`: `arranque` (se ve hasta el corte; lo de encima según `sobre`: contorno | peldanos | nada, en l-dashed),
+  `superpuesta` (corte de esquina a esquina de un peldaño y, desde ahí, la que llega de abajo) y `llegada` (entera; solo dibujo, sin cuerpo:
+  el cuerpo es el de la planta donde arranca). El grafismo es el de las plantas 1_100 de Lodosa. Operaciones: add_stair, update_stair,
+  stair_to_floor_above. En 3D e IFC (IfcStair), prismas de `prismasEsc`; en .vwx, símbolo híbrido con IfcStair en la capa BIM. Las cuentas
+  están también en a_vwx.py: si se toca una, `node servidor/construir.js && node servidor/prueba_escalera.mjs` (tienen que dar lo mismo).
 - Capa de diseño: `cota` (elevación, mm) y `altMuro` (altura de muro por defecto, 2700).
 - Espacios: polilíneas cerradas de la clase `BIM-recintos` con `espacio` (nombre). En .vwx son objetos Space de Vectorworks.
   Las demás polilíneas con `espacio` (esquemas de superficies) siguen siendo polilíneas.

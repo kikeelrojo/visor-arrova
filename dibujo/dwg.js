@@ -138,7 +138,7 @@ cad.textStyles.add(s);
         }
         return falta ? out.filter(x => x.length > 1 && x.reduce((t, q, i) => i ? t + dist(q, x[i - 1]) : 0, 0) > 0.5) : null;
       };
-      const plana = l => l.flatMap(o => SIN(o) ? [] : o.t === "grupo" ? plana(o.objetos) : o.t === "simbolo" ? plana(expandeSimbolo(o, e)) : o.t === "tabla" ? plana(expandeTabla(o, e)) : ANOTX.includes(o.t) ? plana(expandeAnot(o, e)) : [o]);
+      const plana = l => l.flatMap(o => SIN(o) ? [] : o.t === "grupo" ? plana(o.objetos) : o.t === "simbolo" ? plana(expandeSimbolo(o, e)) : o.t === "escalera" ? plana(expandeEscalera(o, e)) : o.t === "tabla" ? plana(expandeTabla(o, e)) : ANOTX.includes(o.t) ? plana(expandeAnot(o, e)) : [o]);
       function objeto(o, op2, T) {
         if (SIN(o) || (op2.fuera && op2.fuera(o))) return; escalaPintado = e;
         if (T && T.length) {

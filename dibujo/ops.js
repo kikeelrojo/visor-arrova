@@ -22,6 +22,9 @@ const Ops = (() => {
     add_opening: "Insert a door, window or opening in a wall {wall, type: door|window|opening, position (mm from wall start a to the centre) or point [x,y], width?, height?, sill?, hinge? (a|b), opens? (1 left of a→b, -1 right), leaves? (1|2; sliding 2–4), operation? (doors: swing|double_acting|barn (runs along the wall face)|pocket (stored inside the wall)|sliding (leaves crossing in the opening)|folding; in barn, pocket and folding, hinge is the side where the leaf is gathered and opens the wall face it runs on)} → id.",
     update_opening: "Change an opening {wall, id, set: {...}}.",
     delete_opening: "Delete an opening {wall, id}.",
+    add_stair: "Add a stair {layer (where it starts), start: [x,y], direction (degrees, the way the first flight goes up), width? (900), tread? (270), height? (default: up to the elevation of the next layer), risers? (default: 2R + T closest to 640, risers of 185 mm at most), flights?: [treads of each flight] (default: one straight flight), turns?: [between flights: left|right|straight|u-left|u-right], gap? (between the two flights of a U turn), align? (center|left|right: the start point is on the centre or on an edge), representation? (lowest: seen up to the cut, the rest dashed | middle: up to a diagonal cut and, from there, the one arriving from below | top: whole, 2D only), cut? (height of the cut plane, 1500), above_cut? (outline|treads|none), slab? (thickness)} → id. Risers = treads + landings + 1.",
+    update_stair: "Change a stair {id, set: {any field of add_stair}}. Changing risers alone puts or takes the treads in the last flight.",
+    stair_to_floor_above: "Show a stair on the layer it arrives at {id, layer? (default: next layer up)}: the whole stair as seen from above (representation top, 2D only) → id.",
     redraw: "Redraw a 2D plan drawn with loose lines the way an experienced draughtsman would {layer, ids? (default: all unlocked objects of the layer), walls?: auto|yes|no}: cleans gaps, overshoots and duplicates; reads wall masses (thick cut lines, or the closed polygons the author drew as walls) as real walls with their doors, windows and composition (only when the inner lines match a library wall type); objects that were already closed stay as they are, rooms and pieces made of loose lines become closed polylines when all their sides are the same line, and the rest joined polylines, keeping the drawing order and the look. Walls are only made inside plans (drawings with doors, furniture, fixtures or turning circles); sections, elevations and details are cleaned but never turned into walls (walls: yes forces them, no skips them). Wall types come from the library by the wall's role (façade, party wall, load-bearing interior, partition) and total thickness; the tapered part of a party wall goes with its wall (muro.recrecido). What cannot be read safely is left as it was and listed in the result (doubts with position) → {summary, doubts, ids}.",
     walls_from_drawing: "Convert closed polylines/rectangles of a layer (the structure, thick line or hatched) into walls, with doors (from swing arcs), windows (glass lines in gaps) and openings (dashed lintel lines) {layer, ids? (default: closed objects with line ≥ 0.13 mm or hatched), keep_source? (default false)} → wall ids.",
     spaces_from_walls: "Create spaces (class BIM-recintos, become Vectorworks Space objects) in the rooms enclosed by walls {layer, names?: [..] in order, point?: [x,y] only the room containing it} → ids.",
@@ -59,15 +62,16 @@ const Ops = (() => {
   function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
   const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
   function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
-  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "escalera", "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
   function compruebaObj(o) {
     if (!o || typeof o !== "object") fallo("object missing");
     if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
-    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], barrido: ["c"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
+    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], escalera: ["p"], barrido: ["c"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
     for (const k of req) pt(o[k], o.t + "." + k);
     if (o.t === "polilinea" || o.t === "extrusion") { if (!Array.isArray(o.v) || o.v.length < 2) fallo(o.t + ".v needs 2+ vertices"); o.v.forEach(v => pt(v, o.t + ".v")); }
     if (o.t === "curva3" || o.t === "superficie") { const F = o.t === "curva3" ? [o.P] : o.P; if (!Array.isArray(F) || !F.length || F.some(f => !Array.isArray(f) || f.length < 2 || f.length !== F[0].length)) fallo(o.t + ".P needs control points [x, y, z]" + (o.t === "superficie" ? " in rows of the same length" : "")); for (const f of F) for (const q of f) { pt(q, o.t + ".P"); q[2] = q[2] || 0; num(q[2], "z"); } if (o.t === "superficie" && F.length < 2) fallo("superficie.P needs 2+ rows"); }
     if (o.t === "grupo") { if (!Array.isArray(o.objetos)) fallo("grupo.objetos must be a list"); o.objetos.forEach(compruebaObj); }
+    if (o.t === "escalera") { const m = validaEsc(o); if (m) fallo("stair: " + m); }
     if (o.t === "muro") { if (o.e !== undefined) num(o.e, "thickness"); for (const ab of o.aberturas || []) { num(ab.pos, "opening position"); num(ab.ancho, "opening width"); } }
     const ids = x => { x.id = x.id || nid(); if (x.t === "grupo") x.objetos.forEach(ids); if (x.t === "muro") for (const ab of x.aberturas || []) ab.id = ab.id || nid(); };
     ids(o); return o;
@@ -107,6 +111,25 @@ const Ops = (() => {
     const L = ejeMuro(w).L;
     if (ab.pos - ab.ancho / 2 < -0.5 || ab.pos + ab.ancho / 2 > L + 0.5) fallo("the opening does not fit in the wall (wall " + Math.round(L) + " mm, opening " + Math.round(ab.pos - ab.ancho / 2) + "–" + Math.round(ab.pos + ab.ancho / 2) + ")");
     for (const x of w.aberturas || []) if (x !== ab && x.id !== ab.id && Math.min(x.pos + x.ancho / 2, ab.pos + ab.ancho / 2) - Math.max(x.pos - x.ancho / 2, ab.pos - ab.ancho / 2) > 0.5) fallo("the opening overlaps another one in the same wall");
+  }
+
+  /* ---- escaleras */
+  const GIRO = {left: 1, right: -1, straight: 0, "u-left": 2, "u-right": -2}, CASO = {lowest: "arranque", middle: "superpuesta", top: "llegada"}, SOBRE = {outline: "contorno", treads: "peldanos", none: "nada"};
+  const de_ = (t, v, n) => t[v] !== undefined ? t[v] : Object.values(t).includes(v) ? v : fallo(n + " must be " + Object.keys(t).join(", "));
+  function ponEsc(o, s) {
+    const N = {width: "ancho", tread: "huella", height: "h", gap: "ojo", cut: "corte", slab: "losa", direction: "ang"};
+    for (const k of Object.keys(s)) if (!(k in N) && !["start", "risers", "flights", "turns", "align", "representation", "above_cut", "class"].includes(k)) fallo("unknown stair field «" + k + "»");
+    for (const k of Object.keys(N)) if (s[k] !== undefined && s[k] !== null) o[N[k]] = num(s[k], k);
+    if (s.start) o.p = pt(s.start, "start"); if (s.align !== undefined) o.alin = ALIN[s.align] || fallo("align must be center, left or right"); if (s.class) o.clase = String(s.class);
+    if (s.representation !== undefined) o.caso = de_(CASO, s.representation, "representation"); if (s.above_cut !== undefined) o.sobre = de_(SOBRE, s.above_cut, "above_cut");
+    if (s.flights !== undefined) { if (!Array.isArray(s.flights)) fallo("flights must be a list of treads"); o.tramos = s.flights.map(n => num(n, "flights")); o.giros = o.giros || []; }
+    if (s.turns !== undefined) { if (!Array.isArray(s.turns)) fallo("turns must be a list"); o.giros = s.turns.map(t => de_(GIRO, t, "turns")); }
+    if (o.tramos) { o.giros = (o.giros || []).slice(0, o.tramos.length - 1); while (o.giros.length < o.tramos.length - 1) o.giros.push(0); }
+    if (s.risers !== undefined || !o.tramos) {
+      const n = s.risers !== undefined ? Math.round(num(s.risers, "risers")) : repartoEsc(o.h, o.huella); if (!o.tramos) { o.tramos = [n - 1]; o.giros = []; }
+      else { const l = o.tramos.length - 1; o.tramos[l] += n - contrasEsc(o); if (o.tramos[l] < 1) fallo("too few risers for these flights"); }
+    }
+    const m = validaEsc(o); if (m) fallo("stair: " + m); return o;
   }
 
   /* ---- las operaciones */
@@ -157,6 +180,17 @@ const Ops = (() => {
         for (const k of Object.keys(s)) { if (k === "operation" || k === "mov") continue; const kk = map[k] || k; ab[kk] = kk === "tipo" ? (TIPO_AB[s[k]] || fallo("bad type")) : ["pos", "ancho", "alto", "antepecho", "abre", "hojas"].includes(kk) ? num(s[k], k) : s[k]; }
         if (ab.tipo !== "puerta") delete ab.mov; else { ab.hojas = ab.hojas || 1; ab.abre = ab.abre || 1; ab.bisagra = ab.bisagra || "a"; const op_ = "operation" in s ? s.operation : "mov" in s ? s.mov : ab.mov; ponMov(ab, op_ || "swing"); }
         validaAbertura(x.o, ab); return ab.id;
+      }
+      case "add_stair": {
+        const c = capaDe(doc, op.layer), s = Object.assign({}, op); delete s.op; delete s.layer;
+        const o = {id: nid(), t: "escalera", clase: "l-0.05", p: pt(op.start, "start"), ang: 0, ancho: ESC.ancho, huella: ESC.huella, ojo: ESC.ojo, alin: "centro", h: op.height !== undefined ? num(op.height, "height") : alturaPlanta(doc, c), losa: ESC.losa, caso: "arranque", corte: ESC.corte, sobre: "contorno"};
+        ponEsc(o, s); c.objetos.push(o); return o.id;
+      }
+      case "update_stair": { const x = editable(doc, op.id); if (x.o.t !== "escalera") fallo(op.id + " is not a stair"); ponEsc(x.o, op.set || {}); return x.o.id; }
+      case "stair_to_floor_above": {
+        const x = busca(doc, op.id); if (!x || x.o.t !== "escalera" || !x.capa) fallo(op.id + " is not a stair on a design layer");
+        const c = op.layer !== undefined ? capaDe(doc, op.layer) : capaSobre(doc, x.capa) || fallo("there is no layer above (give the layers their elevation)");
+        const o = clon(x.o); o.id = nid(); delete o.bloq; o.caso = "llegada"; c.objetos.push(o); return o.id;
       }
       case "delete_opening": { const x = editable(doc, op.wall); const i = (x.o.aberturas || []).findIndex(a => a.id === op.id); if (i < 0) fallo("opening not found"); x.o.aberturas.splice(i, 1); return null; }
       case "redraw": {
@@ -236,6 +270,7 @@ const Ops = (() => {
         escalaPintado = c.escala || 50; const cj = c.objetos.length ? cajaPts(c.objetos.map(cajaObj).filter(b => isFinite(b[0])).flatMap(b => [[b[0], b[1]], [b[2], b[3]]])) : null;
         L.push("\nDesign layer «" + c.n + "» (id " + c.id + ") 1:" + c.escala + (c.cota ? " · elevation " + c.cota : "") + " · wall height " + (c.altMuro || MURO.alt) + " · " + (Object.entries(n).map(([t, k]) => k + " " + t).join(", ") || "empty") + (bloq ? " · " + bloq + " locked" : "") + (est ? " · " + est + " study" : "") + (cj && isFinite(cj[0]) ? " · extent [" + cj.map(Math.round).join(", ") + "]" : ""));
         for (const w of c.objetos.filter(o => o.t === "muro")) L.push("  wall " + w.id + " " + w.a.map(Math.round) + " → " + w.b.map(Math.round) + " e " + w.e + " " + (w.alin || "centro") + (w.alt ? " h " + w.alt : "") + (w.bloq ? " LOCKED" : "") + ((w.aberturas || []).length ? " · " + w.aberturas.map(a => a.tipo + " " + a.id + " @" + Math.round(a.pos) + " w" + a.ancho + (a.tipo === "puerta" ? " hinge " + a.bisagra + " opens " + a.abre + (a.mov ? " " + Object.keys(MOV).find(k => MOV[k] === a.mov) + " " + hojasDe(a) + " leaves" : a.hojas === 2 ? " double" : "") : a.tipo === "ventana" ? " sill " + a.antepecho + " h " + a.alto : "")).join("; ") : ""));
+        for (const o of c.objetos.filter(o => o.t === "escalera")) { const g = Object.entries(GIRO); L.push("  stair " + o.id + " from " + o.p.map(Math.round) + " towards " + (o.ang || 0) + "° · width " + o.ancho + " · " + contrasEsc(o) + " risers of " + r3(Math.round(contraEsc(o) * 10) / 10) + " × " + o.huella + " · height " + o.h + " · flights [" + o.tramos.join(", ") + "]" + (o.giros.length ? " turns [" + o.giros.map(x => g.find(q => q[1] === x)[0]).join(", ") + "]" : "") + " · " + Object.entries(CASO).find(q => q[1] === (o.caso || "arranque"))[0] + (o.bloq ? " LOCKED" : "")); }
         for (const o of c.objetos.filter(o => o.espacio)) L.push("  space «" + o.espacio + "» " + o.id + " " + (areaNeta(o) / 1e6).toFixed(2) + " m²" + (o.estudio ? " (study)" : ""));
       }
       for (const h of doc.hojas || []) {
@@ -309,7 +344,7 @@ const Ops = (() => {
         for (const b of barridos) {
           for (const o of objs) {
             if (o.t === "muro" || o.t === "texto" || o.t === "cota" || o.t === "cadena" || o.t === "imagen" || o.t === "locus" || o.espacio) continue;
-            const P = poliAprox(o.t === "grupo" || o.t === "simbolo" ? {t: "polilinea", cerrada: true, v: (() => { const k = cajaObj(o); return [[k[0], k[1]], [k[2], k[1]], [k[2], k[3]], [k[0], k[3]]]; })()} : o);
+            const P = o.t === "escalera" ? plantaEsc(o).items.flatMap(q => q.v) : poliAprox(o.t === "grupo" || o.t === "simbolo" ? {t: "polilinea", cerrada: true, v: (() => { const k = cajaObj(o); return [[k[0], k[1]], [k[2], k[1]], [k[2], k[3]], [k[0], k[3]]]; })()} : o);
             if (!P.length) continue;
             if (P.some(q => dentro(q, b.sector)) || b.sector.some(q => dentro(q, P) && recorrido(o).cerrado)) pon("aviso", "barrido-puerta", "Something is in the swing of a door (" + b.ab.ancho + " mm)", {capa: c.id, ids: [b.w.id, o.id], p: b.sector[0]});
           }
@@ -328,6 +363,13 @@ const Ops = (() => {
           const m = [A.p[0] + A.u[0] * (s0 + s1) / 2 + A.nf[0] * d / 2, A.p[1] + A.u[1] * (s0 + s1) / 2 + A.nf[1] * d / 2];
           if (cuerpos.some(cp => dentro(m, cp))) continue;
           pon("aviso", "paso-estrecho", "Passage " + Math.round(d) + " mm wide (less than " + aj.pasoMin + ")", {capa: c.id, ids: [A.w.id, B.w.id], p: m});
+        }
+        // escaleras: que llegue a la planta de arriba y medidas de paso (orientativas: CTE DB-SUA 1, escalera de uso restringido)
+        for (const o of objs) if (o.t === "escalera") {
+          const r = contraEsc(o), x = {capa: c.id, ids: [o.id], p: o.p}, s = capaSobre(doc, c), dz = s ? (+s.cota || 0) - (+c.cota || 0) : null, mm = v => String(Math.round(v * 10) / 10);
+          if ((o.caso || "arranque") !== "llegada" && dz !== null && Math.abs(dz - o.h) > 1) pon("aviso", "escalera-altura", "The stair goes up " + mm(o.h) + " mm and «" + s.n + "» is " + mm(dz) + " mm above", x);
+          if (2 * r + o.huella < 540 || 2 * r + o.huella > 700) pon("aviso", "escalera-paso", "Stair: 2R + T = " + mm(2 * r + o.huella) + " mm (540–700)", x);
+          if (r > 200.05 || o.huella < 220 || o.ancho < 800) pon("aviso", "escalera-paso", "Stair: riser " + mm(r) + ", tread " + mm(o.huella) + ", width " + mm(o.ancho) + " (200 at most, 220 and 800 at least)", x);
         }
         // espacios
         const esp = objs.filter(o => o.clase === "BIM-recintos");

@@ -108,13 +108,13 @@ const IFC = (() => {
     const lista = l => { const out = []; const r = x => { for (const o of x || []) { if (o.estudio) continue; if (o.t === "grupo") r(o.objetos); else out.push(o); } }; r(l); return out; };
     const capas = (doc.capas || []).filter(c => !c.fondo).map(c => {
       const objs = lista(c.objetos);
-      return {c, muros: objs.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6),
+      return {c, escaleras: typeof cuerpoEsc === "function" ? objs.filter(cuerpoEsc) : [], muros: objs.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6),
               espacios: objs.filter(o => o.clase === "BIM-recintos" && o.espacio && (o.t === "polilinea" || o.t === "rect") && (o.cerrada || o.t === "rect"))};
-    }).filter(x => x.muros.length || x.espacios.length).sort((a, b) => (+a.c.cota || 0) - (+b.c.cota || 0));
-    const cuenta = {plantas: 0, muros: 0, puertas: 0, ventanas: 0, huecos: 0, espacios: 0};
+    }).filter(x => x.muros.length || x.espacios.length || x.escaleras.length).sort((a, b) => (+a.c.cota || 0) - (+b.c.cota || 0));
+    const cuenta = {plantas: 0, muros: 0, puertas: 0, ventanas: 0, huecos: 0, espacios: 0, escaleras: 0};
     const plantas = [];
 
-    for (const {c, muros, espacios} of capas) {
+    for (const {c, muros, espacios, escaleras} of capas) {
       const cota = +c.cota || 0, altC = +c.altMuro || MURO.alt, kc = "capa|" + (c.id || c.n);
       const lpP = ref("IFCLOCALPLACEMENT(" + lpEdif + "," + ejes(pt3([0, 0, cota])) + ")");
       const planta = ref("IFCBUILDINGSTOREY('" + guid(raiz + "|" + kc) + "'," + OH + "," + cad(c.n) + ",$,$," + lpP + ",$,$,.ELEMENT.," + num(cota) + ")");
@@ -169,6 +169,18 @@ const IFC = (() => {
           ["V", "GrossVolume", areaC * alt / 1e9], ["V", "NetVolume", (areaC * alt - huecoA * e - huecoC) / 1e9]]);
         propiedades(kw, muro, "Pset_WallCommon", [["Reference", "Muro " + Math.round(e) + " mm"]]);
       }
+
+      // escaleras (IfcStair): cada tramo, su perfil dentado extruido a lo ancho; cada descanso, su losa
+      escaleras.forEach((o, i) => {
+        const ke = "esc|" + (o.id || i), Q = prismasEsc(o), N = contrasEsc(o), r = contraEsc(o), G = o.giros || [], dir = v => ref("IFCDIRECTION((" + v.map(num).join(",") + "))");
+        const solidos = Q.map(q => ref("IFCEXTRUDEDAREASOLID(" + perfil(ccw(q.pol)) + "," + ejes(pt3(q.p), dir(q.e), dir(q.u)) + "," + Z + "," + num(q.L) + ")"));
+        const tipo = !G.length ? "STRAIGHT_RUN_STAIR" : G.length === 1 ? (G[0] === 0 ? "TWO_STRAIGHT_RUN_STAIR" : Math.abs(G[0]) === 1 ? "QUARTER_TURN_STAIR" : "HALF_TURN_STAIR") : G.length === 2 && G.every(g => Math.abs(g) === 1) ? "TWO_QUARTER_TURN_STAIR" : "NOTDEFINED";
+        const el = ref("IFCSTAIR('" + guid(raiz + "|" + ke) + "'," + OH + "," + cad(o.nombre || "Escalera " + N + " x " + (Math.round(r * 10) / 10) + " x " + (+o.huella)) + ",$,$," + situa(lpP, 0) + "," + forma(solidos.join(",")) + "," + cad(o.id || null) + ",." + tipo + ".)");
+        contenido.push(el); cuenta.escaleras++;
+        propiedades(ke, el, "Pset_StairCommon", [["Reference", N + " x " + (Math.round(r * 10) / 10) + " x " + (+o.huella)]]);
+        propiedades(ke, el, "arrova_Escalera", [["Contrahuellas", N], ["Peldaños", N - 1 - G.length], ["Descansos", G.length], ["Contrahuella", Math.round(r * 10) / 10], ["Huella", +o.huella], ["Ancho", +o.ancho], ["Altura", +o.h], ["Losa", +o.losa || ESC.losa]]);
+        cantidades(ke, el, [["V", "NetVolume", Q.reduce((s, q) => s + areaP(q.pol) * q.L, 0) / 1e9]]);
+      });
 
       espacios.forEach((o, i) => {
         const ks = "esp|" + (o.id || i), pts = ccw(limpia(poliAprox(o.t === "rect" ? rectAPoli(o) : o)));

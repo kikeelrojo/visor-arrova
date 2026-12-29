@@ -91,6 +91,201 @@ def _ifc(h, entidad, nombre=None, alternativa=None):
         return False
 
 
+# ------------------------------------------------------------------ escaleras: las mismas cuentas que muros.js (plantaEsc, corteEsc,
+# expandeEscalera, prismasEsc); prueba_escalera.mjs comprueba que las dos dan lo mismo
+def escalera_contras(o):
+    return sum(o["tramos"]) + len(o["tramos"])
+
+
+def escalera_contra(o):
+    return float(o.get("h") or 0) / escalera_contras(o)
+
+
+def _esc_planta(o):
+    w, g, a0 = float(o["ancho"]), float(o["huella"]), math.radians(float(o.get("ang") or 0))
+    u = (math.cos(a0), math.sin(a0))
+    n = (-u[1], u[0])
+    d = {"izq": w / 2, "der": -w / 2}.get(o.get("alin"), 0.0)
+    c = (float(o["p"][0]) + n[0] * d, float(o["p"][1]) + n[1] * d)
+    ojo, giros, k = float(o.get("ojo") or 0), o.get("giros") or [], 0
+    items, eje, tr = [], [], []
+    for i, m in enumerate(o["tramos"]):
+        P = lambda x, y, c=c, u=u, n=n: (c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y)
+        tr.append({"c": c, "u": u, "n": n, "m": m, "k0": k})
+        eje.append((c, k))
+        for j in range(m):
+            k += 1
+            items.append({"tipo": "peldano", "k": k, "v": [P(j * g, -w / 2), P((j + 1) * g, -w / 2), P((j + 1) * g, w / 2), P(j * g, w / 2)]})
+        c = P(m * g, 0)
+        if i == len(o["tramos"]) - 1:
+            eje.append((c, k + 1))
+            break
+        P = lambda x, y, c=c, u=u, n=n: (c[0] + u[0] * x + n[0] * y, c[1] + u[1] * x + n[1] * y)
+        G = giros[i] if i < len(giros) else 0
+        s = (G > 0) - (G < 0)
+        k += 1
+        if abs(G) == 2:
+            y = w / 2 + ojo
+            q = [P(*z) for z in ((0, -s * w / 2), (w, -s * w / 2), (w, s * (y + w)), (0, s * (y + w)), (0, s * y), (0, s * w / 2))]
+            items.append({"tipo": "descanso", "k": k, "v": q if s > 0 else q[::-1]})
+            m2 = s * (w + ojo)
+            eje += [(P(w / 2, 0), k), (P(w / 2, m2), k)]
+            c, u, n = P(0, m2), (-u[0], -u[1]), (-n[0], -n[1])
+        else:
+            items.append({"tipo": "descanso", "k": k, "v": [P(0, -w / 2), P(w, -w / 2), P(w, w / 2), P(0, w / 2)]})
+            if not G:
+                c = P(w, 0)
+            else:
+                eje.append((P(w / 2, 0), k))
+                c = P(w / 2, s * w / 2)
+                u = (n[0] * s, n[1] * s)
+                n = (-u[1], u[0])
+    return items, eje, tr
+
+
+def _esc_corte(o, items):
+    r, z = escalera_contra(o), float(o.get("corte") or 1500)
+    for i in range(1, len(items)):
+        if items[i]["tipo"] == "peldano" and items[i]["k"] * r >= z - 1e-6:
+            return i
+    return -1
+
+
+def _esc_lineas(items, sin=()):
+    clave = lambda a, b: (_red((a[0] + b[0]) * 5), _red((a[1] + b[1]) * 5), _red(math.hypot(a[0] - b[0], a[1] - b[1])))
+    M, orden = {}, []
+    for it in items:
+        v = it["v"]
+        for i, a in enumerate(v):
+            b = v[(i + 1) % len(v)]
+            if math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5:
+                continue
+            q = clave(a, b)
+            if q in M:
+                M[q][2] += 1
+            else:
+                M[q] = [a, b, 1]
+                orden.append(q)
+    quita = set(clave(a, b) for a, b in sin)
+    dentro = [(M[q][0], M[q][1]) for q in orden if q not in quita and M[q][2] > 1]
+    fuera = [(M[q][0], M[q][1]) for q in orden if q not in quita and M[q][2] == 1]
+    D = lambda a, b: math.hypot(a[0] - b[0], a[1] - b[1])
+    i = 0
+    while i < len(fuera):
+        for j in range(i + 1, len(fuera)):
+            (a, b), (c, d) = fuera[i], fuera[j]
+            L = D(a, b)
+            v = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+            jt = (a, d) if D(b, c) < 0.5 else (c, b) if D(a, d) < 0.5 else (a, c) if D(b, d) < 0.5 else (b, d) if D(a, c) < 0.5 else None
+            if not jt or abs((d[0] - c[0]) * v[1] - (d[1] - c[1]) * v[0]) > 1e-3 * D(c, d):
+                continue
+            fuera[i] = jt
+            del fuera[j]
+            i = -1
+            break
+        i += 1
+    return dentro, fuera
+
+
+def _red(x):
+    return int(math.floor(x + 0.5))
+
+
+def escalera_lineas(o, e):
+    """El dibujo en planta: líneas {a, b, clase…}."""
+    items, eje, _ = _esc_planta(o)
+    caso = o.get("caso") or "arranque"
+    ic = -1 if caso == "llegada" else _esc_corte(o, items)
+    out, cl, extra = [], o.get("clase") or "l-0.05", dict((k, o[k]) for k in ("lw", "linea", "pluma") if k in o)
+    med = lambda a, b: ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+    def lin(a, b, c=None):
+        x = dict(extra) if not c else dict((k, v) for k, v in extra.items() if k == "pluma")
+        x.update(t="linea", clase=c or cl, a=[a[0], a[1]], b=[b[0], b[1]])
+        out.append(x)
+
+    def pinta(l, solo_fuera=False, c=None):
+        for a, b in l[1] + ([] if solo_fuera else l[0]):
+            lin(a, b, c)
+
+    def flecha(d, dk, h, hk):
+        P = []
+        for p in [d] + [q for q, k in eje if dk < k < hk] + [h]:
+            P.append(p)
+        P = [p for i, p in enumerate(P) if not i or math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1]) > 1]
+        for i in range(len(P) - 2, 0, -1):
+            if abs((P[i][0] - P[i - 1][0]) * (P[i + 1][1] - P[i][1]) - (P[i][1] - P[i - 1][1]) * (P[i + 1][0] - P[i][0])) < 1:
+                del P[i]
+        for i in range(1, len(P)):
+            lin(P[i - 1], P[i])
+        if len(P) < 2:
+            return
+        b, a = P[-1], P[-2]
+        L = math.hypot(a[0] - b[0], a[1] - b[1])
+        v = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        t = min(0.63 * (e or 50), L / 2)
+        s = t * 0.57
+        for y in (1, -1):
+            lin(b, (b[0] - v[0] * t - v[1] * s * y, b[1] - v[1] * t + v[0] * s * y))
+
+    ini, fin = eje[0][0], eje[-1][0]
+    if ic < 0:
+        pinta(_esc_lineas(items))
+        flecha(ini, 0, fin, 1e9)
+        return out
+    v0 = items[ic]["v"]
+    e0 = (v0[0], v0[3])
+    if caso == "superpuesta":
+        pinta(_esc_lineas(items))
+        lin(v0[0], v0[2])
+        flecha(ini, 0, med(*e0), items[ic]["k"])
+        if ic < len(items) - 1:
+            flecha(med(v0[1], v0[2]), items[ic]["k"] + 0.5, fin, 1e9)
+        return out
+    pinta(_esc_lineas(items[:ic]))
+    flecha(ini, 0, med(*e0), items[ic]["k"])
+    if o.get("sobre") != "nada":
+        pinta(_esc_lineas(items[ic:], [e0]), o.get("sobre") != "peldanos", "l-dashed")
+    return out
+
+
+def escalera_prismas(o):
+    """El cuerpo: prismas como los de cuna() {p, e, u, w, L, pol}: cada tramo con su perfil dentado y cada descanso, su losa."""
+    items, _, tr = _esc_planta(o)
+    w, g, r, z0, t = float(o["ancho"]), float(o["huella"]), escalera_contra(o), float(o.get("z0") or 0), float(o.get("losa") or 150)
+    v = t * math.hypot(g, r) / g
+    out = []
+    for i, q in enumerate(tr):
+        m = q["m"]
+        if not m:
+            continue
+        pol, abajo, ult = [], (-min(t, v) if i else 0.0), i == len(tr) - 1
+        for j in range(m):
+            pol += [(j * g, j * r), (j * g, (j + 1) * r)]
+        pol.append((m * g, m * r))
+        if ult or r <= t:
+            pol.append((m * g, m * r - (v if ult else 0)))
+        if not ult:
+            zb = (m + 1) * r - t
+            if r > t:
+                pol.append((m * g, zb))
+            else:
+                pol[-1] = (m * g, zb)
+            pol.append(((zb + v) * g / r, zb))
+        pol.append(((abajo + v) * g / r, abajo))
+        if abajo:
+            pol.append((0.0, abajo))
+        pol = [p for j, p in enumerate(pol) if math.hypot(p[0] - pol[(j + 1) % len(pol)][0], p[1] - pol[(j + 1) % len(pol)][1]) > 1e-6]
+        out.append({"tipo": "tramo", "p": (q["c"][0] + q["n"][0] * w / 2, q["c"][1] + q["n"][1] * w / 2, z0 + q["k0"] * r), "e": (-q["n"][0], -q["n"][1], 0.0),
+                    "u": (q["u"][0], q["u"][1], 0.0), "w": (0.0, 0.0, 1.0), "L": w, "pol": pol})
+    for it in items:
+        if it["tipo"] == "descanso":
+            V = it["v"]
+            out.append({"tipo": "descanso", "p": (0.0, 0.0, z0 + it["k"] * r - t), "e": (0.0, 0.0, 1.0), "u": (1.0, 0.0, 0.0), "w": (0.0, 1.0, 0.0), "L": t,
+                        "pol": [p for j, p in enumerate(V) if math.hypot(p[0] - V[(j + 1) % len(V)][0], p[1] - V[(j + 1) % len(V)][1]) > 0.5]})
+    return out
+
+
 class Conv:
     def __init__(self, doc, bib):
         self.doc = doc
@@ -181,6 +376,8 @@ class Conv:
             for o in lista or []:
                 if o.get("clase"):
                     usadas.add(o["clase"])
+                if o.get("t") == "escalera":
+                    usadas.update(("l-0.05", "l-dashed"))
                 if o.get("t") in ("grupo", "tabla"):
                     recoge(o.get("objetos"))
         for c in self.doc.get("capas", []):
@@ -400,6 +597,8 @@ class Conv:
             return self.cota_curva(o, T, k)
         elif t == "llamada":
             return self.objeto({"t": "grupo", "clase": o.get("clase") or "l-text", "objetos": self._llamada(o)}, T, k)
+        elif t == "escalera":
+            return self.objeto({"t": "grupo", "clase": "None", "nombre": o.get("nombre"), "objetos": escalera_lineas(o, getattr(self, "ctx", 50.0))}, T, k)
         elif t == "simbolo":
             n = self.nombre_simbolo(o["nombre"], getattr(self, "ctx", 1.0))
             if not vs.GetObject(n):
@@ -646,7 +845,7 @@ class Conv:
         # las capas BIM, antes: las nuevas van encima, y en la app los muros se pintan primero y lo dibujado va por delante (una puerta
         # corredera dentro del muro, una bajante, un registro)
         for c in self.doc.get("capas", []):
-            if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
+            if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada") or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
                 vs.Layer(self._nombre_bim(c["n"]))
         for c in self.doc.get("capas", []):
             vs.Layer(c["n"])
@@ -658,12 +857,15 @@ class Conv:
             except Exception:
                 _aviso("no se pudo poner la cota de la capa %s" % c["n"])
             self.ctx = float(c.get("escala", 100))
-            muros, espacios = [], []
+            muros, espacios, escaleras = [], [], []
             for o in c.get("objetos", []):
                 if o.get("estudio"):
                     continue                                   # de estudio: no sale
                 if o.get("t") == "muro":
                     muros.append(o)
+                    continue
+                if o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada":
+                    escaleras.append(o)                        # con su cuerpo: a la capa BIM. La de llegada es solo dibujo
                     continue
                 if o.get("clase") == "BIM-recintos" and o.get("espacio") and o.get("t") == "polilinea":
                     espacios.append(o)
@@ -671,8 +873,8 @@ class Conv:
                 if o.get("t") in ("cota", "cadena", "cotar", "cotang", "llamada") or (o.get("t") == "texto" and not o.get("en_modelo")):
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
                 self.objeto(o, lambda p: (float(p[0]), float(p[1])))
-            if muros or espacios:
-                self.bim.append((c, muros, espacios, alt))
+            if muros or espacios or escaleras:
+                self.bim.append((c, muros, espacios, escaleras, alt))
         self.capas_bim()
         if not self.doc.get("capas"):
             vs.Layer("_base")
@@ -691,7 +893,7 @@ class Conv:
         plantas y sin tener que asignar capas. Los viewports de cada capa de la app muestran también su capa BIM."""
         self.capa_bim = {}
         self.pisos = []
-        for i, (c, muros, espacios, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
+        for i, (c, muros, espacios, escaleras, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
             n = self._nombre_bim(c["n"])
             vs.Layer(n)
             L = vs.GetLayerByName(n)
@@ -705,6 +907,8 @@ class Conv:
             self.ctx = float(c.get("escala", 100))
             if muros:
                 self.muros(muros, alt)
+            for o in escaleras:
+                self.escalera(o)
             for k, o in enumerate(espacios):
                 self.espacio(o, k + 1, alt)
             self.capa_bim[c["n"]] = n
@@ -1153,6 +1357,33 @@ class Conv:
         self.cuenta["puertas" if pio == "Door" else "ventanas"] = self.cuenta.get("puertas" if pio == "Door" else "ventanas", 0) + 1
         return h
 
+    def escalera(self, o):
+        """Escalera con cuerpo: símbolo híbrido (en planta, el dibujo de la app; en 3D, su sólido), IfcStair. El punto de inserción es el
+        arranque. Se edita como símbolo; para cambiar peldaños o alturas, en la app."""
+        p = (float(o["p"][0]), float(o["p"][1]))
+        n, r = escalera_contras(o), escalera_contra(o)
+        base = o.get("nombre") or "Escalera %d x %g x %g" % (n, round(r, 1), float(o["huella"]))
+        nom, i = base, 2
+        while vs.GetObject(nom):
+            nom, i = "%s (%d)" % (base, i), i + 1
+        vs.BeginSym(nom)
+        for x in escalera_lineas(o, self.ctx):
+            vs.MoveTo(x["a"][0] - p[0], x["a"][1] - p[1])
+            vs.LineTo(x["b"][0] - p[0], x["b"][1] - p[1])
+            h = vs.LNewObj()
+            self._atributos(h, x)
+            vs.SetPlanarRef(h, 0)                              # plano de pantalla: es el 2D del símbolo
+        for q in escalera_prismas(o):
+            h = self.cuna(dict(q, p=(q["p"][0] - p[0], q["p"][1] - p[1], q["p"][2])))
+            self._atributos(h, {"clase": o.get("clase") or "l-0.05"})
+        vs.EndSym()
+        vs.Symbol(nom, p, 0)
+        h = vs.LNewObj()
+        vs.SetClass(h, "None")
+        _ifc(h, "IfcStair", o.get("nombre") or base)
+        self.cuenta["escaleras"] = self.cuenta.get("escaleras", 0) + 1
+        return h
+
     def espacio(self, o, numero, alt):
         """Espacio de Vectorworks (IfcSpace) con el contorno, el nombre y la altura libre."""
         vs.ClosePoly()
@@ -1482,6 +1713,6 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     if guardar:
         vs.DSelectAll()
         r["guardado"] = vs.SaveActiveDocument(guardar)
-    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios"))    # entonces dib_cola deja también el .ifc (ifc.js)
+    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios") or c.cuenta.get("escaleras"))    # entonces dib_cola deja también el .ifc (ifc.js)
     r["pisos"] = getattr(c, "pisos", [])
     return r

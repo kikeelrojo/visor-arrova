@@ -90,7 +90,7 @@ const Tres = (() => {
   const aristasDe = (s, g, hacia, F) => (g.attributes.position.count ? aristas(g, hacia, F) : []).concat(lineasPropias(s));
   const CANTO = new Set(["redondeo", "chaflan"]);
   function geoSolido(o) {
-    if (o._geo) return o._geo.clone(); if (o._muros) return unir(o._muros.map(geoSolido));
+    if (o._geo) return o._geo.clone(); if (o._prismas) { const g = unir(o._prismas.map(geoCuch)); if (o._dz) g.translate(0, 0, o._dz); g.computeVertexNormals(); return g; } if (o._muros) return unir(o._muros.map(geoSolido));
     if (o._dz) { const g = geoSolido(Object.assign({}, o, {_dz: 0})); g.translate(0, 0, o._dz); return g; }
     if (o.t === "extrusion") return geoExtrusion(o); if (o.t === "barrido") return geoBarrido(o); if (o.t === "superficie") return geoSup(o); if (o.t === "curva3") return deTri([]);
     if (CANTO.has(o.op)) {
@@ -254,7 +254,9 @@ const Tres = (() => {
   function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); flechas(); pinta(); }
   function pinta() { if (ren && abiertoYa) ren.render(escena, cam); }
   const verCl = o => typeof claseVis === "undefined" || claseVis[o.clase || "l-0.05"] !== 2;
-  function solidosDeCapa(c, todas) { const dz = +c.cota || 0; return solidosDe(c.objetos, []).filter(o => todas || verCl(o)).map(o => dz ? Object.assign({}, o, {_dz: dz}) : o).concat(murosDe(c, todas)); }
+  function solidosDeCapa(c, todas) { const dz = +c.cota || 0; return solidosDe(c.objetos, []).filter(o => todas || verCl(o)).map(o => dz ? Object.assign({}, o, {_dz: dz}) : o).concat(murosDe(c, todas), escalerasDe(c, todas)); }
+  // el cuerpo de las escaleras (muros.js): sus prismas, a la cota de la capa
+  const escalerasDe = (c, todas) => { const out = [], pon = l => { for (const o of l) { if (o.t === "grupo") pon(o.objetos); else if (o.t === "escalera" && cuerpoEsc(o) && (todas || verCl(o))) out.push({t: "solido", op: "suma", clase: o.clase, _muros: prismasEsc(Object.assign({}, o, {z0: (+o.z0 || 0) + (+c.cota || 0)})).map(q => ({t: "solido", _prismas: [q]}))}); } }; pon(c.objetos); return out; };
   const murosDe = (c, todas) => { const l = extrusionesMuros(c.objetos.filter(o => todas || verCl(o)), c), g = new Map(); for (const x of l) { const k = (x.clase || "") + JSON.stringify(x.relleno || null); if (!g.has(k)) g.set(k, []); g.get(k).push(x); } return [...g.values()].map(m => ({t: "solido", op: "suma", clase: m[0].clase, relleno: m[0].relleno, _muros: m, _muro: true})); };
   function solidosVisibles() { const out = []; for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) out.push(...solidosDeCapa(c)); return out; }
   const claveG = o => JSON.stringify(o, (k, v) => ["plano", "id", "clase", "nombre", "lw", "pluma", "linea", "relleno", "bloq", "cuch", "de"].includes(k) ? undefined : v);
@@ -265,12 +267,12 @@ const Tres = (() => {
     const out = []; for (const c of D.capas) {
       const act = c === capaAct(); if (!act && visCapa(c) === 2) continue; const dz = +c.cota || 0;
       const pon = (o, raiz) => { if (o.t === "grupo") { const dentroE = pilaGrupo.includes(o); o.objetos.forEach(x => pon(x, dentroE ? null : raiz || o)); return; } if (!["extrusion", "solido", "barrido", "superficie", "curva3"].includes(o.t) || !verCl(o)) return; out.push({s: dz ? Object.assign({}, o, {_dz: dz}) : o, o, raiz: raiz || o, c, act}); };
-      c.objetos.forEach(o => pon(o, null)); for (const m of murosDe(c)) out.push({s: m, o: null, raiz: null, c, act, muro: true});
+      c.objetos.forEach(o => pon(o, null)); for (const m of murosDe(c).concat(escalerasDe(c))) out.push({s: m, o: null, raiz: null, c, act, muro: true});
     } return out;
   }
   function planos2D() {
     const g = [], a = [], cerr = []; let n = 0; for (const c of D.capas) { const act = c === capaAct(); if (!act && visCapa(c) === 2) continue; const dz = +c.cota || 0; escalaPintado = c.escala;
-      const pon = o => { if (n > 40000) return; if (o.t === "grupo") { o.objetos.forEach(pon); return; } if (["extrusion", "solido", "barrido", "superficie", "curva3", "texto", "cota", "cadena", "imagen", "tabla", "muro", "locus", ...ANOTX].includes(o.t) || !verCl(o) || o.linea === "sin") return; let P; try { P = o.t === "simbolo" ? segmentosObj(o) : (p => p.slice(1).map((q, i) => [p[i], q]))(poliAprox(o)); } catch (e) { return; } for (const [p, q] of P) { (act ? a : g).push(p[0], p[1], dz, q[0], q[1], dz); n++; } if (act && listaEdit().includes(o) && ["rect", "circulo", "ovalo", "polilinea"].includes(o.t) && (o.t !== "polilinea" || o.cerrada)) cerr.push(o); };
+      const pon = o => { if (n > 40000) return; if (o.t === "grupo") { o.objetos.forEach(pon); return; } if (["extrusion", "solido", "barrido", "superficie", "curva3", "texto", "cota", "cadena", "imagen", "tabla", "muro", "escalera", "locus", ...ANOTX].includes(o.t) || !verCl(o) || o.linea === "sin") return; let P; try { P = o.t === "simbolo" ? segmentosObj(o) : (p => p.slice(1).map((q, i) => [p[i], q]))(poliAprox(o)); } catch (e) { return; } for (const [p, q] of P) { (act ? a : g).push(p[0], p[1], dz, q[0], q[1], dz); n++; } if (act && listaEdit().includes(o) && ["rect", "circulo", "ovalo", "polilinea"].includes(o.t) && (o.t !== "polilinea" || o.cerrada)) cerr.push(o); };
       c.objetos.forEach(pon); } return {g, a, cerr};
   }
   const lineasG = (P, m) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); return new THREE.LineSegments(g, m); };
@@ -472,7 +474,7 @@ const Tres = (() => {
     if (cort.length) { const S = cort.flatMap(o => [o.v].concat(o.huecos || []).flatMap(r => r.map((p, i) => [p, r[(i + 1) % r.length]]))), en = p => S.some(([a, b]) => distSeg(p, a, b) < 0.6); const l = out.filter(o => !(en(o.a) && en(o.b) && en([(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2]))); return l.concat(cort, rayas); } return out.concat(rayas);
   }
   const memo3 = new Map(); let forzar = false;
-  function claveVP(v) { return JSON.stringify([v.corte || v.vista3d, capasDeVP(v).map(c => [c.n, c.cota, c.altMuro, visCapaVP(v, c.n), c.objetos.filter(o => ["extrusion", "solido", "barrido", "muro", "grupo", "superficie", "curva3"].includes(o.t)).map(o => [o.clase, visClaseVP(v, o.clase || "l-0.05"), o.relleno, claveG(o)])])]); }
+  function claveVP(v) { return JSON.stringify([v.corte || v.vista3d, capasDeVP(v).map(c => [c.n, c.cota, c.altMuro, visCapaVP(v, c.n), c.objetos.filter(o => ["extrusion", "solido", "barrido", "muro", "escalera", "grupo", "superficie", "curva3"].includes(o.t)).map(o => [o.clase, visClaseVP(v, o.clase || "l-0.05"), o.relleno, claveG(o)])])]); }
   function deVP(v) {                                          // lo último calculado; si el modelo ha cambiado, se rehace (enseguida, o al momento al exportar)
     let e = memo3.get(v.id); const ver = verDoc; if (e && e.D === D && e.ver === ver && e.l && e.v === JSON.stringify(v.corte || v.vista3d) && !forzar) return e.l; const k = claveVP(v); if (e && e.k === k) { e.ver = ver; e.D = D; e.v = JSON.stringify(v.corte || v.vista3d); return e.l; }
     const haz = () => { let l; try { l = calculaVP(v); } catch (x) { console.error(x); l = []; } memo3.set(v.id, {k, ver, D, l, v: JSON.stringify(v.corte || v.vista3d)}); return l; }; if (forzar) return haz();
