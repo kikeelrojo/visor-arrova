@@ -704,11 +704,37 @@ const RED = (() => {
       if (!muros.every(p)) { const van = []; for (let i = 0; i < muros.length; i += 2) if (p(muros[i])) van.push(i / 2); return {muros: van.flatMap(i => muros.slice(2 * i, 2 * i + 2)), usadas: new Set(van.flatMap(i => lotes[i]))}; } }
     return {muros, usadas};
   }
+  // cajón de una corredera empotrada: dentro del grueso del muro, una U (dos líneas largas y el fondo) con la hoja dentro. Se
+  // quita del dibujo y se cierra la boca, para que el muro se lea macizo hasta la jamba; la hoja se guarda para leer la puerta
+  function cajones(S) {
+    const cont = S.filter(s => s.cont), out = [], usadas = new Set(), R = rejilla(cont, 500);
+    for (const k of cont) {
+      const lk = dist(k.a, k.b); if (lk < 20 || lk > 200 || usadas.has(k)) continue;
+      const v = [(k.b[0] - k.a[0]) / lk, (k.b[1] - k.a[1]) / lk], vec = R.cerca(k.a, 2100).map(j => cont[j]).filter(x => x !== k && !usadas.has(x));
+      const desdeP = (p, x) => dist(x.a, p) < 1 ? x.b : dist(x.b, p) < 1 ? x.a : null;
+      const rama = p => vec.map(x => ({x, q: desdeP(p, x)})).filter(z => z.q && dist(p, z.q) > 350 && dist(p, z.q) < 2050 && Math.abs(punto(sub(z.q, p), v)) < 0.01 * dist(p, z.q));
+      for (const A of rama(k.a)) for (const B of rama(k.b)) {
+        const c = dist(k.a, A.q); if (Math.abs(c - dist(k.b, B.q)) > 5) continue; const u = [(A.q[0] - k.a[0]) / c, (A.q[1] - k.a[1]) / c]; if (punto(sub(B.q, k.b), u) < 0) continue;
+        const loc = p => { const d = sub(p, k.a); return [punto(d, u), punto(d, v)]; };
+        const Z = vec.filter(x => x !== A.x && x !== B.x && !usadas.has(x)).map(x => ({x, p: loc(x.a), q: loc(x.b)}));
+        const dentroU = Z.filter(z => [z.p, z.q].every(e => e[0] > 1 && e[0] < c + 15 && e[1] > 2 && e[1] < lk - 2)), larg = dentroU.filter(z => Math.abs(z.p[0] - z.q[0]) > 0.85 * c && Math.abs(z.p[1] - z.q[1]) < 3), tes = dentroU.filter(z => Math.abs(z.p[0] - z.q[0]) < 3);
+        if (larg.length !== 2 || tes.length < 1 || tes.length > 2 || dentroU.length !== larg.length + tes.length) continue;
+        const cara = s => Z.some(z => Math.abs(z.p[1] - z.q[1]) < 3 && (s < 0 ? z.p[1] < -5 && z.p[1] > -160 : z.p[1] > lk + 5 && z.p[1] < lk + 160) && Math.min(z.p[0], z.q[0]) < 30 && Math.max(z.p[0], z.q[0]) > c - 30);
+        if (!cara(-1) || !cara(1)) continue;
+        const quita = [k, A.x, B.x, ...dentroU.map(z => z.x)]; quita.forEach(x => usadas.add(x));
+        const ls = larg.map(z => z.p[1]), xs = larg.flatMap(z => [z.p[0], z.q[0]]), P = (t, o) => [k.a[0] + u[0] * t + v[0] * o, k.a[1] + u[1] * t + v[1] * o], q = [P(Math.min(...xs), ls[0]), P(Math.max(...xs), ls[0]), P(Math.max(...xs), ls[1]), P(Math.min(...xs), ls[1])];
+        out.push({quita, boca: Object.assign({}, k, {a: A.q, b: B.q}), hoja: q.map((p, i) => ({t: "linea", a: p, b: q[(i + 1) % 4], clase: larg[0].x.clase, linea: larg[0].x.o.linea}))});
+        break;
+      }
+    }
+    return out;
+  }
   function redibujar(todos, op) {
     const dobles = (op || {}).muros === "no" ? {muros: [], usadas: new Set()} : tabiquesDobles(todos, (op || {}).muros === "si"), objs = dobles.usadas.size ? todos.filter(o => !dobles.usadas.has(o)) : todos;
     op = Object.assign({escala: 50}, op || {});
     const tol = op.tol || tolDe(op.escala), dudas = [];
-    const {S, otros, fuera} = segmentosDe(objs);
+    const {S: S0, otros, fuera} = segmentosDe(objs), caj = op._sinCajones || op.muros === "no" ? [] : cajones(S0), deCaj = new Set(caj.flatMap(c => c.quita));
+    const S = caj.length ? S0.filter(s => !deCaj.has(s)).concat(caj.map(c => c.boca)) : S0;
     if (!S.length) return {nuevos: [], quitar: [], dudas, resumen: {lineas: 0}};
     let T = juntaAlineados(S, tol);
     const cerrados = cierraExtremos(T, tol, dudas);
@@ -747,6 +773,9 @@ const RED = (() => {
     const pseudo = new Map(), otrosL = otros.slice();
     for (const h of G.aristas) if (!esMacizo(h)) { const l = {t: "linea", a: h.desde.p, b: h.hacia.p, clase: h.e.s.clase, linea: h.e.s.o.linea, _h: h}; pseudo.set(h, l); pseudo.set(h.par, l); otrosL.push(l); }
     for (const e of G.sueltas) otrosL.push({t: "linea", a: e.a, b: e.b, clase: e.s.clase, linea: e.s.o.linea, _e: e});
+    // las discontinuas solo cuentan como recorrido de una corredera (los huecos de paso no se deducen de ellas)
+    const recorr = new Map(); for (const s of T) if (!s.cont) { const l = {t: "linea", a: s.a, b: s.b, clase: s.clase, linea: s.o.linea, _disc: true}; recorr.set(s, l); otrosL.push(l); }
+    for (const c of caj) otrosL.push(...c.hoja);
     // objeto que da la línea a un macizo: el de su contorno (la gruesa solo si domina, como en claseMuro)
     const claseContorno = m => { const ex = m.aristas.filter(h => !cubre(h)), pes = ex.filter(h => h.e.s.lw >= 0.1), Lp = pes.reduce((t, h) => t + dist(h.desde.p, h.hacia.p), 0), Lt = ex.reduce((t, h) => t + dist(h.desde.p, h.hacia.p), 0); const ej = mayoria(Lp >= 0.6 * Lt && pes.length ? pes : ex.length ? ex : m.aristas); return ej && (ej.o || ej); };
     const cubre = h => { const a = caraDe.get(h), b = caraDe.get(h.par); return a && b && a.tipo === "macizo" && b.tipo === "macizo"; };    // línea interior del macizo
@@ -1197,6 +1226,7 @@ const RED = (() => {
     }
     // objetos cerrados → polilíneas cerradas (con la clase y el grosor de la línea que más contorno pone)
     const usadosOtros = new Set(W.usados);
+    if (caj.some(c => !c.hoja.some(l => usadosOtros.has(l)))) return redibujar(todos, Object.assign({}, op, {_sinCajones: true}));     // no era una puerta: se queda dibujado como estaba
     for (const f of R.caras) {
       if (f.tipo !== "objeto") continue;
       if (f.c.length && f.c.every(h => usadosOtros.has(pseudo.get(h)) || esMacizo(h))) { for (const h of f.c) cubiertas.add(h); continue; }   // es el vidrio de una ventana ya leída
@@ -1226,7 +1256,7 @@ const RED = (() => {
     }
     const deQuedanS = s => (s.fuentes ? [...s.fuentes] : [s.o]).every(cerradoQueda);
     for (const e of G.sueltas) if (!deQuedanS(e.s) && !otrosL.some(l => l._e === e && usadosOtros.has(l))) libres.push(e);
-    for (const s of T) if (!s.cont && !deQuedanS(s)) libres.push({a: s.a, b: s.b, s});
+    for (const s of T) if (!s.cont && !deQuedanS(s) && !usadosOtros.has(recorr.get(s))) libres.push({a: s.a, b: s.b, s});
     // las líneas que acababan en la cara de dentro de una medianera llevada a su espesor (o que eran esa cara) pasan a la cara nueva
     const aCaraNueva = e => {
       if (!carasMovidas.length) return e;

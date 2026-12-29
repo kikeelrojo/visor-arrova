@@ -19,7 +19,7 @@ const Ops = (() => {
     set_study: "Mark objects as study only {ids, on}: drawn dashed and faint, left out of PDF, areas, checks and .vwx.",
     add_wall: "Add a wall {layer, a, b, thickness?, align? (center|left|right), height? (empty = layer wall height), class?, fill?} → id.",
     add_walls: "Add a chain of joined walls {layer, points: [[x,y],…], closed?, thickness?, align?, height?, class?, fill?} → ids.",
-    add_opening: "Insert a door, window or opening in a wall {wall, type: door|window|opening, position (mm from wall start a to the centre) or point [x,y], width?, height?, sill?, hinge? (a|b), opens? (1 left of a→b, -1 right), leaves? (1|2)} → id.",
+    add_opening: "Insert a door, window or opening in a wall {wall, type: door|window|opening, position (mm from wall start a to the centre) or point [x,y], width?, height?, sill?, hinge? (a|b), opens? (1 left of a→b, -1 right), leaves? (1|2; sliding 2–4), operation? (doors: swing|double_acting|barn (runs along the wall face)|pocket (stored inside the wall)|sliding (leaves crossing in the opening)|folding; in barn, pocket and folding, hinge is the side where the leaf is gathered and opens the wall face it runs on)} → id.",
     update_opening: "Change an opening {wall, id, set: {...}}.",
     delete_opening: "Delete an opening {wall, id}.",
     redraw: "Redraw a 2D plan drawn with loose lines the way an experienced draughtsman would {layer, ids? (default: all unlocked objects of the layer), walls?: auto|yes|no}: cleans gaps, overshoots and duplicates; reads wall masses (thick cut lines, or the closed polygons the author drew as walls) as real walls with their doors, windows and composition (only when the inner lines match a library wall type); objects that were already closed stay as they are, rooms and pieces made of loose lines become closed polylines when all their sides are the same line, and the rest joined polylines, keeping the drawing order and the look. Walls are only made inside plans (drawings with doors, furniture, fixtures or turning circles); sections, elevations and details are cleaned but never turned into walls (walls: yes forces them, no skips them). Wall types come from the library by the wall's role (façade, party wall, load-bearing interior, partition) and total thickness; the tapered part of a party wall goes with its wall (muro.recrecido). What cannot be read safely is left as it was and listed in the result (doubts with position) → {summary, doubts, ids}.",
@@ -88,12 +88,18 @@ const Ops = (() => {
     return w;
   }
   const TIPO_AB = {door: "puerta", window: "ventana", opening: "hueco", puerta: "puerta", ventana: "ventana", hueco: "hueco"};
+  const MOV = {swing: null, double_acting: "vaiven", barn: "corredera", pocket: "empotrada", sliding: "solapada", folding: "plegable"};
+  function ponMov(ab, v) {
+    const m = v in MOV ? MOV[v] : MOVS.includes(v) ? v : fallo("operation must be " + Object.keys(MOV).join(", "));
+    if (m) ab.mov = m; else delete ab.mov;
+    ab.hojas = m === "solapada" ? hojasDe(ab) : ab.hojas >= 2 ? 2 : 1;
+  }
   function nuevaAbertura(w, op) {
     const tipo = TIPO_AB[op.type || "door"] || fallo("type must be door, window or opening"), def = MURO[tipo];
     let pos = op.position; if (pos === undefined && op.point) pos = proyEje(w, pt(op.point)).t; pos = num(pos, "position");
     const ab = {id: nid(), tipo, pos, ancho: op.width !== undefined ? num(op.width, "width") : def.ancho, alto: op.height !== undefined ? num(op.height, "height") : def.alto};
     if (tipo === "ventana") ab.antepecho = op.sill !== undefined ? num(op.sill, "sill") : def.antepecho;
-    if (tipo === "puerta") { ab.bisagra = op.hinge === "b" ? "b" : "a"; ab.abre = +op.opens === -1 ? -1 : 1; ab.hojas = +op.leaves === 2 ? 2 : 1; }
+    if (tipo === "puerta") { ab.bisagra = op.hinge === "b" ? "b" : "a"; ab.abre = +op.opens === -1 ? -1 : 1; ab.hojas = +op.leaves >= 2 ? Math.round(+op.leaves) : 1; ponMov(ab, op.operation || "swing"); }
     validaAbertura(w, ab);
     return ab;
   }
@@ -148,7 +154,8 @@ const Ops = (() => {
       case "update_opening": {
         const x = editable(doc, op.wall), ab = (x.o.aberturas || []).find(a => a.id === op.id) || fallo("opening " + op.id + " not found");
         const s = Object.assign({}, op.set || {}); const map = {type: "tipo", position: "pos", width: "ancho", height: "alto", sill: "antepecho", hinge: "bisagra", opens: "abre", leaves: "hojas"};
-        for (const k of Object.keys(s)) { const kk = map[k] || k; ab[kk] = kk === "tipo" ? (TIPO_AB[s[k]] || fallo("bad type")) : ["pos", "ancho", "alto", "antepecho", "abre", "hojas"].includes(kk) ? num(s[k], k) : s[k]; }
+        for (const k of Object.keys(s)) { if (k === "operation" || k === "mov") continue; const kk = map[k] || k; ab[kk] = kk === "tipo" ? (TIPO_AB[s[k]] || fallo("bad type")) : ["pos", "ancho", "alto", "antepecho", "abre", "hojas"].includes(kk) ? num(s[k], k) : s[k]; }
+        if (ab.tipo !== "puerta") delete ab.mov; else { ab.hojas = ab.hojas || 1; ab.abre = ab.abre || 1; ab.bisagra = ab.bisagra || "a"; const op_ = "operation" in s ? s.operation : "mov" in s ? s.mov : ab.mov; ponMov(ab, op_ || "swing"); }
         validaAbertura(x.o, ab); return ab.id;
       }
       case "delete_opening": { const x = editable(doc, op.wall); const i = (x.o.aberturas || []).findIndex(a => a.id === op.id); if (i < 0) fallo("opening not found"); x.o.aberturas.splice(i, 1); return null; }
@@ -228,7 +235,7 @@ const Ops = (() => {
         const n = {}; let bloq = 0, est = 0; const r = l => { for (const o of l) { n[o.t] = (n[o.t] || 0) + 1; if (o.bloq) bloq++; if (o.estudio) est++; if (o.t === "grupo") r(o.objetos); } }; r(c.objetos);
         escalaPintado = c.escala || 50; const cj = c.objetos.length ? cajaPts(c.objetos.map(cajaObj).filter(b => isFinite(b[0])).flatMap(b => [[b[0], b[1]], [b[2], b[3]]])) : null;
         L.push("\nDesign layer «" + c.n + "» (id " + c.id + ") 1:" + c.escala + (c.cota ? " · elevation " + c.cota : "") + " · wall height " + (c.altMuro || MURO.alt) + " · " + (Object.entries(n).map(([t, k]) => k + " " + t).join(", ") || "empty") + (bloq ? " · " + bloq + " locked" : "") + (est ? " · " + est + " study" : "") + (cj && isFinite(cj[0]) ? " · extent [" + cj.map(Math.round).join(", ") + "]" : ""));
-        for (const w of c.objetos.filter(o => o.t === "muro")) L.push("  wall " + w.id + " " + w.a.map(Math.round) + " → " + w.b.map(Math.round) + " e " + w.e + " " + (w.alin || "centro") + (w.alt ? " h " + w.alt : "") + (w.bloq ? " LOCKED" : "") + ((w.aberturas || []).length ? " · " + w.aberturas.map(a => a.tipo + " " + a.id + " @" + Math.round(a.pos) + " w" + a.ancho + (a.tipo === "puerta" ? " hinge " + a.bisagra + " opens " + a.abre + (a.hojas === 2 ? " double" : "") : a.tipo === "ventana" ? " sill " + a.antepecho + " h " + a.alto : "")).join("; ") : ""));
+        for (const w of c.objetos.filter(o => o.t === "muro")) L.push("  wall " + w.id + " " + w.a.map(Math.round) + " → " + w.b.map(Math.round) + " e " + w.e + " " + (w.alin || "centro") + (w.alt ? " h " + w.alt : "") + (w.bloq ? " LOCKED" : "") + ((w.aberturas || []).length ? " · " + w.aberturas.map(a => a.tipo + " " + a.id + " @" + Math.round(a.pos) + " w" + a.ancho + (a.tipo === "puerta" ? " hinge " + a.bisagra + " opens " + a.abre + (a.mov ? " " + Object.keys(MOV).find(k => MOV[k] === a.mov) + " " + hojasDe(a) + " leaves" : a.hojas === 2 ? " double" : "") : a.tipo === "ventana" ? " sill " + a.antepecho + " h " + a.alto : "")).join("; ") : ""));
         for (const o of c.objetos.filter(o => o.espacio)) L.push("  space «" + o.espacio + "» " + o.id + " " + (areaNeta(o) / 1e6).toFixed(2) + " m²" + (o.estudio ? " (study)" : ""));
       }
       for (const h of doc.hojas || []) {
@@ -281,6 +288,14 @@ const Ops = (() => {
           abs.forEach((ab, i) => {
             if (ab.pos - ab.ancho / 2 < -0.5 || ab.pos + ab.ancho / 2 > L + 0.5) pon("error", "abertura-fuera", "Opening outside its wall", {capa: c.id, ids: [w.id]});
             if (i && abs[i - 1].pos + abs[i - 1].ancho / 2 > ab.pos - ab.ancho / 2 + 0.5) pon("error", "abertura-solape", "Two openings overlap", {capa: c.id, ids: [w.id]});
+            const mv = movDe(ab);
+            if (mv === "empotrada" || mv === "corredera") for (const l of ladosCorredera(w, ab)) {
+              const dentroM = mv === "empotrada", m = dentroM ? 10 : 0;
+              if (l.s < 0 && l.desde - m < -0.5 || l.s > 0 && l.hasta + m > L + 0.5) pon(dentroM ? "error" : "aviso", "corredera-sin-sitio", dentroM ? "The pocket does not fit in the wall (" + Math.round(l.hasta - l.desde + 10) + " mm needed beside the door)" : "The leaf runs past the end of the wall", {capa: c.id, ids: [w.id]});
+              for (const x of abs) if (x !== ab && Math.min(x.pos + x.ancho / 2, l.hasta + m) - Math.max(x.pos - x.ancho / 2, l.desde - m) > 1) pon(dentroM ? "error" : "aviso", "corredera-sin-sitio", dentroM ? "The pocket runs into another opening" : "The open leaf covers another opening", {capa: c.id, ids: [w.id]});
+              if (!dentroM) for (const x of muros) if (x !== w) for (const q of [x.a, x.b]) { const {u, n} = ejeMuro(w), z = q === x.a ? x.b : x.a, pr = proyEje(w, q), dz = (z[0] - w.a[0]) * n[0] + (z[1] - w.a[1]) * n[1]; if (pr.d < w.e && pr.t > l.desde && pr.t < l.hasta && dz * (ab.abre === -1 ? -1 : 1) > w.e) pon("aviso", "corredera-sin-sitio", "The leaf runs into another wall", {capa: c.id, ids: [w.id, x.id]}); }
+            }
+            if (mv === "empotrada" && w.e < 90) pon("aviso", "corredera-sin-sitio", "Wall too thin for a pocket door (" + w.e + " mm)", {capa: c.id, ids: [w.id]});
             if (ab.tipo === "puerta" && ab.ancho / (ab.hojas === 2 ? 2 : 1) < aj.puertaMin && ab.hojas !== 2) pon("aviso", "puerta-estrecha", "Door " + ab.ancho + " mm (less than " + aj.puertaMin + ")", {capa: c.id, ids: [w.id]});
           });
           for (const x of muros) if (x !== w && w.id < x.id) {

@@ -111,7 +111,14 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - `muro`: ver la tabla. Las uniones no se guardan: se calculan al dibujar (L a inglete, T hasta la cara del otro, nudos de 3+);
   el contorno se dibuja una vez por clase y relleno, así que no hay líneas entre muros de la misma clase.
 - `muro.aberturas[]`: `{id, tipo: "puerta" | "ventana" | "hueco", pos (mm desde a hasta el centro), ancho, alto, antepecho (ventana),
-  bisagra: "a" | "b" (jamba con las bisagras), abre: 1 | -1 (hacia la izquierda o la derecha de a→b), hojas: 1 | 2}`.
+  bisagra: "a" | "b" (jamba con las bisagras), abre: 1 | -1 (hacia la izquierda o la derecha de a→b), hojas: 1 | 2, mov}`.
+- `mov` (puertas; vacío = batiente, en la app «Configuration» con los nombres de Vectorworks): `vaiven` (Double Acting), `corredera`
+  (Barn: por delante del muro), `empotrada` (Pocket: con su cajón de 70 mm descontado del muro), `solapada` (Sliding: hojas en dos carriles,
+  `hojas` 2-4) y `plegable` (Folding). En las que corren o pliegan, `bisagra` es el lado donde se recogen y `abre` la cara por la que van.
+  Se dibujan con `simbolosAbertura`: la hoja recogida a línea fina y su recorrido a trazos; `puertaDibujada` lee ese mismo dibujo al pasar a
+  muros o redibujar (el cajón de las empotradas, en `cajones` de redibujo.js). En `operation` (ops.js): swing, double_acting, barn, pocket,
+  sliding, folding. En .vwx, objeto Door con `Config` (Swing Simple/Bi-part, Barn, Pocket, Slider, Bi-fold); el vaivén va como batiente y el
+  otro barrido, dibujado: el «Double Acting» de VW es otra cosa.
 - Capa de diseño: `cota` (elevación, mm) y `altMuro` (altura de muro por defecto, 2700).
 - Espacios: polilíneas cerradas de la clase `BIM-recintos` con `espacio` (nombre). En .vwx son objetos Space de Vectorworks.
   Las demás polilíneas con `espacio` (esquemas de superficies) siguen siendo polilíneas.

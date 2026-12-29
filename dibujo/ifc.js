@@ -133,7 +133,7 @@ const IFC = (() => {
         const cps = typeof capasMuro === "function" ? capasMuro(w) : null;
         if (cps) conCapas(cps, w.comp, muro);                              // composición: IfcMaterialLayerSet (de la cara izquierda a la derecha)
         else conMaterial(w.material, muro);                               // material del muro, si lo tiene (las clases de la app son de línea)
-        let huecoA = 0;
+        let huecoA = 0, huecoC = 0;
         for (const ab of w.aberturas || []) {
           const ka = kw + "|ab|" + (ab.id || ab.pos), an = +ab.ancho || 0, alto = +ab.alto || 0;
           if (an <= 0 || alto <= 0) continue;
@@ -145,22 +145,28 @@ const IFC = (() => {
           const hueco = ref("IFCOPENINGELEMENT('" + guid(raiz + "|" + ka + "|o") + "'," + OH + ",'Hueco',$,$," + lpO + "," + forma(extr(caja, Math.min(alto, alt - bajo))) + ",$)");
           rel("IFCRELVOIDSELEMENT", muro + "," + hueco, ka + "|v");
           huecoA += an * Math.min(alto, alt - bajo);
+          const mv = typeof movDe === "function" ? movDe(ab) : null;
+          if (mv === "empotrada") huecosAbertura(w, ab).slice(1).forEach((r, i) => {      // el cajón de la corredera, otro hueco del muro
+            const cj = ref("IFCOPENINGELEMENT('" + guid(raiz + "|" + ka + "|c" + i) + "'," + OH + ",'Cajón de corredera',$,$," + situa(lpW, 0) + "," + forma(extr(ccw(r), Math.min(alto, alt))) + ",$)");
+            rel("IFCRELVOIDSELEMENT", muro + "," + cj, ka + "|vc" + i); huecoC += areaP(ccw(r)) * Math.min(alto, alt);
+          });
           if (ab.tipo === "hueco") { cuenta.huecos++; continue; }
-          const g2 = Math.min(25, e / 4), hoja = ccw([P(t0, m - g2), P(t1, m - g2), P(t1, m + g2), P(t0, m + g2)]);
+          const g2 = mv === "empotrada" ? Math.min(20, cajonDe(w) / 2 - 5) : Math.min(25, e / 4), mh = mv === "corredera" ? (ab.abre === -1 ? oR - PUERTA.aire - PUERTA.hoja / 2 : oL + PUERTA.aire + PUERTA.hoja / 2) : m;      // la que corre por delante, en su cara
+          const hoja = ccw([P(t0, mh - g2), P(t1, mh - g2), P(t1, mh + g2), P(t0, mh + g2)]);
           const lpE = situa(lpW, bajo), esP = ab.tipo !== "ventana";
           const nom = ab.nombre || (esP ? "Puerta " : "Ventana ") + Math.round(an) + "x" + Math.round(alto);
           const el = ref((esP ? "IFCDOOR" : "IFCWINDOW") + "('" + guid(raiz + "|" + ka) + "'," + OH + "," + cad(nom) + ",$,$," + lpE + "," + forma(extr(hoja, alto)) + "," + cad(ab.id || null) + "," + num(alto) + "," + num(an) + ")");
           rel("IFCRELFILLSELEMENT", hueco + "," + el, ka + "|f");
           contenido.push(el); cuenta[esP ? "puertas" : "ventanas"]++;
           propiedades(ka, el, esP ? "Pset_DoorCommon" : "Pset_WindowCommon", [["Reference", nom]]);
-          if (esP) propiedades(ka, el, "arrova_Puerta", [["Hojas", ab.hojas === 2 ? 2 : 1], ["Bisagra", ab.bisagra === "b" ? "fin" : "inicio"], ["Abre hacia", ab.abre === -1 ? "derecha" : "izquierda"]]);
+          if (esP) propiedades(ka, el, "arrova_Puerta", [["Apertura", {vaiven: "vaivén", corredera: "corredera por delante del muro", empotrada: "corredera empotrada", solapada: "corredera de hojas solapadas", plegable: "plegable"}[mv] || "abatible"], ["Hojas", typeof hojasDe === "function" ? hojasDe(ab) : ab.hojas === 2 ? 2 : 1], ["Bisagra", ab.bisagra === "b" ? "fin" : "inicio"], ["Abre hacia", ab.abre === -1 ? "derecha" : "izquierda"]]);
           else propiedades(ka, el, "arrova_Ventana", [["Antepecho", +ab.antepecho || 0]]);
           cantidades(ka, el, [["L", "Width", an], ["L", "Height", alto], ["A", "Area", an * alto / 1e6]]);
         }
         const bruto = largo * alt;
         cantidades(kw, muro, [["L", "Length", largo], ["L", "Width", e], ["L", "Height", alt],
           ["A", "GrossFootprintArea", areaC / 1e6], ["A", "GrossSideArea", bruto / 1e6], ["A", "NetSideArea", (bruto - huecoA) / 1e6],
-          ["V", "GrossVolume", areaC * alt / 1e9], ["V", "NetVolume", (areaC * alt - huecoA * e) / 1e9]]);
+          ["V", "GrossVolume", areaC * alt / 1e9], ["V", "NetVolume", (areaC * alt - huecoA * e - huecoC) / 1e9]]);
         propiedades(kw, muro, "Pset_WallCommon", [["Reference", "Muro " + Math.round(e) + " mm"]]);
       }
 

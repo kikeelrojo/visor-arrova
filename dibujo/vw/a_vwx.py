@@ -953,6 +953,8 @@ class Conv:
         for o, w, A, B in hechos:
             for ab in o.get("aberturas") or []:
                 self.abertura(w, ab, desfase.get(id(o), 0.0))
+                if ab.get("tipo", "puerta") == "puerta" and ab.get("mov") == "vaiven":
+                    self._otro_barrido(o, ab)
             vs.ResetObject(w)
         # donde el muro sigue en otro tramo no lleva tapa: si no, una raya cruzaría la medianera en cada cambio de acabado
         for o, w, A, B in hechos:
@@ -1069,6 +1071,25 @@ class Conv:
         except Exception:
             return None
 
+    def _otro_barrido(self, o, ab):
+        """Vaivén: el arco hacia el otro lado del muro, como lo dibuja la app."""
+        L, u, n = self._eje(o)
+        oL, oR = self._caras(o)
+        k = -1 if ab.get("abre", 1) != -1 else 1
+        cara = oL if k > 0 else oR
+        an = float(ab.get("ancho", 800))
+        dos = ab.get("hojas") == 2
+        r = an / 2.0 if dos else an
+        t0, t1 = float(ab.get("pos", 0)) - an / 2.0, float(ab.get("pos", 0)) + an / 2.0
+        for tb, s in ([(t0, 1), (t1, -1)] if dos else [(t1, -1)] if ab.get("bisagra") == "b" else [(t0, 1)]):
+            c = (o["a"][0] + u[0] * tb + n[0] * cara, o["a"][1] + u[1] * tb + n[1] * cara)
+            a0 = math.degrees(math.atan2(n[1] * k, n[0] * k))
+            d = (math.degrees(math.atan2(u[1] * s, u[0] * s)) - a0 + 540.0) % 360.0 - 180.0
+            vs.ArcByCenter(c[0], c[1], r, a0 if d >= 0 else a0 + d, abs(d))
+            h = vs.LNewObj()
+            self._atributos(h, {"clase": "l-0.05"})
+            vs.SetFPat(h, 0)
+
     def abertura(self, w, ab, desfase=0.0):
         tipo = ab.get("tipo", "puerta")
         pio = "Window" if tipo == "ventana" else "Door"
@@ -1076,6 +1097,34 @@ class Conv:
         # de b cuando flipH y flipV son distintos
         flip_v = (ab.get("abre", 1) == -1)
         flip_h = (ab.get("bisagra") == "b") != flip_v
+        # puertas que no giran: el campo que manda en VW 2025 es «Config» (los nuevos, Configuration y compañía, no hacen nada
+        # desde aquí) y cada tipo voltea a su manera (comprobado dibujándolos todos, 29-dic)
+        mov = ab.get("mov") if tipo == "puerta" else None
+        dos = ab.get("hojas") == 2
+        campos = {}
+        if mov == "vaiven":
+            # el «Double Acting» de VW dibuja dos hojas, una hacia cada lado (no es un vaivén): va como puerta batiente y el otro
+            # barrido se dibuja aparte (ver muros)
+            campos = {"Config": "Swing Bi-part" if dos else "Swing Simple"}
+        elif mov == "corredera":
+            campos = {"Config": "Barn", "LeftLeafs": "1" if dos or flip_h else "0", "RightLeafs": "1" if dos or not flip_h else "0"}
+        elif mov == "empotrada":
+            campos = {"Config": "Pocket Bi-part" if dos else "Pocket Simple"}
+        elif mov == "plegable":
+            campos = {"Config": "Bi-fold Bi-part" if dos else "Bi-fold Simple"}
+            flip_v = not flip_v
+            flip_h = (ab.get("bisagra") == "b") != flip_v
+        elif mov == "solapada":
+            nh = min(4, max(2, int(ab.get("hojas") or 2)))
+            campos = {"Config": "Slider", "Operation": {2: "XX", 3: "XOX", 4: "XOOX"}[nh], "OpenAngle": "0"}
+            if nh == 2:
+                flip_h = not flip_h
+            else:
+                flip_h = flip_v = not flip_h
+        elif dos:
+            campos = {"Config": "Swing Bi-part"}
+        elif tipo == "hueco":
+            campos = {"Config": "Opening"}
         vs.AddSymToWall(w, float(ab.get("pos", 0)) + desfase, 0, flip_h, flip_v, pio)
         h = vs.LNewObj()
         if not h or vs.GetTypeN(h) != 86:
@@ -1085,11 +1134,10 @@ class Conv:
         if pio == "Door":
             vs.SetRField(h, "Door", "DoorWidth", str(ancho))
             vs.SetRField(h, "Door", "DoorHeight", str(alto))
-            conf = "Swing Double" if ab.get("hojas") == 2 else ("Opening" if tipo == "hueco" else None)
-            if conf:
-                vs.SetRField(h, "Door", "Config", conf)
-                if vs.GetRField(h, "Door", "Config") != conf:
-                    _aviso("la puerta no aceptó la configuración «%s»" % conf)
+            for k, v in campos.items():
+                vs.SetRField(h, "Door", k, v)
+            if campos and vs.GetRField(h, "Door", "Config") != campos["Config"]:
+                _aviso("la puerta no aceptó la configuración «%s»" % campos["Config"])
         else:
             vs.SetRField(h, "Window", "OverallWidth", str(ancho))
             vs.SetRField(h, "Window", "OverallHeight", str(alto))
@@ -1432,6 +1480,7 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     vs.ReDrawAll()
     r = {"cuenta": c.cuenta, "avisos": list(AVISOS)}
     if guardar:
+        vs.DSelectAll()
         r["guardado"] = vs.SaveActiveDocument(guardar)
     r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios"))    # entonces dib_cola deja también el .ifc (ifc.js)
     r["pisos"] = getattr(c, "pisos", [])

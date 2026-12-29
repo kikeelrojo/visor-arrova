@@ -62,7 +62,7 @@ function enT(w, p, v, muros) {
 function regionMuro(w, muros) {
   const cuerpo = cuerpoMuro(w, muros); let reg = [[anillo_(cuerpo)]];
   const quitar = [], apoyos = [], N = nucleoMuro(w), {u} = ejeMuro(w);
-  for (const ab of w.aberturas || []) quitar.push([anillo_(rectAbertura(w, ab))]);
+  for (const ab of w.aberturas || []) for (const r of huecosAbertura(w, ab)) quitar.push([anillo_(r)]);
   for (const c of w.camaras || []) if (c.length > 2) quitar.push([anillo_(c)]);      // lo hueco (la caja de un registro) no lleva trama
   for (const v of muros) if (v !== w) {
     for (const p of [w.a, w.b]) if (enT(w, p, v, muros)) {
@@ -79,7 +79,7 @@ function regionMuro(w, muros) {
       }
       break;
     }
-    for (const ab of v.aberturas || []) quitar.push([anillo_(rectAbertura(v, ab))]);
+    for (const ab of v.aberturas || []) for (const r of huecosAbertura(v, ab)) quitar.push([anillo_(r)]);
   }
   try { if (quitar.length) reg = window.PC.difference(reg, ...quitar); } catch (e) { }
   return {reg, apoyos};

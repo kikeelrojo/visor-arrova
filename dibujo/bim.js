@@ -5,6 +5,11 @@
 const BIM = (() => {
   const HERRS = ["muro", "abertura", "espacio"];
   const tipoAb = () => opt.tipoAb || "puerta";
+  // configuraciones de puerta, con los nombres de Vectorworks: [operación, nombre, movimiento]
+  const CONF = [["swing", "Swing", null], ["double_acting", "Double Acting", "vaiven"], ["barn", "Barn", "corredera"], ["pocket", "Pocket", "empotrada"], ["sliding", "Sliding", "solapada"], ["folding", "Folding", "plegable"]];
+  const MOVAPP = Object.fromEntries(CONF.map(c => [c[0], c[2]])), confDe = ab => (CONF.find(c => c[2] === (ab.mov || null)) || CONF[0])[0];
+  const opcConf = v => CONF.map(c => '<option value="' + c[0] + '"' + (c[0] === v ? " selected" : "") + ">" + c[1] + "</option>").join("");
+  const opcHojas = (v, op) => (op === "sliding" ? [2, 3, 4] : [1, 2]).map(k => '<option value="' + k + '"' + (k === v ? " selected" : "") + ">" + k + (k === 1 ? " leaf" : " leaves") + "</option>").join("");
 
   /* ---- aplicar operaciones al documento abierto (con deshacer) */
   function aplica(ops, selIds) {
@@ -28,7 +33,7 @@ const BIM = (() => {
     const an = opt["ancho_" + t] || d.ancho, L = ejeMuro(w).L, pos = Math.max(an / 2, Math.min(L - an / 2, pr.t));
     const ab = {type: {puerta: "door", ventana: "window", hueco: "opening"}[t], position: r3(pos), width: an, height: opt["alto_" + t] || d.alto};
     if (t === "ventana") ab.sill = opt.antepecho !== undefined ? opt.antepecho : d.antepecho;
-    if (t === "puerta") { ab.opens = lado; ab.hinge = alt ? "b" : "a"; ab.leaves = opt.hojas === 2 ? 2 : 1; }
+    if (t === "puerta") { ab.opens = lado; ab.hinge = alt ? "b" : "a"; ab.operation = opt.movPuerta || "swing"; ab.leaves = ab.operation === "sliding" ? Math.max(2, opt.hojasSl || 2) : opt.hojas === 2 ? 2 : 1; }
     return ab;
   }
   const opMuro = () => ({thickness: opt.espesorMuro || MURO.e, align: {centro: "center", izq: "left", der: "right"}[opt.alinMuro || "centro"], height: opt.altMuro || undefined, class: $("selClase").value || "l-0.13"});
@@ -40,7 +45,7 @@ const BIM = (() => {
       const w = muroEn(p); if (!w) return null;
       const c = clon(w), ab = abDesde(w, p, altPulsado); c.id = "_tmp";
       const t = {door: "puerta", window: "ventana", opening: "hueco"}[ab.type];
-      c.aberturas = [{id: "_tmpab", tipo: t, pos: ab.position, ancho: ab.width, alto: ab.height, antepecho: ab.sill, abre: ab.opens, bisagra: ab.hinge, hojas: ab.leaves}];
+      c.aberturas = [{id: "_tmpab", tipo: t, pos: ab.position, ancho: ab.width, alto: ab.height, antepecho: ab.sill, abre: ab.opens, bisagra: ab.hinge, hojas: ab.leaves, mov: MOVAPP[ab.operation]}];
       return simbolosAbertura(c, c.aberturas[0]).concat([{t: "polilinea", cerrada: true, clase: "l-0.05", v: rectAbertura(c, c.aberturas[0])}]);
     }
     return null;
@@ -76,7 +81,7 @@ const BIM = (() => {
     if (h === "abertura") {
       const t = tipoAb(), d = MURO[t];
       return '<span class="mbs">' + [["puerta", "Door", '<path d="M5 20V4h3v16"/><path d="M8 4a12 12 0 0112 12" stroke-dasharray="2 2"/>'], ["ventana", "Window", '<rect x="3" y="9" width="18" height="6"/><path d="M3 12h18"/>'], ["hueco", "Opening", '<path d="M3 9h5v6H3M21 9h-5v6h5"/><path d="M8 9h8M8 15h8" stroke-dasharray="1.5 1.5"/>']].map(([k, tt, svg]) => '<button class="mb" data-ab="' + k + '" title="' + tt + '" aria-pressed="' + (t === k) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("") + '</span>' +
-        ' Width <input id="bAn" value="' + nfmt(opt["ancho_" + t] || d.ancho) + '"> Height <input id="bAl" value="' + nfmt(opt["alto_" + t] || d.alto) + '">' + (t === "ventana" ? ' Sill <input id="bAnt" value="' + nfmt(opt.antepecho !== undefined ? opt.antepecho : d.antepecho) + '">' : "") + (t === "puerta" ? ' <select id="bHojas"><option value="1">1 leaf</option><option value="2"' + (opt.hojas === 2 ? " selected" : "") + '>2 leaves</option></select>' : "");
+        ' Width <input id="bAn" value="' + nfmt(opt["ancho_" + t] || d.ancho) + '"> Height <input id="bAl" value="' + nfmt(opt["alto_" + t] || d.alto) + '">' + (t === "ventana" ? ' Sill <input id="bAnt" value="' + nfmt(opt.antepecho !== undefined ? opt.antepecho : d.antepecho) + '">' : "") + (t === "puerta" ? ' <select id="bConf" title="Configuration">' + opcConf(opt.movPuerta || "swing") + '</select> <select id="bHojas" title="Leaves">' + opcHojas(opt.movPuerta === "sliding" ? Math.max(2, opt.hojasSl || 2) : opt.hojas === 2 ? 2 : 1, opt.movPuerta) + '</select>' : "");
     }
     return null;
   }
@@ -85,12 +90,13 @@ const BIM = (() => {
     num_("bEsp", "espesorMuro"); num_("bAlt", "altMuro", true); num_("bAnt", "antepecho");
     const t = tipoAb(); num_("bAn", "ancho_" + t); num_("bAl", "alto_" + t);
     if (m.querySelector("#bAlin")) m.querySelector("#bAlin").onchange = ev => { opt.alinMuro = ev.target.value; guardaOpt(); };
-    if (m.querySelector("#bHojas")) m.querySelector("#bHojas").onchange = ev => { opt.hojas = +ev.target.value; guardaOpt(); };
+    if (m.querySelector("#bHojas")) m.querySelector("#bHojas").onchange = ev => { opt[opt.movPuerta === "sliding" ? "hojasSl" : "hojas"] = +ev.target.value; guardaOpt(); actualizaTmp(); };
+    if (m.querySelector("#bConf")) m.querySelector("#bConf").onchange = ev => { opt.movPuerta = ev.target.value; guardaOpt(); pintaModo(); ayuda(); actualizaTmp(); };
     m.querySelectorAll("[data-ab]").forEach(b => b.onclick = () => { opt.tipoAb = b.dataset.ab; guardaOpt(); pintaModo(); ayuda(); });
   }
   function ayudaDe(h) {
     if (h === "muro") return pts.length ? "Next corner (or type length, angle) · click the start point to close · double tap or Enter to finish" : "Start of the wall (the control line: Center, Left or Right)";
-    if (h === "abertura") return "Click on a wall: " + {puerta: "door", ventana: "window", hueco: "opening"}[tipoAb()] + " centred there · the side of the cursor is where it opens · Alt: hinge on the other jamb";
+    if (h === "abertura") return "Click on a wall: " + {puerta: "door", ventana: "window", hueco: "opening"}[tipoAb()] + " centred there · " + (tipoAb() !== "puerta" ? "the side of the cursor is where it opens" : ["barn", "pocket", "sliding", "folding"].includes(opt.movPuerta) ? "the cursor marks the wall face · Alt: gathers on the other side" : "the side of the cursor is where it opens · Alt: hinge on the other jamb");
     if (h === "espacio") return "Click inside a room closed by walls: a space with its net area (it becomes a Vectorworks Space)";
     return null;
   }
@@ -119,7 +125,7 @@ const BIM = (() => {
       h += '<div class="abert" data-abid="' + ab.id + '"><div class="cab"><b>' + TAB[ab.tipo] + '</b> <button class="btn mini" data-abdel="' + ab.id + '" title="Delete">×</button></div>' +
         fila("Position · Width", [inpAb(ab, "position", ab.pos), inpAb(ab, "width", ab.ancho)]) +
         fila(ab.tipo === "ventana" ? "Height · Sill" : "Height", [inpAb(ab, "height", ab.alto)].concat(ab.tipo === "ventana" ? [inpAb(ab, "sill", ab.antepecho || 0)] : [])) +
-        (ab.tipo === "puerta" ? fila("Hinge · Opens", ['<select data-abk="hinge" data-abid="' + ab.id + '"><option value="a"' + (ab.bisagra !== "b" ? " selected" : "") + '>Start side</option><option value="b"' + (ab.bisagra === "b" ? " selected" : "") + '>End side</option></select>', '<select data-abk="opens" data-abid="' + ab.id + '"><option value="1"' + (ab.abre !== -1 ? " selected" : "") + '>Left</option><option value="-1"' + (ab.abre === -1 ? " selected" : "") + '>Right</option></select>']) + fila("Leaves", ['<select data-abk="leaves" data-abid="' + ab.id + '"><option value="1">1</option><option value="2"' + (ab.hojas === 2 ? " selected" : "") + '>2</option></select>']) : "") + '</div>';
+        (ab.tipo === "puerta" ? fila("Configuration", ['<select data-abk="operation" data-abid="' + ab.id + '">' + opcConf(confDe(ab)) + '</select>']) + fila(["corredera", "empotrada", "solapada", "plegable"].includes(ab.mov) ? "Gathers · Side" : "Hinge · Opens", ['<select data-abk="hinge" data-abid="' + ab.id + '"><option value="a"' + (ab.bisagra !== "b" ? " selected" : "") + '>Start side</option><option value="b"' + (ab.bisagra === "b" ? " selected" : "") + '>End side</option></select>', '<select data-abk="opens" data-abid="' + ab.id + '"><option value="1"' + (ab.abre !== -1 ? " selected" : "") + '>Left</option><option value="-1"' + (ab.abre === -1 ? " selected" : "") + '>Right</option></select>']) + fila("Leaves", ['<select data-abk="leaves" data-abid="' + ab.id + '">' + opcHojas(hojasDe(ab), confDe(ab)) + '</select>']) : "") + '</div>';
     }
     h += '<div class="botones"><button class="btn" data-abnew="door">+ Door</button><button class="btn" data-abnew="window">+ Window</button><button class="btn" data-abnew="opening">+ Opening</button></div>';
     return h;
@@ -137,7 +143,7 @@ const BIM = (() => {
       if (bt.dataset.mcapa === "mas") l.push({m: "yeso", e: 15}); else l.pop();
       o.capas = l; delete o.comp; o.e = espesorCapas(l); cambiado(); pintaInfo();
     });
-    p.querySelectorAll("[data-abk]").forEach(i => i.onchange = () => { const k = i.dataset.abk, v = ["hinge"].includes(k) ? i.value : pnum(i.value); if (k !== "hinge" && !isFinite(v)) { pintaInfo(); return; } if (!aplica([{op: "update_opening", wall: o.id, id: i.dataset.abid, set: {[k]: v}}], [o.id])) pintaInfo(); });
+    p.querySelectorAll("[data-abk]").forEach(i => i.onchange = () => { const k = i.dataset.abk, v = ["hinge", "operation"].includes(k) ? i.value : pnum(i.value); if (typeof v === "number" && !isFinite(v)) { pintaInfo(); return; } if (!aplica([{op: "update_opening", wall: o.id, id: i.dataset.abid, set: {[k]: v}}], [o.id])) pintaInfo(); });
     p.querySelectorAll("[data-abdel]").forEach(b => b.onclick = () => aplica([{op: "delete_opening", wall: o.id, id: b.dataset.abdel}], [o.id]));
     p.querySelectorAll("[data-abnew]").forEach(b => b.onclick = () => { const t = b.dataset.abnew, tt = {door: "puerta", window: "ventana", opening: "hueco"}[t], L = dist(o.a, o.b), an = Math.min(MURO[tt].ancho, L - 10); if (an < 200) { toast("The wall is too short"); return; } aplica([{op: "add_opening", wall: o.id, type: t, position: L / 2, width: an}], [o.id]); });
   }
@@ -234,7 +240,7 @@ const BIM = (() => {
   }
   async function ajustes() {
     const aj = Object.assign({}, Ops.AJ, D.comprobar || {}), off = new Set(aj.apagadas || []);
-    const REG = [["anotacion-en-capa", "Text and dimensions on design layers"], ["cota-pt", "Dimension text size"], ["grosor", "Line weights outside the ISO series"], ["duplicado", "Duplicated objects"], ["casi-cerrada", "Almost closed polylines"], ["muro-no-llega", "Walls that do not reach"], ["muro-solape", "Overlapping walls"], ["abertura-fuera", "Openings outside the wall"], ["abertura-solape", "Overlapping openings"], ["puerta-estrecha", "Narrow doors"], ["barrido-puerta", "Door swings blocked"], ["paso-estrecho", "Narrow passages"], ["espacio-sin-nombre", "Spaces without a name"], ["espacio-solape", "Overlapping spaces"], ["fuera-de-papel", "Off the paper"], ["vp-solape", "Overlapping viewports"], ["misma-posicion", "Same plan not in the same place on every sheet"]];
+    const REG = [["anotacion-en-capa", "Text and dimensions on design layers"], ["cota-pt", "Dimension text size"], ["grosor", "Line weights outside the ISO series"], ["duplicado", "Duplicated objects"], ["corredera-sin-sitio", "Sliding doors with no room for the leaf"], ["casi-cerrada", "Almost closed polylines"], ["muro-no-llega", "Walls that do not reach"], ["muro-solape", "Overlapping walls"], ["abertura-fuera", "Openings outside the wall"], ["abertura-solape", "Overlapping openings"], ["puerta-estrecha", "Narrow doors"], ["barrido-puerta", "Door swings blocked"], ["paso-estrecho", "Narrow passages"], ["espacio-sin-nombre", "Spaces without a name"], ["espacio-solape", "Overlapping spaces"], ["fuera-de-papel", "Off the paper"], ["vp-solape", "Overlapping viewports"], ["misma-posicion", "Same plan not in the same place on every sheet"]];
     const r = await dialogo("Check Settings", '<label>Minimum door width (mm)<input name="pm" value="' + aj.puertaMin + '" inputmode="numeric"></label><label>Minimum passage (mm)<input name="pp" value="' + aj.pasoMin + '" inputmode="numeric"></label><label>Maximum dimension text (pt)<input name="cp" value="' + aj.cotaPtMax + '" inputmode="decimal"></label><div class="grupoDlg"><b>Checks</b>' + REG.map(([k, t]) => '<label><input type="checkbox" name="r_' + k + '"' + (off.has(k) ? "" : " checked") + '> ' + t + '</label>').join("") + '</div>', [["Cancel", null], ["OK", 1]]);
     if (!r) return; marca();
     D.comprobar = {puertaMin: pnum(r.f.pm) || aj.puertaMin, pasoMin: pnum(r.f.pp) || aj.pasoMin, cotaPtMax: pnum(r.f.cp) || aj.cotaPtMax, apagadas: REG.map(x => x[0]).filter(k => !r.f["r_" + k])};
