@@ -24,6 +24,7 @@ AVISOS = []
 
 
 NOTAS = ("eje", "nivel", "pendiente", "norte", "escalag", "ruptura", "detalle")
+FORMAS = {"rampa": ("Rampa", "IfcRamp"), "barandilla": ("Barandilla", "IfcRailing"), "cubierta": ("Cubierta", "IfcRoof"), "terreno": ("Terreno", "IfcSite")}
 LIB_EJE = "/Applications/Vectorworks 2025/Libraries/Annotations/Grid Line (styles)/Grid Line.vwx"
 
 
@@ -382,7 +383,7 @@ class Conv:
                     usadas.add(o["clase"])
                 if o.get("t") == "escalera":
                     usadas.update(("l-0.05", "l-dashed"))
-                if o.get("t") in ("grupo", "tabla") + NOTAS:
+                if o.get("t") in ("grupo", "tabla") + NOTAS + tuple(FORMAS):
                     recoge(o.get("objetos"))
         for c in self.doc.get("capas", []):
             recoge(c.get("objetos"))
@@ -605,6 +606,8 @@ class Conv:
             return self.objeto({"t": "grupo", "clase": o.get("clase") or "l-text", "objetos": self._llamada(o)}, T, k)
         elif t in NOTAS:                                       # vienen ya dibujadas de la app (congelaDoc en nucleo.js)
             return self.objeto({"t": "grupo", "clase": o.get("clase") or "l-text", "nombre": o.get("nombre"), "objetos": o.get("objetos") or []}, T, k)
+        elif t in FORMAS:                                      # dentro de un grupo o de un símbolo: su dibujo en planta
+            return self.objeto({"t": "grupo", "clase": "None", "nombre": o.get("nombre"), "objetos": o.get("objetos") or []}, T, k)
         elif t == "escalera":
             return self.objeto({"t": "grupo", "clase": "None", "nombre": o.get("nombre"), "objetos": escalera_lineas(o, getattr(self, "ctx", 50.0))}, T, k)
         elif t == "simbolo":
@@ -853,7 +856,7 @@ class Conv:
         # las capas BIM, antes: las nuevas van encima, y en la app los muros se pintan primero y lo dibujado va por delante (una puerta
         # corredera dentro del muro, una bajante, un registro)
         for c in self.doc.get("capas", []):
-            if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("t") == "extrusion" and o.get("bim")) or (o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada") or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
+            if any(not o.get("estudio") and (o.get("t") == "muro" or o.get("t") in FORMAS or (o.get("t") == "extrusion" and o.get("bim")) or (o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada") or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
                 vs.Layer(self._nombre_bim(c["n"]))
         for c in self.doc.get("capas", []):
             vs.Layer(c["n"])
@@ -865,7 +868,7 @@ class Conv:
             except Exception:
                 _aviso("no se pudo poner la cota de la capa %s" % c["n"])
             self.ctx = float(c.get("escala", 100))
-            muros, espacios, escaleras, estr, ejes = [], [], [], [], []
+            muros, espacios, escaleras, estr, ejes, formas = [], [], [], [], [], []
             for o in c.get("objetos", []):
                 if o.get("estudio"):
                     continue                                   # de estudio: no sale
@@ -874,6 +877,9 @@ class Conv:
                     continue
                 if o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada":
                     escaleras.append(o)                        # con su cuerpo: a la capa BIM. La de llegada es solo dibujo
+                    continue
+                if o.get("t") in FORMAS:
+                    formas.append(o)
                     continue
                 if o.get("t") == "extrusion" and o.get("bim"):
                     estr.append(o)
@@ -888,8 +894,8 @@ class Conv:
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
                 self.objeto(o, lambda p: (float(p[0]), float(p[1])))
             self.ejes(ejes)
-            if muros or espacios or escaleras or estr:
-                self.bim.append((c, muros, espacios, escaleras, estr, alt))
+            if muros or espacios or escaleras or estr or formas:
+                self.bim.append((c, muros, espacios, escaleras, estr, formas, alt))
         self.capas_bim()
         if not self.doc.get("capas"):
             vs.Layer("_base")
@@ -908,13 +914,14 @@ class Conv:
         plantas y sin tener que asignar capas. Los viewports de cada capa de la app muestran también su capa BIM."""
         self.capa_bim = {}
         self.pisos = []
-        for i, (c, muros, espacios, escaleras, estr, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
+        for i, (c, muros, espacios, escaleras, estr, formas, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
             n = self._nombre_bim(c["n"])
             vs.Layer(n)
             L = vs.GetLayerByName(n)
             vs.SetLScale(L, float(c.get("escala", 100)))
             cota = float(c.get("cota") or 0)
-            self._piso(c["n"], i, L, cota, alt)
+            if muros or espacios or escaleras or estr or any(o["t"] != "terreno" for o in formas):
+                self._piso(c["n"], i, L, cota, alt)                # la capa del terreno no es una planta
             try:
                 vs.SetLayerElevation(L, cota, alt)
             except Exception:
@@ -926,6 +933,8 @@ class Conv:
                 self.estructura(o)
             for o in escaleras:
                 self.escalera(o)
+            for o in sorted(formas, key=lambda x: {"terreno": 0, "rampa": 1, "barandilla": 2}.get(x["t"], 3)):
+                self.forma(o)
             for k, o in enumerate(espacios):
                 self.espacio(o, k + 1, alt)
             self.capa_bim[c["n"]] = n
@@ -986,7 +995,7 @@ class Conv:
                 return None
             t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den
             return (p[0] + u[0] * t, p[1] + u[1] * t)
-        val = [o for o in lista if self._eje(o)[0] >= 1]
+        val = [o for o in lista if self._eje(o)[0] >= 1 and not o.get("_c")]
         out = {}
         self._siguen = set()                # extremos donde el muro sigue en otro tramo alineado (sin tapa: es el mismo muro)
         self._a_tope = {}                   # (muro, extremo) → (muro al que llega, extremo de ese que tiene al lado)
@@ -1051,7 +1060,9 @@ class Conv:
     def muros(self, lista, alt_capa):
         """Muros de Vectorworks (eje centrado en el cuerpo), unidos en L y en T como en la app, con sus aberturas."""
         hechos = []
+        lista = [self._curvo(o) if o.get("arco") and self._eje(o)[0] >= 1 else o for o in lista]
         ejes = self._extremos_eje(lista)
+        self._ajusta_curvos(lista, ejes)
         desfase = {}
         for o in lista:
             L, u, n = self._eje(o)
@@ -1060,9 +1071,15 @@ class Conv:
             oL, oR = self._caras(o)
             m = (oL + oR) / 2.0
             A0 = (o["a"][0] + n[0] * m, o["a"][1] + n[1] * m)
+            if o.get("_c"):
+                A0 = tuple(o["a"])
             A, B = ejes.get(id(o)) or (A0, (o["b"][0] + n[0] * m, o["b"][1] + n[1] * m))
             desfase[id(o)] = (A0[0] - A[0]) * u[0] + (A0[1] - A[1]) * u[1]      # si el arranque se ha movido, los huecos van igual
-            vs.Wall(A, B)
+            z = o.get("_c")
+            if z:                                              # Round Wall: siempre en sentido antihorario; el horario, del revés
+                vs.RoundWall(z["c"], *((A, B) if z["s"] > 0 else (B, A)))
+            else:
+                vs.Wall(A, B)
             w = vs.LNewObj()
             con_estilo = False
             comp = o.get("comp")
@@ -1087,7 +1104,14 @@ class Conv:
             zb = float(o.get("z0") or 0)
             vs.SetWallOverallHeights(w, 0, 0, "", zb, 0, 0, "", zb + float(o.get("alt") or alt_capa))
             vs.ResetObject(w)
+            if z and z["s"] < 0 and (o.get("comp") or o.get("capas")):
+                try:
+                    vs.ReverseWallSides(w)
+                except Exception:
+                    _aviso("muro curvo %s: mira sus capas, puede haber quedado con la cara exterior por dentro" % o.get("id"))
             try:                                               # el eje donde toca aunque la línea de control de las preferencias no sea el centro
+                if z:
+                    raise ValueError("curvo")
                 c = vs.Get3DCntr(w)[0]
                 dx, dy = (A[0] + B[0]) / 2.0 - c[0], (A[1] + B[1]) / 2.0 - c[1]
                 if math.hypot(dx, dy) > 0.5:
@@ -1095,6 +1119,9 @@ class Conv:
             except Exception:
                 pass
             self._atributos(w, o)
+            if vs.GetFPat(w) < 0:                              # con trama, en las vistas 3D salían negros
+                vs.SetFillBack(w, (65535, 65535, 65535))
+                vs.SetFillFore(w, (65535, 65535, 65535))
             _ifc(w, "IfcWallStandardCase", o.get("nombre"), "IfcWall")
             # recrecido (la parte de espesor variable del muro, p. ej. la cuña de una medianera): sólido extruido con la misma
             # clase y altura, como parte del muro en el IFC
@@ -1132,7 +1159,7 @@ class Conv:
                 if (id(o), ext) in self._a_tope:
                     continue                                    # al final
                 for j, (x, wx, Ax, Bx) in enumerate(hechos):
-                    if i == j:
+                    if i == j or o.get("_c") or x.get("_c"):
                         continue
                     Lx, ux, nx = self._eje(x)
                     if abs(u[0] * ux[1] - u[1] * ux[0]) < 1e-3:
@@ -1153,6 +1180,8 @@ class Conv:
                         Qp = (x["a"][0] + ux[0] * t + nx[0] * mx, x["a"][1] + ux[1] * t + nx[1] * mx)
                         if not self._une_t(w, wx, Pc, Qp, A if ext == "b" else B):
                             _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
+        if any(h[0].get("_c") for h in hechos):
+            self._une_curvos(hechos)
         # encuentros pegados al extremo de un tramo: el tramo se alarga lo justo para que VW acepte la unión en T y vuelve a su medida
         for o, w, A, B in hechos:
             for ext, Pc in (("a", A), ("b", B)):
@@ -1173,6 +1202,16 @@ class Conv:
                     _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
         for o, w, A, B in hechos:
             for ab in o.get("aberturas") or []:
+                z = o.get("_c")
+                if z:                                          # medida por el eje del cuerpo, y desde el otro extremo si va del revés
+                    f = z["R"] / z["r"]
+                    ab = dict(ab, pos=float(ab.get("pos") or 0) * f + z["d"])
+                    if z["s"] < 0:
+                        ab.update(pos=z["R"] * abs(z["t"]) - ab["pos"], abre=-(ab.get("abre") or 1), bisagra="a" if ab.get("bisagra") == "b" else "b")
+                    self.abertura(w, ab, 0.0)
+                    if ab.get("tipo", "puerta") == "puerta" and ab.get("mov") == "vaiven":
+                        _aviso("puerta de vaivén en el muro curvo %s: va con un solo barrido" % o.get("id"))
+                    continue
                 self.abertura(w, ab, desfase.get(id(o), 0.0))
                 if ab.get("tipo", "puerta") == "puerta" and ab.get("mov") == "vaiven":
                     self._otro_barrido(o, ab)
@@ -1557,13 +1596,199 @@ class Conv:
         for q in escalera_prismas(o):
             h = self.cuna(dict(q, p=(q["p"][0] - p[0], q["p"][1] - p[1], q["p"][2])))
             self._atributos(h, {"clase": o.get("clase") or "l-0.05"})
+            self._blanco(h)
         vs.EndSym()
         vs.Symbol(nom, p, 0)
         h = vs.LNewObj()
+        self._a_su_capa(h)
         vs.SetClass(h, "None")
         _ifc(h, "IfcStair", o.get("nombre") or base)
         self.cuenta["escaleras"] = self.cuenta.get("escaleras", 0) + 1
         return h
+
+    @staticmethod
+    def _a_su_capa(h):
+        """Un símbolo insertado en una capa con cota cae en el cero del dibujo, no en el de la capa: se sube a ella."""
+        try:
+            z = vs.GetSymLoc3D(h)[2]
+            if abs(z) > 1e-6:
+                vs.Move3DObj(h, 0, 0, -z)
+        except Exception as e:
+            _aviso("símbolo «%s»: comprueba su altura (%s)" % (vs.GetSymName(h), e))
+
+    @staticmethod
+    def _blanco(h):
+        """Caras blancas en las vistas 3D (sin relleno salen transparentes, solo con sus aristas)."""
+        vs.SetFPat(h, 1)
+        vs.SetFillBack(h, (65535, 65535, 65535))
+        vs.SetFillFore(h, (65535, 65535, 65535))
+
+    def forma(self, o):
+        """Rampa, barandilla, cubierta o terreno: símbolo híbrido como la escalera. En planta, el dibujo de la app, todo plano al nivel de
+        la capa (también las curvas de nivel); en 3D, su cuerpo como malla. Lo uno y lo otro vienen hechos de la app (congelaForma)."""
+        nombre, ifc = FORMAS[o["t"]]
+        v = o.get("v") or o.get("borde") or [[0, 0]]
+        p = (float(v[0][0]), float(v[0][1]))
+        cuerpos = o.get("malla") or []
+        if o["t"] == "terreno" and cuerpos:
+            V = cuerpos[0]["V"]
+            p = (float(min(q[0] for q in V)), float(min(q[1] for q in V)))
+        base = o.get("nombre") or nombre
+        nom, i = base, 2
+        while vs.GetObject(nom):
+            nom, i = "%s (%d)" % (base, i), i + 1
+        T = lambda q: (float(q[0]) - p[0], float(q[1]) - p[1])
+        vs.BeginSym(nom)
+        for x in o.get("objetos") or []:
+            h = self.objeto(dict(x, id=None, nombre=None), T)
+            if h:
+                vs.SetPlanarRef(h, 0)                          # plano de pantalla: es el 2D del símbolo
+        if cuerpos:
+            pon = lambda V, C: [(vs.ClosePoly(), vs.Poly3D(*[V[j] for j in c])) for c in C]
+            local = lambda q: [(float(a[0]) - p[0], float(a[1]) - p[1], float(a[2])) for a in q["V"]]
+            cl = o.get("clase") or "l-0.05"
+            if o["t"] in ("rampa", "cubierta"):                # sólidos de verdad, uno por pieza
+                for q in cuerpos:
+                    vs.BeginMesh()
+                    pon(local(q), q["C"])
+                    vs.EndMesh()
+                    h = vs.LNewObj()
+                    r = vs.CnvrtToGenericSolid(h)
+                    r = r[1] if isinstance(r, tuple) else r
+                    if not r:
+                        _aviso("%s %s: una pieza va como malla" % (nombre.lower(), o.get("id")))
+                    self._atributos(r or h, {"clase": cl})
+                    self._blanco(r or h)
+            else:                                              # una malla: la barandilla y el terreno
+                vs.BeginMesh()
+                for q in cuerpos:
+                    pon(local(q), q["C"])
+                vs.EndMesh()
+                h = vs.LNewObj()
+                self._atributos(h, {"clase": cl})
+                k = vs.FIn3D(h)                                # el relleno lo lleva cada cara
+                while k:
+                    self._blanco(k)
+                    if o["t"] == "terreno":
+                        vs.SetLSN(k, 0)                        # sin las aristas de los triángulos: el relieve se lee por sus curvas
+                    k = vs.NextObj(k)
+                if o["t"] == "terreno":
+                    c0 = float(o.get("cero") or 0)
+                    L = o.get("lin") if o.get("lin") is not None else [[c[0] - c0, c[1], c[2]] for c in o.get("curvas") or []]
+                    for z, cerrada, l in L:
+                        v = [(float(l[i]) - p[0], float(l[i + 1]) - p[1], float(z)) for i in range(0, len(l), 2)]
+                        if len(v) < 2:
+                            continue
+                        vs.OpenPoly()
+                        vs.Poly3D(*(v + v[:1] if cerrada else v))
+                        hc = vs.LNewObj()
+                        self._atributos(hc, {"clase": cl})
+                        vs.SetFPat(hc, 0)
+                    vs.ClosePoly()
+        else:
+            _aviso("%s %s: sin cuerpo (va solo el dibujo)" % (nombre.lower(), o.get("id")))
+        vs.EndSym()
+        vs.Symbol(nom, p, 0)
+        h = vs.LNewObj()
+        self._a_su_capa(h)
+        vs.SetClass(h, "None")
+        _ifc(h, ifc, o.get("nombre") or base)
+        k = {"rampa": "rampas", "barandilla": "barandillas", "cubierta": "cubiertas", "terreno": "terrenos"}[o["t"]]
+        self.cuenta[k] = self.cuenta.get(k, 0) + 1
+        return h
+
+    # ---------------------------------------------------------- muros curvos
+    @staticmethod
+    def _curvo(o):
+        """Muro curvo de la app (arco = tan(ángulo/4), positivo si va en sentido antihorario de a a b) por el eje de su cuerpo: centro,
+        radio, ángulo en a y barrido (con signo). Devuelve el mismo muro con sus extremos en ese eje, como si fuera centrado."""
+        a, b, k = o["a"], o["b"], float(o["arco"])
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        t = 4 * math.atan(k)
+        r, s = L / 2.0 / math.sin(abs(t) / 2), (1 if t > 0 else -1)
+        u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
+        d = math.cos(abs(t) / 2) * r * s
+        c = ((a[0] + b[0]) / 2.0 - u[1] * d, (a[1] + b[1]) / 2.0 + u[0] * d)
+        e = float(o.get("e") or 300)
+        m = {"izq": e / 2, "der": -e / 2}.get(o.get("alin"), 0.0)      # hacia la izquierda de la marcha: hacia el centro si es antihorario
+        R = r - m * s
+        g0 = math.atan2(a[1] - c[1], a[0] - c[0])
+        P = lambda g: [c[0] + R * math.cos(g), c[1] + R * math.sin(g)]
+        n = dict(o, a=P(g0), b=P(g0 + t), alin="centro", recrecido=None, camaras=None)
+        n["_c"] = {"c": c, "R": R, "r": r, "g0": g0, "t": t, "s": s, "a": a, "b": b, "d": 0.0}
+        return n
+
+    def _ajusta_curvos(self, lista, ejes):
+        """En una esquina de un muro curvo con otro, los ejes se llevan a su cruce (si alguno no va centrado, los extremos no coinciden)."""
+        for o in lista:
+            z = o.get("_c")
+            if not z:
+                continue
+            for k in ("a", "b"):
+                for x in lista:
+                    if x is o or x.get("_c") or self._eje(x)[0] < 1:
+                        continue
+                    for kx in ("a", "b"):
+                        if math.hypot(x[kx][0] - z[k][0], x[kx][1] - z[k][1]) >= 2:
+                            continue
+                        A, B = ejes.get(id(x)) or (x["a"], x["b"])
+                        P, Q = (A, B) if kx == "a" else (B, A)
+                        L = math.hypot(P[0] - Q[0], P[1] - Q[1]) or 1e-9
+                        u = ((P[0] - Q[0]) / L, (P[1] - Q[1]) / L)
+                        w = (P[0] - z["c"][0], P[1] - z["c"][1])
+                        h = w[0] * u[0] + w[1] * u[1]
+                        d = h * h - (w[0] * w[0] + w[1] * w[1] - z["R"] ** 2)
+                        if d < 0:
+                            continue
+                        t = min((-h - math.sqrt(d), -h + math.sqrt(d)), key=abs)
+                        if abs(t) > 2 * max(float(o.get("e") or 300), float(x.get("e") or 300)):
+                            continue
+                        N = (P[0] + u[0] * t, P[1] + u[1] * t)
+                        ejes[id(x)] = (N, B) if kx == "a" else (A, N)
+                        g, g1 = math.atan2(N[1] - z["c"][1], N[0] - z["c"][0]), z["g0"] + (z["t"] if k == "b" else 0)
+                        dg = (g - g1 + math.pi) % (2 * math.pi) - math.pi
+                        if k == "a":
+                            z["g0"] += dg
+                            z["t"] -= dg
+                            z["d"] = z["d"] - z["R"] * dg * z["s"]          # lo que se ha corrido el arranque: los huecos van igual
+                        else:
+                            z["t"] += dg
+                        o[k] = list(N)
+
+    def _une_curvos(self, hechos):
+        """Uniones en las que entra un muro curvo: en L por los extremos que coinciden y en T en el punto del arco al que llega el otro."""
+        fin = lambda o, k: (o["_c"][k] if o.get("_c") else o[k])
+        hechas = set()
+        for i, (o, w, A, B) in enumerate(hechos):
+            for k, P in (("a", A), ("b", B)):
+                for j, (x, wx, Ax, Bx) in enumerate(hechos):
+                    if i == j or not (o.get("_c") or x.get("_c")):
+                        continue
+                    p0, esq = fin(o, k), False
+                    for kx, Q in (("a", Ax), ("b", Bx)):
+                        q0 = fin(x, kx)
+                        if math.hypot(p0[0] - q0[0], p0[1] - q0[1]) < 2:
+                            esq = True
+                            par = (min(i, j), max(i, j), k if i < j else kx)
+                            if par not in hechas:
+                                hechas.add(par)
+                                if not vs.JoinWalls(w, wx, P, Q, 2, False, False):
+                                    _aviso("no se pudo unir en L %s con %s" % (o.get("id"), x.get("id")))
+                    if esq or not x.get("_c"):
+                        if not esq and not x.get("_c") and o.get("_c"):              # el curvo que muere en uno recto
+                            Lx, ux, nx = self._eje(x)
+                            t, s = (p0[0] - x["a"][0]) * ux[0] + (p0[1] - x["a"][1]) * ux[1], (p0[0] - x["a"][0]) * nx[0] + (p0[1] - x["a"][1]) * nx[1]
+                            xL, xR = self._caras(x)
+                            if 2 < t < Lx - 2 and xR - 2 <= s <= xL + 2:
+                                mx = (xL + xR) / 2.0
+                                vs.JoinWalls(w, wx, P, (x["a"][0] + ux[0] * t + nx[0] * mx, x["a"][1] + ux[1] * t + nx[1] * mx), 1, False, False)
+                        continue
+                    z = x["_c"]
+                    g = ((math.atan2(p0[1] - z["c"][1], p0[0] - z["c"][0]) - z["g0"]) * z["s"]) % (2 * math.pi)
+                    if abs(math.hypot(p0[0] - z["c"][0], p0[1] - z["c"][1]) - z["R"]) <= float(x.get("e") or 300) / 2.0 + 2 and 0.001 < g < abs(z["t"]) - 0.001:
+                        h = z["g0"] + z["s"] * g
+                        if not vs.JoinWalls(w, wx, P, (z["c"][0] + z["R"] * math.cos(h), z["c"][1] + z["R"] * math.sin(h)), 1, False, False):
+                            _aviso("no se pudo unir en T %s con %s" % (o.get("id"), x.get("id")))
 
     def espacio(self, o, numero, alt):
         """Espacio de Vectorworks (IfcSpace) con el contorno, el nombre y la altura libre."""
@@ -1770,7 +1995,7 @@ class Conv:
 
         def r(lista):
             for o in lista or []:
-                if o.get("t") in ("extrusion", "solido", "barrido", "superficie", "curva3", "muro"):
+                if o.get("t") in ("extrusion", "solido", "barrido", "superficie", "curva3", "muro") or o.get("t") in FORMAS:
                     out.add(o.get("clase") or "l-0.05")
                     r([x for x in (o.get("a"), o.get("b")) if isinstance(x, dict)])
                 elif o.get("t") == "grupo":
@@ -1894,6 +2119,6 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     if guardar:
         vs.DSelectAll()
         r["guardado"] = vs.SaveActiveDocument(guardar)
-    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios") or c.cuenta.get("escaleras") or c.cuenta.get("pilares") or c.cuenta.get("vigas") or c.cuenta.get("forjados"))    # entonces dib_cola deja también el .ifc (ifc.js)
+    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios") or c.cuenta.get("escaleras") or c.cuenta.get("pilares") or c.cuenta.get("vigas") or c.cuenta.get("forjados") or c.cuenta.get("rampas") or c.cuenta.get("barandillas") or c.cuenta.get("cubiertas") or c.cuenta.get("terrenos"))    # entonces dib_cola deja también el .ifc (ifc.js)
     r["pisos"] = getattr(c, "pisos", [])
     return r

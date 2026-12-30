@@ -230,6 +230,24 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
 - `capa.fondo: true`: capa de plano de fondo importada (DXF o PDF vectorial), con un grupo bloqueado por cada capa del DXF.
 - `doc.comprobar`: ajustes de las comprobaciones (`puertaMin`, `pasoMin`, `cotaPtMax`, `apagadas: [reglas]`).
 
+### Rampas, barandillas, cubiertas, terreno y muros curvos (muros.js, cuerpos.js; dic 2026)
+- `rampa`: `{v: [[x,y]…] (eje, subiendo), ancho, h, losa (0: maciza), descanso, z0, rotulo}`. En cada punto intermedio, un descanso; un tramo de menos de
+  600 mm entre dos giros es la meseta de la vuelta. La pendiente sale de `h` y de la suma de los tramos.
+- `barandilla`: `{v: [[x,y,z?]…], cerrada, alto, tipo: barrotes|vidrio|pasamanos, z0, de (id de su escalera o rampa)}`. En 3D y secciones los barrotes van a
+  una línea; en STL, IFC y Vectorworks, con su grueso.
+- `cubierta`: `{v (cara exterior de los muros), pend: [% de cada lado; null, hastial], alero, esp, z0 (altura de su cara de abajo en el muro), cierre
+  (espesor del muro que sube hasta ella), flechas}`. Faldones: el plano más bajo en cada punto, y en las esquinas entrantes la limahoya hasta la que la corta
+  antes. Lados seguidos que casi no giran y con la misma pendiente (un muro curvo) son un solo faldón redondeado, sin limas.
+- `terreno`: `{curvas: [[z, cerrada, [x,y,x,y…]]], puntos: [[x,y,z]], borde?, cero (cota absoluta del ±0,00), eq?, maestra, rotulos, base}` (z absolutas, mm).
+  Malla Delaunay con las curvas como aristas (delaunator + constrainautor, en lib2d.js, global `TIN`). En planta, plano; z del 3D = z − cero + cota de la capa.
+- `cz` (o `zs`, una por vértice) en cualquier línea, polilínea o locus: su cota absoluta en mm. La pone Import DWG/DXF, el paso desde .vwx (polígonos y puntos
+  3D) y la herramienta Contour Elevations. No cambia el dibujo: de ahí sale el terreno (Create Site Model).
+- `expandeForma(o, e)` da su dibujo y `cuerposForma(o)` su cuerpo: poliedros `{V, C}` con las caras hacia fuera, los mismos para 3D, secciones, STL, IFC
+  (IfcRamp, IfcRailing, IfcRoof, IfcSite) y Vectorworks. `congelaDoc` los deja en `objetos`, `malla` y `lin` (no se tocan a mano; mezcla.js no los mira).
+- Muro curvo: un muro con `arco` = tan(ángulo/4), positivo si va en sentido antihorario de a a b. Todo lo que calcula con muros recibe `rectos(lista)`:
+  tramos rectos que no se apartan más de 1,5 mm, con cada puerta o ventana entera en uno; la posición de las aberturas se mide por el arco. En Vectorworks,
+  Round Wall con sus uniones y sus puertas dentro.
+
 ## Operaciones (ops.js)
 
 Lo que cambia el dibujo desde las herramientas de muros/aberturas/espacios y desde Claude pasa por `Ops.aplicar(doc, ops)`:

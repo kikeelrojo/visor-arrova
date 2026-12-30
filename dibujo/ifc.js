@@ -67,7 +67,7 @@ const IFC = (() => {
     const proyecto = ref("IFCPROJECT('" + guid(raiz + "|proyecto") + "'," + OH + "," + cad(nombre) + ",$,$,$,$,(" + ctx + ")," + unidades + ")");
     const lpSite = ref("IFCLOCALPLACEMENT($," + WCS + ")");
     const site = ref("IFCSITE('" + guid(raiz + "|site") + "'," + OH + ",'Emplazamiento',$,$," + lpSite + ",$,$,.ELEMENT.,$,$,$,$,$)");
-    const lpEdif = ref("IFCLOCALPLACEMENT(" + lpSite + "," + ejes(O) + ")");
+    const iSite = L.length - 1, lpEdif = ref("IFCLOCALPLACEMENT(" + lpSite + "," + ejes(O) + ")");
     const edificio = ref("IFCBUILDING('" + guid(raiz + "|edificio") + "'," + OH + "," + cad(op.edificio || nombre) + ",$,$," + lpEdif + ",$,$,.ELEMENT.,$,$,$)");
     const rel = (tipo, cuerpo, k) => ref(tipo + "('" + guid(raiz + "|" + k) + "'," + OH + ",$,$," + cuerpo + ")");
     rel("IFCRELAGGREGATES", proyecto + ",(" + site + ")", "agr-proyecto");
@@ -77,6 +77,11 @@ const IFC = (() => {
     const poli2 = pts => ref("IFCPOLYLINE((" + pts.concat([pts[0]]).map(pt2).join(",") + "))");
     const perfil = (pts, huecos) => huecos && huecos.length ? ref("IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$," + poli2(pts) + ",(" + huecos.map(poli2).join(",") + "))") : ref("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$," + poli2(pts) + ")");
     const extr = (pts, h, huecos) => ref("IFCEXTRUDEDAREASOLID(" + perfil(pts, huecos) + "," + ejes(O) + "," + Z + "," + num(h) + ")");
+    // un poliedro {V, C}, y la malla del terreno (sin su fondo: solo la superficie y los cantos)
+    const caras = (q, C) => { const P = q.V.map(p => null), pt = i => P[i] || (P[i] = pt3(q.V[i])); return C.map(c => ref("IFCFACE((" + ref("IFCFACEOUTERBOUND(" + ref("IFCPOLYLOOP((" + c.map(pt).join(",") + "))") + ",.T.)") + "))")).join(","); };
+    const brep = q => ref("IFCFACETEDBREP(" + ref("IFCCLOSEDSHELL((" + caras(q, q.C) + "))") + ")");
+    const volumenQ = q => { let v = 0; for (const c of q.C) for (let i = 1; i < c.length - 1; i++) { const [a, b, d] = [c[0], c[i], c[i + 1]].map(k => q.V[k]); v += (a[0] * (b[1] * d[2] - b[2] * d[1]) - a[1] * (b[0] * d[2] - b[2] * d[0]) + a[2] * (b[0] * d[1] - b[1] * d[0])) / 6; } return v / 1e9; };
+    const formaB = (items, tipo) => ref("IFCPRODUCTDEFINITIONSHAPE($,$,(" + ref("IFCSHAPEREPRESENTATION(" + cBody + ",'Body','" + (tipo || "Brep") + "',(" + items.join(",") + "))") + "))");
     const forma = (solido, eje) => {
       const reps = [];
       if (eje) reps.push(ref("IFCSHAPEREPRESENTATION(" + cAxis + ",'Axis','Curve2D',(" + ref("IFCPOLYLINE((" + eje.map(pt2).join(",") + "))") + "))"));
@@ -108,13 +113,17 @@ const IFC = (() => {
     const lista = l => { const out = []; const r = x => { for (const o of x || []) { if (o.estudio) continue; if (o.t === "grupo") r(o.objetos); else out.push(o); } }; r(l); return out; };
     const capas = (doc.capas || []).filter(c => !c.fondo).map(c => {
       const objs = lista(c.objetos);
-      return {c, escaleras: typeof cuerpoEsc === "function" ? objs.filter(cuerpoEsc) : [], estr: objs.filter(o => o.t === "extrusion" && o.bim && o.v.length > 2 && o.h > 0), ejes: objs.filter(o => o.t === "eje" && dist(o.a, o.b) > 1), muros: objs.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6),
+      return {c, escaleras: typeof cuerpoEsc === "function" ? objs.filter(cuerpoEsc) : [], formas: typeof FORMAS !== "undefined" ? objs.filter(o => FORMAS.includes(o.t) && o.t !== "terreno") : [], estr: objs.filter(o => o.t === "extrusion" && o.bim && o.v.length > 2 && o.h > 0), ejes: objs.filter(o => o.t === "eje" && dist(o.a, o.b) > 1), muros: objs.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6),
               espacios: objs.filter(o => o.clase === "BIM-recintos" && o.espacio && (o.t === "polilinea" || o.t === "rect") && (o.cerrada || o.t === "rect"))};
-    }).filter(x => x.muros.length || x.espacios.length || x.escaleras.length || x.estr.length).sort((a, b) => (+a.c.cota || 0) - (+b.c.cota || 0));
-    const cuenta = {plantas: 0, muros: 0, puertas: 0, ventanas: 0, huecos: 0, espacios: 0, escaleras: 0, pilares: 0, vigas: 0, forjados: 0, ejes: 0};
-    const plantas = [];
+    }).filter(x => x.muros.length || x.espacios.length || x.escaleras.length || x.estr.length || x.formas.length).sort((a, b) => (+a.c.cota || 0) - (+b.c.cota || 0));
+    const cuenta = {plantas: 0, muros: 0, puertas: 0, ventanas: 0, huecos: 0, espacios: 0, escaleras: 0, pilares: 0, vigas: 0, forjados: 0, ejes: 0, rampas: 0, barandillas: 0, cubiertas: 0, terrenos: 0};
+    const plantas = [], terrenos = [];
+    // el terreno es la forma del emplazamiento (IfcSite), no de una planta
+    if (typeof FORMAS !== "undefined") for (const c of (doc.capas || []).filter(c => !c.fondo)) for (const o of lista(c.objetos)) if (o.t === "terreno") {
+      const q = cuerposForma(o)[0]; if (!q) continue; const n = q.V.length / 2, V = q.V.map(p => [p[0], p[1], p[2] + (+c.cota || 0)]), C = q.C.filter(t => t.some(k => k < n)); terrenos.push(ref("IFCFACEBASEDSURFACEMODEL((" + ref("IFCCONNECTEDFACESET((" + caras({V}, C) + "))") + "))")); cuenta.terrenos++;
+    }
 
-    for (const {c, muros, espacios, escaleras, estr, ejes: lineasEje} of capas) {
+    for (const {c, muros, espacios, escaleras, estr, formas, ejes: lineasEje} of capas) {
       const cota = +c.cota || 0, altC = +c.altMuro || MURO.alt, kc = "capa|" + (c.id || c.n);
       const lpP = ref("IFCLOCALPLACEMENT(" + lpEdif + "," + ejes(pt3([0, 0, cota])) + ")");
       const planta = ref("IFCBUILDINGSTOREY('" + guid(raiz + "|" + kc) + "'," + OH + "," + cad(c.n) + ",$,$," + lpP + ",$,$,.ELEMENT.," + num(cota) + ")");
@@ -123,22 +132,23 @@ const IFC = (() => {
 
       for (const w of muros) {
         const kw = "muro|" + (w.id || JSON.stringify([w.a, w.b])), alt = +w.alt || altC, z0 = +w.z0 || 0;
-        const entero = typeof cuerpoCompleto === "function" ? cuerpoCompleto(w, muros) : cuerpoMuro(w, muros);   // con su recrecido
+        const entero = contornoMuro(w, muros);   // con su recrecido
         const cuerpo = ccw(limpia(entero)), vacios = (entero.huecos || []).map(r => ccw(limpia(r)).reverse()).filter(r => r.length > 2), areaC = areaP(cuerpo) - vacios.reduce((t, r) => t + areaP(r), 0);   // la cámara de un trasdosado va hueca
         if (cuerpo.length < 3) continue;
         const lpW = situa(lpP, z0);
-        const {L: largo, u, n} = ejeMuro(w), [oL, oR] = carasMuro(w), e = Math.abs(oL - oR), m = (oL + oR) / 2;
-        const muro = ref("IFCWALL('" + guid(raiz + "|" + kw) + "'," + OH + "," + cad("Muro " + Math.round(e) + " mm") + ",$," + cad(w.material || null) + "," + lpW + "," + forma(extr(cuerpo, alt, vacios), [w.a, w.b]) + "," + cad(w.id || null) + ")");
+        const largo = largoMuro(w), [oL, oR] = carasMuro(w), e = Math.abs(oL - oR), m = (oL + oR) / 2;
+        const muro = ref("IFCWALL('" + guid(raiz + "|" + kw) + "'," + OH + "," + cad("Muro " + Math.round(e) + " mm") + ",$," + cad(w.material || null) + "," + lpW + "," + forma(extr(cuerpo, alt, vacios), w.arco ? [w.a].concat(tramosMuro(w).map(x => x.b)) : [w.a, w.b]) + "," + cad(w.id || null) + ")");
         contenido.push(muro); cuenta.muros++;
         const cps = typeof capasMuro === "function" ? capasMuro(w) : null;
         if (cps) conCapas(cps, w.comp, muro);                              // composición: IfcMaterialLayerSet (de la cara izquierda a la derecha)
         else conMaterial(w.material, muro);                               // material del muro, si lo tiene (las clases de la app son de línea)
         let huecoA = 0, huecoC = 0;
-        for (const ab of w.aberturas || []) {
+        for (const ab0 of w.aberturas || []) {
+          const wt = tramoDe(w, ab0), ab = abDe(w, ab0), {u, n} = ejeMuro(wt);          // en un muro curvo, su tramo recto
           const ka = kw + "|ab|" + (ab.id || ab.pos), an = +ab.ancho || 0, alto = +ab.alto || 0;
           if (an <= 0 || alto <= 0) continue;
           const bajo = ab.tipo === "ventana" ? (+ab.antepecho || 0) : 0, t0 = (+ab.pos || 0) - an / 2, t1 = t0 + an;
-          const P = (t, o) => [w.a[0] + u[0] * t + n[0] * o, w.a[1] + u[1] * t + n[1] * o];
+          const P = (t, o) => [wt.a[0] + u[0] * t + n[0] * o, wt.a[1] + u[1] * t + n[1] * o];
           const g = 20;                                                     // el hueco sobresale del muro para cortar limpio
           const caja = ccw([P(t0, oR - g), P(t1, oR - g), P(t1, oL + g), P(t0, oL + g)]);
           const lpO = situa(lpW, bajo);
@@ -146,7 +156,7 @@ const IFC = (() => {
           rel("IFCRELVOIDSELEMENT", muro + "," + hueco, ka + "|v");
           huecoA += an * Math.min(alto, alt - bajo);
           const mv = typeof movDe === "function" ? movDe(ab) : null;
-          if (mv === "empotrada") huecosAbertura(w, ab).slice(1).forEach((r, i) => {      // el cajón de la corredera, otro hueco del muro
+          if (mv === "empotrada") huecosAbertura(wt, ab).slice(1).forEach((r, i) => {      // el cajón de la corredera, otro hueco del muro
             const cj = ref("IFCOPENINGELEMENT('" + guid(raiz + "|" + ka + "|c" + i) + "'," + OH + ",'Cajón de corredera',$,$," + situa(lpW, 0) + "," + forma(extr(ccw(r), Math.min(alto, alt))) + ",$)");
             rel("IFCRELVOIDSELEMENT", muro + "," + cj, ka + "|vc" + i); huecoC += areaP(ccw(r)) * Math.min(alto, alt);
           });
@@ -191,6 +201,21 @@ const IFC = (() => {
         propiedades(ke, el, {pilar: "Pset_ColumnCommon", viga: "Pset_BeamCommon", forjado: "Pset_SlabCommon"}[o.bim], [["Reference", nom]]);
         cantidades(ke, el, (o.bim === "forjado" ? [["L", "Width", +o.h], ["A", "GrossArea", areaP(pts) / 1e6], ["A", "NetArea", A / 1e6]] : [["L", "Length", o.bim === "viga" && m ? dist(m.a, m.b) : +o.h], ["A", "CrossSectionArea", (o.bim === "viga" && m ? m.w * m.d : A) / 1e6]]).concat([["V", "NetVolume", A * o.h / 1e9]]));
       });
+      // rampas, barandillas, cubiertas (sus poliedros) y el terreno (la forma del emplazamiento)
+      formas.forEach((o, i) => {
+        const B = cuerposForma(o), ke = o.t + "|" + (o.id || i); if (!B.length) return; const cab = (k, nom) => "('" + guid(raiz + "|" + ke + k) + "'," + OH + "," + cad(nom) + ",$,$," + situa(lpP, 0) + ",", R1 = x => Math.round(x * 10) / 10;
+        if (o.t === "rampa") {
+          const T = trazaRampa(o), G = T.piezas.filter(q => q.tipo === "tramo").length, el = ref("IFCRAMP" + cab("", o.nombre || "Rampa " + R1(T.pend * 100) + " %") + formaB(B.map(brep)) + "," + cad(o.id || null) + ",." + (o.v.length === 2 ? "STRAIGHT_RUN_RAMP" : "NOTDEFINED") + ".)"); contenido.push(el); cuenta.rampas++; conMaterial(o.material, el);
+          propiedades(ke, el, "arrova_Rampa", [["Pendiente (%)", R1(T.pend * 100)], ["Ancho", +o.ancho || FORMA.rampa.ancho], ["Altura", +o.h || 0], ["Tramos", G], ["Longitud", R1(T.total)]]); cantidades(ke, el, [["V", "NetVolume", B.reduce((s, q) => s + volumenQ(q), 0)]]);
+        } else if (o.t === "barandilla") {
+          const S = o.v.slice(1).map((q, k) => [o.v[k], q]).concat(o.cerrada && o.v.length > 2 ? [[o.v[o.v.length - 1], o.v[0]]] : []), el = ref("IFCRAILING" + cab("", o.nombre || "Barandilla " + (+o.alto || FORMA.barandilla.alto)) + formaB(B.map(brep)) + "," + cad(o.id || null) + ",." + (o.tipo === "pasamanos" ? "HANDRAIL" : "GUARDRAIL") + ".)"); contenido.push(el); cuenta.barandillas++; conMaterial(o.material, el);
+          propiedades(ke, el, "Pset_RailingCommon", [["Reference", (+o.alto || FORMA.barandilla.alto) + " mm"]]); cantidades(ke, el, [["L", "Length", S.reduce((s, [a, b]) => s + Math.hypot(dist(a, b), (b[2] || 0) - (a[2] || 0)), 0)]]);
+        } else {
+          const N = o.pend.filter(p => p !== null).length, F = faldones(o).caras, T = B.filter(q => !q.cierre), K = B.filter(q => q.cierre), el = ref("IFCROOF" + cab("", o.nombre || "Cubierta") + formaB(T.map(brep)) + "," + cad(o.id || null) + ",." + (N === 1 ? "SHED_ROOF" : N === 2 && o.v.length === 4 ? "GABLE_ROOF" : N === o.v.length && N === 4 ? "HIP_ROOF" : "FREEFORM") + ".)"); contenido.push(el); cuenta.cubiertas++; conMaterial(o.material, el);
+          cantidades(ke, el, [["A", "GrossArea", F.reduce((s, c) => s + areaP(c.pol) * Math.hypot(1, c.pend || 0), 0) / 1e6], ["V", "NetVolume", T.reduce((s, q) => s + volumenQ(q), 0)]]);
+          if (K.length) { const m = ref("IFCWALL" + cab("|cierre", "Muro hasta la cubierta") + formaB(K.map(brep)) + "," + cad(o.id ? o.id + "-c" : null) + ")"); contenido.push(m); cantidades(ke + "|cierre", m, [["L", "Width", +o.cierre], ["V", "NetVolume", K.reduce((s, q) => s + volumenQ(q), 0)]]); }
+        }
+      });
       // retícula de ejes (IfcGrid): cada dirección, una familia (U, V, W); hacen falta dos
       const fam = []; for (const o of lineasEje) { const g = angEje(o), f = fam.find(x => mismaDir(x.g, g)); if (f) f.l.push(o); else fam.push({g, l: [o]}); }
       if (fam.length > 1) {
@@ -212,8 +237,9 @@ const IFC = (() => {
       if (contenido.length) rel("IFCRELCONTAINEDINSPATIALSTRUCTURE", "(" + contenido.join(",") + ")," + planta, kc + "|cont");
       if (recintos.length) rel("IFCRELAGGREGATES", planta + ",(" + recintos.join(",") + ")", kc + "|esp");
     }
-    if (!plantas.length) return null;
-    rel("IFCRELAGGREGATES", edificio + ",(" + plantas.join(",") + ")", "agr-edificio");
+    if (!plantas.length && !terrenos.length) return null;
+    if (terrenos.length) L[iSite] = L[iSite].replace("," + lpSite + ",$,$,", "," + lpSite + "," + formaB(terrenos, "SurfaceModel") + ",$,");
+    if (plantas.length) rel("IFCRELAGGREGATES", edificio + ",(" + plantas.join(",") + ")", "agr-edificio");
     const matRef = new Map(), matDe = n => { if (!matRef.has(n)) matRef.set(n, ref("IFCMATERIAL(" + cad(n) + ")")); return matRef.get(n); };
     for (const [m, els] of materiales) rel("IFCRELASSOCIATESMATERIAL", "(" + els.join(",") + ")," + matDe(m), "mat|" + m);
     for (const [k, j] of juegos) {

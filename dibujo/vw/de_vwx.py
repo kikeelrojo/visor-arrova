@@ -167,6 +167,28 @@ class Lector:
                     hijos.append(x)
                 c = vs.NextObj(c)
             o = {"t": "grupo", "objetos": hijos}
+        elif t == 25:                                           # polígono 3D (curvas de nivel): entra plano y la cota queda en cz (o zs)
+            n = _f("GetVertNum", h, defecto=0) or 0
+            P = [q for q in (_f("GetPolyPt3D", h, i) for i in range(n)) if q and len(q) == 3]
+            if len(P) < 2:
+                return None
+            Z = [int(round(q[2] * k_len)) for q in P]
+            o = {"t": "polilinea", "v": [T((q[0], q[1])) for q in P], "cerrada": bool(_f("IsPolyClosed", h, defecto=False))}
+            if o["cerrada"] and len(P) > 3 and math.hypot(P[0][0] - P[-1][0], P[0][1] - P[-1][1]) < 1e-6:
+                o["v"].pop()
+                Z.pop()
+            if max(Z) - min(Z) < 1:
+                if Z[0]:
+                    o["cz"] = Z[0]
+            else:
+                o["zs"] = Z
+        elif t == 9:                                            # punto 3D
+            q = _f("GetLocus3D", h)
+            if not q or len(q) != 3:
+                return None
+            o = {"t": "locus", "p": T((q[0], q[1]))}
+            if int(round(q[2] * k_len)):
+                o["cz"] = int(round(q[2] * k_len))
         elif t == 17:
             q = _f("GetLocPt", h) or vs.HCenter(h)
             o = {"t": "locus", "p": T(q)}

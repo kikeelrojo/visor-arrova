@@ -17,8 +17,13 @@ const Ops = (() => {
     set_class: "Set the class {ids, class}.",
     move_to_layer: "Move objects to another design layer {ids, layer}.",
     set_study: "Mark objects as study only {ids, on}: drawn dashed and faint, left out of PDF, areas, checks and .vwx.",
-    add_wall: "Add a wall {layer, a, b, thickness?, align? (center|left|right), height? (empty = layer wall height), class?, fill?} → id.",
+    add_wall: "Add a wall {layer, a, b, through? ([x,y] between them: curved wall that passes there), thickness?, align? (center|left|right), height? (empty = layer wall height), class?, fill?} → id.",
     add_walls: "Add a chain of joined walls {layer, points: [[x,y],…], closed?, thickness?, align?, height?, class?, fill?} → ids.",
+    add_ramp: "Add a ramp {layer, points: [[x,y],…] (its axis, going up; a landing at each inner point), width? (1200), height? (mm it goes up) or slope? (%), slab? (200; 0 = solid), base? (0), class?} → id.",
+    add_railing: "Add a railing {layer, points: [[x,y,z?],…] or of: id of a stair or ramp (sides?: left|right|both, going up), closed?, height? (1100), type?: balusters|glass|handrail, class?} → ids.",
+    add_roof: "Add a pitched roof {layer, points: [[x,y],…] or inside: [x,y] (outline of the walls around that point), slope? (%, 30), type?: hip|gable|shed, or slopes?: [% of each side, null = gable end], overhang? (400), thickness? (300), bearing? (height of its underside at the wall face; default: layer wall height), fill? (mm: thickness of the wall that goes up to the roof at the gable ends), class?} → id.",
+    add_site_model: "Make a 3D terrain from contour lines and spot heights that have their elevation (field cz, absolute mm, as DWG imports keep it) {layer (where they are), ids?, to_layer? (default: same), zero? (absolute elevation, mm, that is the ±0.00 of the project; default the lowest contour), interval? (mm; default the one of the contours), index_every? (5), base? (1000), crop?: [[x,y],…], replace? (delete the source curves)} → id. In plan it stays flat.",
+    set_elevation: "Give contour lines their elevation {ids, elevation (absolute mm), interval? (each next id goes up by it)}.",
     add_opening: "Insert a door, window or opening in a wall {wall, type: door|window|opening, position (mm from wall start a to the centre) or point [x,y], width?, height?, sill?, hinge? (a|b), opens? (1 left of a→b, -1 right), leaves? (1|2; sliding 2–4), operation? (doors: swing|double_acting|barn (runs along the wall face)|pocket (stored inside the wall)|sliding (leaves crossing in the opening)|folding; in barn, pocket and folding, hinge is the side where the leaf is gathered and opens the wall face it runs on)} → id.",
     update_opening: "Change an opening {wall, id, set: {...}}.",
     delete_opening: "Delete an opening {wall, id}.",
@@ -66,7 +71,7 @@ const Ops = (() => {
   function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
   const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
   function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
-  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "escalera", "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", ...ANOTX];
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "escalera", ...FORMAS, "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", ...ANOTX];
   function compruebaObj(o) {
     if (!o || typeof o !== "object") fallo("object missing");
     if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
@@ -76,7 +81,8 @@ const Ops = (() => {
     if (o.t === "curva3" || o.t === "superficie") { const F = o.t === "curva3" ? [o.P] : o.P; if (!Array.isArray(F) || !F.length || F.some(f => !Array.isArray(f) || f.length < 2 || f.length !== F[0].length)) fallo(o.t + ".P needs control points [x, y, z]" + (o.t === "superficie" ? " in rows of the same length" : "")); for (const f of F) for (const q of f) { pt(q, o.t + ".P"); q[2] = q[2] || 0; num(q[2], "z"); } if (o.t === "superficie" && F.length < 2) fallo("superficie.P needs 2+ rows"); }
     if (o.t === "grupo") { if (!Array.isArray(o.objetos)) fallo("grupo.objetos must be a list"); o.objetos.forEach(compruebaObj); }
     if (o.t === "escalera") { const m = validaEsc(o); if (m) fallo("stair: " + m); }
-    if (o.t === "muro") { if (o.e !== undefined) num(o.e, "thickness"); for (const ab of o.aberturas || []) { num(ab.pos, "opening position"); num(ab.ancho, "opening width"); } }
+    if (FORMAS.includes(o.t)) { if (o.t !== "terreno") { if (!Array.isArray(o.v)) fallo(o.t + ".v missing"); o.v.forEach(v => pt(v, o.t + ".v")); } const m = validaForma(o); if (m) fallo(o.t + ": " + m); }
+    if (o.t === "muro") { if (o.arco !== undefined) num(o.arco, "arco"); if (o.e !== undefined) num(o.e, "thickness"); for (const ab of o.aberturas || []) { num(ab.pos, "opening position"); num(ab.ancho, "opening width"); } }
     const ids = x => { x.id = x.id || nid(); if (x.t === "grupo") x.objetos.forEach(ids); if (x.t === "muro") for (const ab of x.aberturas || []) ab.id = ab.id || nid(); };
     ids(o); return o;
   }
@@ -93,6 +99,7 @@ const Ops = (() => {
     if (op.height) w.alt = num(op.height, "height");
     if (op.fill !== undefined) w.relleno = op.fill; else if (typeof BIB !== "undefined" && BIB.tramas && BIB.tramas["arv-fab2"]) w.relleno = {trama: "arv-fab2"};
     if (dist(w.a, w.b) < 1) fallo("wall too short");
+    if (op.through) { const k = arcoPor(w.a, w.b, pt(op.through, "through")); if (k) { w.arco = Math.round(k * 1e6) / 1e6; if (arcoMuro(w).r < w.e) fallo("the curve is tighter than the thickness of the wall"); } }
     return w;
   }
   const TIPO_AB = {door: "puerta", window: "ventana", opening: "hueco", puerta: "puerta", ventana: "ventana", hueco: "hueco"};
@@ -112,7 +119,7 @@ const Ops = (() => {
     return ab;
   }
   function validaAbertura(w, ab) {
-    const L = ejeMuro(w).L;
+    const L = largoMuro(w); if (w.arco && ab.ancho > 1.2 * arcoMuro(w).r) fallo("the opening is too wide for this curve");
     if (ab.pos - ab.ancho / 2 < -0.5 || ab.pos + ab.ancho / 2 > L + 0.5) fallo("the opening does not fit in the wall (wall " + Math.round(L) + " mm, opening " + Math.round(ab.pos - ab.ancho / 2) + "–" + Math.round(ab.pos + ab.ancho / 2) + ")");
     for (const x of w.aberturas || []) if (x !== ab && x.id !== ab.id && Math.min(x.pos + x.ancho / 2, ab.pos + ab.ancho / 2) - Math.max(x.pos - x.ancho / 2, ab.pos - ab.ancho / 2) > 0.5) fallo("the opening overlaps another one in the same wall");
   }
@@ -210,10 +217,30 @@ const Ops = (() => {
         const c = capaDe(doc, op.layer), v = op.points ? op.points.map(p => pt(p, "points")) : contornoMuros(c.objetos, op.inside ? pt(op.inside, "inside") : null); if (!v || v.length < 3) fallo("no outline: give points, or a point inside the walls");
         const o = nuevoForjado(v, {h: num(op.thickness || EST.forjado.h, "thickness"), sup: op.top === undefined ? 0 : num(op.top, "top"), clase: op.class}); if (op.holes) o.huecos = op.holes.map(h => h.map(p => pt(p, "holes"))); o.id = nid(); c.objetos.push(o); return o.id;
       }
+      case "add_ramp": {
+        const c = capaDe(doc, op.layer), o = {id: nid(), t: "rampa", clase: op.class || "l-0.05", v: (op.points || fallo("points missing")).map(p => pt(p, "points")), ancho: num(op.width || FORMA.rampa.ancho, "width"), h: op.height !== undefined ? num(op.height, "height") : 0, losa: op.slab === undefined ? FORMA.rampa.losa : num(op.slab, "slab")}; if (op.base) o.z0 = num(op.base, "base");
+        const m = validaForma(o); if (m) fallo(m); if (op.height === undefined) o.h = r3(trazaRampa(o).total * num(op.slope || 8, "slope") / 100); c.objetos.push(o); return o.id;
+      }
+      case "add_railing": {
+        const b = {t: "barandilla", clase: op.class || "l-0.05", alto: num(op.height || FORMA.barandilla.alto, "height"), tipo: {balusters: "barrotes", glass: "vidrio", handrail: "pasamanos"}[op.type || "balusters"] || fallo("type must be balusters, glass or handrail")};
+        if (op.of === undefined) { const c = capaDe(doc, op.layer), o = Object.assign({id: nid()}, b, {v: (op.points || fallo("points missing")).map(p => { pt(p, "points"); return p[2] ? [p[0], p[1], num(p[2], "z")] : [p[0], p[1]]; })}); if (op.closed) o.cerrada = true; if (o.v.length < 2) fallo("the railing needs two points"); c.objetos.push(o); return [o.id]; }
+        const x = busca(doc, op.of); if (!x || !["escalera", "rampa"].includes(x.o.t) || !x.capa) fallo(op.of + " is not a stair or a ramp"); return barandillasDe(x.o, op.sides || "both").map(v => { const o = Object.assign({id: nid()}, b, {v, de: x.o.id}); if (x.o.z0) o.z0 = x.o.z0; x.capa.objetos.push(o); return o.id; });
+      }
+      case "add_roof": {
+        const c = capaDe(doc, op.layer), v = op.points ? op.points.map(p => pt(p, "points")) : contornoCubierta(c.objetos, op.inside ? pt(op.inside, "inside") : null); if (!v || v.length < 3) fallo("no outline: give points, or a point inside the walls");
+        const o = {id: nid(), t: "cubierta", clase: op.class || "l-0.05", v: v.map(p => [p[0], p[1]]), pend: op.slopes || pendientesDe(v, op.type || "hip", num(op.slope === undefined ? FORMA.cubierta.pend : op.slope, "slope")), alero: num(op.overhang === undefined ? FORMA.cubierta.alero : op.overhang, "overhang"), esp: num(op.thickness || FORMA.cubierta.esp, "thickness"), z0: op.bearing === undefined ? +c.altMuro || MURO.alt : num(op.bearing, "bearing")}; if (op.fill) o.cierre = num(op.fill, "fill");
+        const m = validaForma(o); if (m) fallo(m); c.objetos.push(o); return o.id;
+      }
+      case "add_site_model": {
+        const c = capaDe(doc, op.layer), objs = op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq), T = terrenoDe(objs, {}); if (!T.z) fallo("nothing there has an elevation (cz): give it with set_elevation");
+        const o = {id: nid(), t: "terreno", clase: op.class || "l-0.05", curvas: T.curvas, puntos: T.puntos, cero: op.zero === undefined ? T.z[0] : num(op.zero, "zero"), maestra: op.index_every || FORMA.terreno.maestra, base: op.base === undefined ? FORMA.terreno.base : num(op.base, "base")}; if (op.interval) o.eq = num(op.interval, "interval"); if (op.crop) o.borde = op.crop.map(p => pt(p, "crop"));
+        const m = validaForma(o); if (m) fallo(m); if (op.replace) { const s = new Set(objs.filter(tieneCota)); c.objetos = c.objetos.filter(x => !s.has(x)); } (op.to_layer !== undefined ? capaDe(doc, op.to_layer) : c).objetos.unshift(o); return o.id;
+      }
+      case "set_elevation": { const z = num(op.elevation, "elevation"), d = op.interval ? num(op.interval, "interval") : 0; (op.ids || fallo("ids missing")).forEach((i, k) => { const o = editable(doc, i).o; o.cz = z + d * k; delete o.zs; }); return op.ids; }
       case "delete_opening": { const x = editable(doc, op.wall); const i = (x.o.aberturas || []).findIndex(a => a.id === op.id); if (i < 0) fallo("opening not found"); x.o.aberturas.splice(i, 1); return null; }
       case "redraw": {
         const c = capaDe(doc, op.layer); escalaPintado = c.escala || 50;
-        const objs = (op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio)).filter(o => !NOTAS.includes(o.t) && !o.bim);
+        const objs = (op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio)).filter(o => !NOTAS.includes(o.t) && !FORMAS.includes(o.t) && !(o.t === "muro" && o.arco) && !o.bim);
         const r = RED.redibujar(objs, {escala: c.escala || 50, muros: {yes: "si", no: "no"}[op.walls] || "auto"});
         if (!r.nuevos.length) fallo("nothing to redraw (no lines or polylines)");
         for (const o of r.nuevos) { o.id = o.id || nid(); for (const ab of o.aberturas || []) ab.id = ab.id || nid(); }
@@ -289,6 +316,7 @@ const Ops = (() => {
         L.push("\nDesign layer «" + c.n + "» (id " + c.id + ") 1:" + c.escala + (c.cota ? " · elevation " + c.cota : "") + " · wall height " + (c.altMuro || MURO.alt) + " · " + (Object.entries(n).map(([t, k]) => k + " " + t).join(", ") || "empty") + (bloq ? " · " + bloq + " locked" : "") + (est ? " · " + est + " study" : "") + (cj && isFinite(cj[0]) ? " · extent [" + cj.map(Math.round).join(", ") + "]" : ""));
         for (const w of c.objetos.filter(o => o.t === "muro")) L.push("  wall " + w.id + " " + w.a.map(Math.round) + " → " + w.b.map(Math.round) + " e " + w.e + " " + (w.alin || "centro") + (w.alt ? " h " + w.alt : "") + (w.bloq ? " LOCKED" : "") + ((w.aberturas || []).length ? " · " + w.aberturas.map(a => a.tipo + " " + a.id + " @" + Math.round(a.pos) + " w" + a.ancho + (a.tipo === "puerta" ? " hinge " + a.bisagra + " opens " + a.abre + (a.mov ? " " + Object.keys(MOV).find(k => MOV[k] === a.mov) + " " + hojasDe(a) + " leaves" : a.hojas === 2 ? " double" : "") : a.tipo === "ventana" ? " sill " + a.antepecho + " h " + a.alto : "")).join("; ") : ""));
         for (const o of c.objetos.filter(o => o.t === "escalera")) { const g = Object.entries(GIRO); L.push("  stair " + o.id + " from " + o.p.map(Math.round) + " towards " + (o.ang || 0) + "° · width " + o.ancho + " · " + contrasEsc(o) + " risers of " + r3(Math.round(contraEsc(o) * 10) / 10) + " × " + o.huella + " · height " + o.h + " · flights [" + o.tramos.join(", ") + "]" + (o.giros.length ? " turns [" + o.giros.map(x => g.find(q => q[1] === x)[0]).join(", ") + "]" : "") + " · " + Object.entries(CASO).find(q => q[1] === (o.caso || "arranque"))[0] + (o.bloq ? " LOCKED" : "")); }
+        for (const o of c.objetos.filter(o => FORMAS.includes(o.t))) L.push("  " + NOMF[o.t].toLowerCase() + " " + o.id + " " + resumenForma(o) + (o.bloq ? " LOCKED" : ""));
         for (const o of c.objetos.filter(o => o.espacio)) L.push("  space «" + o.espacio + "» " + o.id + " " + (areaNeta(o) / 1e6).toFixed(2) + " m²" + (o.estudio ? " (study)" : ""));
       }
       for (const h of doc.hojas || []) {
@@ -306,11 +334,11 @@ const Ops = (() => {
   const AJ = {puertaMin: 700, pasoMin: 900, cotaPtMax: 6, grosores: [0.03, 0.05, 0.07, 0.10, 0.13, 0.18, 0.25, 0.35, 0.50, 0.70], apagadas: []};
   function comprobar(doc) {
     const antes = D; D = doc; const out = [], aj = Object.assign({}, AJ, doc.comprobar || {}), off = new Set(aj.apagadas || []);
-    const pon = (nivel, regla, txt, x) => { if (!off.has(regla)) out.push(Object.assign({nivel, regla, txt}, x)); };
+    const pon = (nivel, regla, txt, x) => { if (off.has(regla)) return; if (x && x.ids) x.ids = x.ids.map(i => typeof i === "string" ? i.replace(/~\d+$/, "") : i); out.push(Object.assign({nivel, regla, txt}, x)); };      // (los tramos de un muro curvo llevan su id y ~n)
     try {
       for (const c of doc.capas || []) {
         escalaPintado = c.escala || 50;
-        const objs = c.objetos.filter(o => !o.estudio), muros = objs.filter(o => o.t === "muro");
+        const objs = c.objetos.filter(o => !o.estudio), muros = rectos(objs.filter(o => o.t === "muro"));
         for (const d of c.dudas || []) pon("aviso", "redibujo", "Redraw: " + d.t, {capa: c.id, p: d.p});
         for (const o of objs) {
           if ((o.t === "cota" || o.t === "cadena" || (o.t === "texto" && !o.en_modelo))) pon("aviso", "anotacion-en-capa", (o.t === "texto" ? "Text" : "Dimension") + " on the design layer: it should be a viewport annotation", {capa: c.id, ids: [o.id]});
@@ -320,7 +348,7 @@ const Ops = (() => {
         }
         // duplicados
         const vistos = new Map();
-        for (const o of objs) { if (o.t === "grupo" || o.t === "imagen") continue; const k = JSON.stringify(o, (key, v) => key === "id" || key === "nombre" ? undefined : (typeof v === "number" ? Math.round(v * 10) / 10 : v)); if (vistos.has(k)) pon("aviso", "duplicado", "Duplicated object (same geometry twice)", {capa: c.id, ids: [vistos.get(k), o.id]}); else vistos.set(k, o.id); }
+        for (const o of objs) { if (o.t === "grupo" || o.t === "imagen" || o.t === "terreno") continue; const k = JSON.stringify(o, (key, v) => key === "id" || key === "nombre" ? undefined : (typeof v === "number" ? Math.round(v * 10) / 10 : v)); if (vistos.has(k)) pon("aviso", "duplicado", "Duplicated object (same geometry twice)", {capa: c.id, ids: [vistos.get(k), o.id]}); else vistos.set(k, o.id); }
         // muros
         for (const w of muros) {
           for (const ext of ["a", "b"]) {
@@ -389,6 +417,8 @@ const Ops = (() => {
           if (2 * r + o.huella < 540 || 2 * r + o.huella > 700) pon("aviso", "escalera-paso", "Stair: 2R + T = " + mm(2 * r + o.huella) + " mm (540–700)", x);
           if (r > 200.05 || o.huella < 220 || o.ancho < 800) pon("aviso", "escalera-paso", "Stair: riser " + mm(r) + ", tread " + mm(o.huella) + ", width " + mm(o.ancho) + " (200 at most, 220 and 800 at least)", x);
         }
+        // rampas: pendiente de cada tramo (orientativo: CTE DB-SUA 1)
+        for (const o of objs) if (o.t === "rampa") { const R = trazaRampa(o), x = {capa: c.id, ids: [o.id], p: o.v[0]}; if (!R || R.corta) { pon("error", "rampa", "Ramp: a flight is too short for its landings", x); continue; } const p = Math.abs(R.pend) * 100, L = Math.max(...R.piezas.filter(q => q.tipo === "tramo").map(q => q.L)); if (p > 12.05) pon("aviso", "rampa", "Ramp: slope " + p.toFixed(1) + " % (12 % at most)", x); else if (p > 4 && (p > maxRampa(L) + 0.05 || L > 9050)) pon("aviso", "rampa", "Ramp: " + p.toFixed(1) + " % in a flight of " + (L / 1000).toFixed(2) + " m (accessible route: " + maxRampa(L) + " %, 9 m at most)", x); }
         // espacios
         const esp = objs.filter(o => o.clase === "BIM-recintos");
         for (const o of esp) if (!o.espacio) pon("aviso", "espacio-sin-nombre", "Space without a name", {capa: c.id, ids: [o.id]});

@@ -25,12 +25,12 @@ const BIM = (() => {
   const murosEdit = () => listaEdit().filter(o => o.t === "muro");
   function muroEn(p) {
     let mejor = null, md = 10 / escPx();
-    for (const w of murosEdit()) { if (w.bloq) continue; const r = rectMuro(w), d = dentro(p, r) ? 0 : Math.min(...[0, 1, 2, 3].map(i => distSeg(p, r[i], r[(i + 1) % 4]))); if (d <= md) { md = d; mejor = w; } }
+    for (const w of murosEdit()) { if (w.bloq) continue; const r = rectMuro(w), d = w.arco ? distObj(p, w) : dentro(p, r) ? 0 : Math.min(...[0, 1, 2, 3].map(i => distSeg(p, r[i], r[(i + 1) % 4]))); if (d <= md) { md = d; mejor = w; } }
     return mejor;
   }
   function abDesde(w, p, alt) {
-    const t = tipoAb(), d = MURO[t], pr = proyEje(w, p), {n} = ejeMuro(w), lado = (p[0] - w.a[0]) * n[0] + (p[1] - w.a[1]) * n[1] >= 0 ? 1 : -1;
-    const an = opt["ancho_" + t] || d.ancho, L = ejeMuro(w).L, pos = Math.max(an / 2, Math.min(L - an / 2, pr.t));
+    const t = tipoAb(), d = MURO[t], pr = proyEje(w, p), {n} = ejeMuro(w), lado = pr.lado || ((p[0] - w.a[0]) * n[0] + (p[1] - w.a[1]) * n[1] >= 0 ? 1 : -1);
+    const an = opt["ancho_" + t] || d.ancho, L = largoMuro(w), pos = Math.max(an / 2, Math.min(L - an / 2, pr.t));
     const ab = {type: {puerta: "door", ventana: "window", hueco: "opening"}[t], position: r3(pos), width: an, height: opt["alto_" + t] || d.alto};
     if (t === "ventana") ab.sill = opt.antepecho !== undefined ? opt.antepecho : d.antepecho;
     if (t === "puerta") { ab.opens = lado; ab.hinge = alt ? "b" : "a"; ab.operation = opt.movPuerta || "swing"; ab.leaves = ab.operation === "sliding" ? Math.max(2, opt.hojasSl || 2) : opt.hojas === 2 ? 2 : 1; }
@@ -61,7 +61,7 @@ const BIM = (() => {
     h += fila("Start X · Y", [E("px", o.p[0]), E("py", o.p[1])]) + fila("Direction", [E("direction", o.ang || 0)]) + fila("Control Line", [S("align", opc(ALIN_E, o.alin || "centro"))]);
     if ((o.caso || "arranque") !== "llegada") h += fila("Cut Height · Slab", [E("cut", o.corte || ESC.corte), E("slab", o.losa || ESC.losa)]);
     if ((o.caso || "arranque") === "arranque") h += fila("Above Cut", [S("above_cut", opc(SOBRE_E, o.sobre || "contorno"))]);
-    return h + '<div class="botones">' + ((o.caso || "arranque") !== "llegada" ? '<button class="btn" data-escb="sube">Show on Floor Above</button>' : "") + '<button class="btn" data-escb="grupo">Convert to Group</button></div>';
+    return h + '<div class="botones">' + ((o.caso || "arranque") !== "llegada" ? '<button class="btn" data-escb="sube">Show on Floor Above</button><button class="btn" data-escb="baranda">Add Railings</button>' : "") + '<button class="btn" data-escb="grupo">Convert to Group</button></div>';
   }
   function ataEsc(p, o) {
     const pon = set => { if (!aplica([{op: "update_stair", id: o.id, set}], [o.id])) pintaInfo(); };
@@ -75,6 +75,7 @@ const BIM = (() => {
     p.querySelectorAll("[data-escg]").forEach(i => i.onchange = () => { const g = o.giros.map(x => GIROS_E.find(q => q[2] === x)[0]); g[+i.dataset.escg] = i.value; pon({turns: g}); });
     p.querySelectorAll("[data-escb]").forEach(b => b.onclick = () => {
       if (b.dataset.escb === "grupo") { simboloAGrupo(); return; }
+      if (b.dataset.escb === "baranda") { Cuerpos.barandillasA(o); return; }
       const c = capaSobre(D, capaAct()); if (!c) { toast("There is no layer above: give the layers their elevation (Navigation › Design Layers)", 4500); return; }
       if (aplica([{op: "stair_to_floor_above", id: o.id}], [o.id])) toast("Shown on «" + c.n + "» as Top Floor. If another stair starts there, set that one to Middle Floor instead", 5000);
     });
@@ -89,15 +90,16 @@ const BIM = (() => {
   }
 
   /* ---- herramientas */
+  const curvo = () => opt.modoMuro === "curvo";
   function temporal(p) {
     if (herr === "escalera") { ultE = pts.length ? trazaEsc(baseE(), pts, p, contrasE()) : null; if (!ultE) return null; ultE.o.id = "_tmp"; return [ultE.o]; }
-    if (herr === "muro") { if (!pts.length) return null; const u = pts[pts.length - 1]; if (dist(u, p) < 1) return null; const o = Object.assign({t: "muro", id: "_tmp", a: u, b: p, e: opMuro().thickness, alin: opt.alinMuro || "centro", clase: opMuro().class, aberturas: []}); const b = defClase(o.clase); if (!b.relleno && BIB.tramas && BIB.tramas["arv-fab2"]) o.relleno = {trama: "arv-fab2"}; return [o]; }
+    if (herr === "muro") { if (!pts.length) return null; const u = pts[pts.length - 1]; if (dist(u, p) < 1) return null; const o = Object.assign({t: "muro", id: "_tmp", a: u, b: p, e: opMuro().thickness, alin: opt.alinMuro || "centro", clase: opMuro().class, aberturas: []}); const b = defClase(o.clase); if (!b.relleno && BIB.tramas && BIB.tramas["arv-fab2"]) o.relleno = {trama: "arv-fab2"}; if (curvo()) { if (!hx.m) return [{t: "linea", clase: "l-0.05", a: u, b: p}]; o.arco = arcoPor(u, p, hx.m) || undefined; if (o.arco && arcoMuro(o).r < o.e) delete o.arco; } return [o]; }
     if (herr === "abertura") {
       const w = muroEn(p); if (!w) return null;
       const c = clon(w), ab = abDesde(w, p, altPulsado); c.id = "_tmp";
       const t = {door: "puerta", window: "ventana", opening: "hueco"}[ab.type];
       c.aberturas = [{id: "_tmpab", tipo: t, pos: ab.position, ancho: ab.width, alto: ab.height, antepecho: ab.sill, abre: ab.opens, bisagra: ab.hinge, hojas: ab.leaves, mov: MOVAPP[ab.operation]}];
-      return simbolosAbertura(c, c.aberturas[0]).concat([{t: "polilinea", cerrada: true, clase: "l-0.05", v: rectAbertura(c, c.aberturas[0])}]);
+      const ct = tramoDe(c, c.aberturas[0]), ca = abDe(c, c.aberturas[0]); return simbolosAbertura(ct, ca).concat([{t: "polilinea", cerrada: true, clase: "l-0.05", v: rectAbertura(ct, ca)}]);
     }
     return null;
   }
@@ -106,10 +108,11 @@ const BIM = (() => {
   addEventListener("keyup", ev => { if (ev.key === "Alt") { altPulsado = false; if (herr === "abertura") actualizaTmp(); } });
   function clic(p, ev) {
     if (vista.tipo !== "capa" || anot) { toast("Walls, doors and spaces go on a design layer"); return; }
+    if (herr === "muro" && curvo() && pts.length && !hx.m) { if (dist(pts[pts.length - 1], p) > 1) hx.m = [p[0], p[1]]; ayuda(); pedir(); return; }
     if (herr === "muro") {
       const cierra = pts.length >= 2 && dist(p, pts[0]) <= 3 / escPx(); const q = cierra ? pts[0] : [p[0], p[1]];
       if (pts.length && dist(pts[pts.length - 1], q) > 1) {
-        const r = aplica([Object.assign({op: "add_wall", layer: capaAct().id, a: pts[pts.length - 1], b: q}, opMuro())], []);
+        const r = aplica([Object.assign({op: "add_wall", layer: capaAct().id, a: pts[pts.length - 1], b: q}, hx.m ? {through: hx.m} : {}, opMuro())], []); hx.m = null;
         if (!r) return;
       }
       if (cierra) { pts = []; tmp = null; } else pts.push(q);
@@ -135,7 +138,7 @@ const BIM = (() => {
   }
   function modo(h) {
     if (h === "escalera") return 'Width <input id="bEAn" value="' + nfmt(opt.escAncho || ESC.ancho) + '"> Tread <input id="bEHu" value="' + nfmt(opt.escHuella || ESC.huella) + '"> Height <input id="bEAl" value="' + (opt.escAlto ? nfmt(opt.escAlto) : "") + '" placeholder="' + nfmt(vista.tipo === "capa" ? altoE() : 0) + '"> Risers <input id="bEN" value="' + (opt.escN || "") + '" placeholder="' + (vista.tipo === "capa" ? contrasE() : "") + '"> <select id="bEAli" title="Control line">' + opc(ALIN_E, opt.escAlin || "centro") + '</select> <select id="bECa" title="Representation">' + opc(CASOS_E, opt.escCaso || "arranque") + "</select>";
-    if (h === "muro") return 'Thickness <input id="bEsp" value="' + nfmt(opt.espesorMuro || MURO.e) + '"> <select id="bAlin" title="Control line">' + [["centro", "Center"], ["izq", "Left"], ["der", "Right"]].map(([k, t]) => '<option value="' + k + '"' + ((opt.alinMuro || "centro") === k ? " selected" : "") + '>' + t + '</option>').join("") + '</select> Height <input id="bAlt" value="' + (opt.altMuro ? nfmt(opt.altMuro) : "") + '" placeholder="layer">';
+    if (h === "muro") return modosM("modoMuro", "recto", [["recto", "Straight"], ["curvo", "Curved"]]) + ' Thickness <input id="bEsp" value="' + nfmt(opt.espesorMuro || MURO.e) + '"> <select id="bAlin" title="Control line">' + [["centro", "Center"], ["izq", "Left"], ["der", "Right"]].map(([k, t]) => '<option value="' + k + '"' + ((opt.alinMuro || "centro") === k ? " selected" : "") + '>' + t + '</option>').join("") + '</select> Height <input id="bAlt" value="' + (opt.altMuro ? nfmt(opt.altMuro) : "") + '" placeholder="layer">';
     if (h === "abertura") {
       const t = tipoAb(), d = MURO[t];
       return '<span class="mbs">' + [["puerta", "Door", '<path d="M5 20V4h3v16"/><path d="M8 4a12 12 0 0112 12" stroke-dasharray="2 2"/>'], ["ventana", "Window", '<rect x="3" y="9" width="18" height="6"/><path d="M3 12h18"/>'], ["hueco", "Opening", '<path d="M3 9h5v6H3M21 9h-5v6h5"/><path d="M8 9h8M8 15h8" stroke-dasharray="1.5 1.5"/>']].map(([k, tt, svg]) => '<button class="mb" data-ab="' + k + '" title="' + tt + '" aria-pressed="' + (t === k) + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("") + '</span>' +
@@ -151,6 +154,7 @@ const BIM = (() => {
       for (const [id, k, L] of [["bEAli", "escAlin", ALIN_E], ["bECa", "escCaso", CASOS_E]]) m.querySelector("#" + id).onchange = ev => { opt[k] = L.find(x => x[0] === ev.target.value)[2]; guardaOpt(); actualizaTmp(); };
       return;
     }
+    m.querySelectorAll("[data-hm]").forEach(b => b.onclick = () => { opt[b.dataset.hm] = b.dataset.v; hx = {}; guardaOpt(); pintaModo(); ayuda(); actualizaTmp(); });
     num_("bEsp", "espesorMuro"); num_("bAlt", "altMuro", true); num_("bAnt", "antepecho");
     const t = tipoAb(); num_("bAn", "ancho_" + t); num_("bAl", "alto_" + t);
     if (m.querySelector("#bAlin")) m.querySelector("#bAlin").onchange = ev => { opt.alinMuro = ev.target.value; guardaOpt(); };
@@ -159,6 +163,7 @@ const BIM = (() => {
     m.querySelectorAll("[data-ab]").forEach(b => b.onclick = () => { opt.tipoAb = b.dataset.ab; guardaOpt(); pintaModo(); ayuda(); });
   }
   function ayudaDe(h) {
+    if (h === "muro" && curvo() && pts.length) return hx.m ? "End of the curve · double tap or Enter to finish" : "A point the curve passes through";
     if (h === "muro") return pts.length ? "Next corner (or type length, angle) · click the start point to close · double tap or Enter to finish" : "Start of the wall (the control line: Center, Left or Right)";
     if (h === "escalera") return pts.length ? "Click where the flight ends for a landing, then move to the side it turns to (behind you: U turn) · past the end, the click finishes · Enter: finish as shown" : "Start of the stair (first riser)";
     if (h === "abertura") return "Click on a wall: " + {puerta: "door", ventana: "window", hueco: "opening"}[tipoAb()] + " centred there · " + (tipoAb() !== "puerta" ? "the side of the cursor is where it opens" : ["barn", "pocket", "sliding", "folding"].includes(opt.movPuerta) ? "the cursor marks the wall face · Alt: gathers on the other side" : "the side of the cursor is where it opens · Alt: hinge on the other jamb");
@@ -186,6 +191,7 @@ const BIM = (() => {
       fila("Control Line", ['<select data-k="malin">' + [["centro", "Center"], ["izq", "Left"], ["der", "Right"]].map(([k, t]) => '<option value="' + k + '"' + ((o.alin || "centro") === k ? " selected" : "") + '>' + t + '</option>').join("") + '</select>']) +
       fila("Start X · Y", [inp("ax", o.a[0]), inp("ay", o.a[1])]) + fila("End X · Y", [inp("bx", o.b[0]), inp("by", o.b[1])]) +
       fila("Length · Angle", [inp("len", dist(o.a, o.b)), inp("ang", (grad(Math.atan2(o.b[1] - o.a[1], o.b[0] - o.a[0])) + 360) % 360)]);
+    h += fila("Curve Radius", ['<input data-k="mradio" value="' + (o.arco ? nfmt(Math.round(arcoMuro(o).r * arcoMuro(o).s)) : "") + '" placeholder="straight" title="Empty: straight. Negative: to the other side" inputmode="decimal">'].concat(o.arco ? [ro(fmtL(largoMuro(o)))] : []));
     for (const ab of o.aberturas || []) {
       h += '<div class="abert" data-abid="' + ab.id + '"><div class="cab"><b>' + TAB[ab.tipo] + '</b> <button class="btn mini" data-abdel="' + ab.id + '" title="Delete">×</button></div>' +
         fila("Position · Width", [inpAb(ab, "position", ab.pos), inpAb(ab, "width", ab.ancho)]) +
@@ -210,7 +216,7 @@ const BIM = (() => {
     });
     p.querySelectorAll("[data-abk]").forEach(i => i.onchange = () => { const k = i.dataset.abk, v = ["hinge", "operation"].includes(k) ? i.value : pnum(i.value); if (typeof v === "number" && !isFinite(v)) { pintaInfo(); return; } if (!aplica([{op: "update_opening", wall: o.id, id: i.dataset.abid, set: {[k]: v}}], [o.id])) pintaInfo(); });
     p.querySelectorAll("[data-abdel]").forEach(b => b.onclick = () => aplica([{op: "delete_opening", wall: o.id, id: b.dataset.abdel}], [o.id]));
-    p.querySelectorAll("[data-abnew]").forEach(b => b.onclick = () => { const t = b.dataset.abnew, tt = {door: "puerta", window: "ventana", opening: "hueco"}[t], L = dist(o.a, o.b), an = Math.min(MURO[tt].ancho, L - 10); if (an < 200) { toast("The wall is too short"); return; } aplica([{op: "add_opening", wall: o.id, type: t, position: L / 2, width: an}], [o.id]); });
+    p.querySelectorAll("[data-abnew]").forEach(b => b.onclick = () => { const t = b.dataset.abnew, tt = {door: "puerta", window: "ventana", opening: "hueco"}[t], L = largoMuro(o), an = Math.min(MURO[tt].ancho, L - 10); if (an < 200) { toast("The wall is too short"); return; } aplica([{op: "add_opening", wall: o.id, type: t, position: L / 2, width: an}], [o.id]); });
   }
   // capas propias del muro (copia las del tipo si lo tenía): al tocar una capa, el muro pasa a «Custom»
   function propiasDe(o) { const c = capasMuro(o); return c ? c.map(x => ({m: x.m, e: x.e})) : [{m: "ytong", e: +o.e || MURO.e}]; }
@@ -239,13 +245,18 @@ const BIM = (() => {
     }
     if (k === "me") { if (n > 0) { marca(); o.e = n; return true; } return false; }
     if (k === "malt") { marca(); if (String(v).trim() === "" || !(n > 0)) delete o.alt; else o.alt = n; return true; }
+    if (k === "mradio") {
+      if (String(v).trim() === "") { marca(); delete o.arco; } else { const L = dist(o.a, o.b), r = Math.abs(n); if (!(r >= L / 2 - 0.5) || r < o.e) { toast("The radius has to be at least " + nfmt(Math.ceil(Math.max(L / 2, o.e))) + " mm"); return false; } marca(); let g = 2 * Math.asin(Math.min(1, L / 2 / r)); if (o.arco && Math.abs(o.arco) > 1) g = 2 * Math.PI - g; o.arco = Math.round(Math.tan(g / 4) * (n < 0 ? -1 : 1) * 1e6) / 1e6; }
+      const Lm = largoMuro(o); for (const ab of o.aberturas || []) ab.pos = r3(Math.max(ab.ancho / 2, Math.min(Lm - ab.ancho / 2, ab.pos))); return true;
+    }
     if (k === "malin") { marca(); o.alin = v; return true; }
     return null;
   }
   // tiradores: extremos y el centro de cada abertura (se desliza por el muro)
   function asas(o, A) {
     A.push({p: o.a, set: q => { o.a = q; }}, {p: o.b, set: q => { o.b = q; }});
-    for (const ab of o.aberturas || []) { const {u} = ejeMuro(o); A.push({p: [o.a[0] + u[0] * ab.pos, o.a[1] + u[1] * ab.pos], set: q => { const t = proyEje(o, q).t, L = dist(o.a, o.b); ab.pos = r3(Math.max(ab.ancho / 2, Math.min(L - ab.ancho / 2, t))); }}); }
+    if (o.arco) { const A0 = arcoMuro(o); A.push({p: enArco(A0, A0.L / 2), set: q => { const k = arcoPor(o.a, o.b, q); if (!k) { delete o.arco; return; } const v = o.arco; o.arco = Math.round(k * 1e6) / 1e6; if (arcoMuro(o).r < o.e) o.arco = v; }}); }      // el centro del arco: la flecha
+    for (const ab of o.aberturas || []) { const {u} = ejeMuro(o); A.push({p: o.arco ? enArco(arcoMuro(o), ab.pos) : [o.a[0] + u[0] * ab.pos, o.a[1] + u[1] * ab.pos], set: q => { const t = proyEje(o, q).t, L = largoMuro(o); ab.pos = r3(Math.max(ab.ancho / 2, Math.min(L - ab.ancho / 2, t))); }}); }
   }
 
   /* ---- AEC */

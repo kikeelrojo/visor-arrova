@@ -50,6 +50,7 @@ function nucleoMuro(w) {
 function familia(w) { const n = w.comp || "", N = nucleoMuro(w); return (N ? capasMuro(w)[N.i].m : "") + (/Tabique/i.test(n) ? "|t" : /Interior de carga|Exterior a patio|Exterior en baño|A patio en aseo/i.test(n) ? "|c" : "|m"); }
 // muro al que llega en T el extremo p de w (o null)
 function enT(w, p, v, muros) {
+  if (v._de) { if (v._de === w._de) return false; const g = proyEje(v._de, p), h = proyEje(v, p), e = +v.e || MURO.e, [a, b] = carasMuro(v), s = g.d * g.lado; return s < a + 2 && s > b - 2 && g.t > e / 2 && g.t < g.L - e / 2 && h.t > -e && h.t < h.L + e; }      // un tramo de un muro curvo: se mira en el muro entero
   const q = proyEje(v, p), ev = +v.e || MURO.e, [vL, vR] = carasMuro(v), {n: nv} = ejeMuro(v), sv = (p[0] - v.a[0]) * nv[0] + (p[1] - v.a[1]) * nv[1], t = (p[0] - v.a[0]) * nv[1] - (p[1] - v.a[1]) * nv[0];
   if (!(sv < vL + 2 && sv > vR - 2)) return false;
   // hojas de distinto material (Ytong contra hormigón): no hay inglete, llega en T aunque sea junto al extremo, si cabe entero

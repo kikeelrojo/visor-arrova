@@ -391,7 +391,7 @@ function exportaIfc() {
   if (!r) { toast("There are no walls or spaces: nothing to export to IFC"); return; }
   const nombre = (D.nombre || "dibujo").replace(/[^\p{L}\p{N} ._-]+/gu, "").trim() + ".ifc";
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([r.texto], {type: "application/x-step"})); a.download = nombre; a.click();
-  const c = r.cuenta; toast("IFC exported: " + c.plantas + " storeys · " + c.muros + " walls · " + c.puertas + " doors · " + c.ventanas + " windows · " + c.espacios + " spaces");
+  const c = r.cuenta; toast("IFC exported: " + c.plantas + " storeys · " + c.muros + " walls · " + c.puertas + " doors · " + c.ventanas + " windows · " + c.espacios + " spaces" + [["escaleras", "stairs"], ["pilares", "columns"], ["vigas", "beams"], ["forjados", "slabs"], ["rampas", "ramps"], ["barandillas", "railings"], ["cubiertas", "roofs"], ["terrenos", "site model"]].filter(([k]) => c[k]).map(([k, t]) => " · " + c[k] + " " + t).join(""));
 }
 /* ---- Export DWG: lo escribe dwg.js en el navegador (la biblioteca de AutoCAD se carga la primera vez) */
 async function exportaDwg() {
@@ -513,6 +513,7 @@ function asasDe(o) {
     case "llamada": A.push({p: o.p, set: q => o.p = q}, {p: o.q, set: q => o.q = q}); break;
     case "muro": BIM.asas(o, A); break;
     case "escalera": BIM.asasEsc(o, A); break;
+    case "rampa": case "barandilla": case "cubierta": case "terreno": Cuerpos.asas(o, A); break;
     default: if (NOTAS.includes(o.t)) Obra.asas(o, A);
   }
   return A;
@@ -544,7 +545,7 @@ function centroide(o) {
 }
 function puntosClave(o) {
   const out = [];
-  if (["texto", "tabla", "imagen", "locus", "simbolo", "cota", "cadena", "grupo", ...ANOTX].includes(o.t)) return out;
+  if (["texto", "tabla", "imagen", "locus", "simbolo", "cota", "cadena", "grupo", ...FORMAS, ...ANOTX].includes(o.t) || o.t === "muro" && o.arco) return out;
   for (const t of recorrido(o).T) {
     if (t.l) out.push({p: [(t.l[0][0] + t.l[1][0]) / 2, (t.l[0][1] + t.l[1][1]) / 2], tipo: "medio"});
     else if (t.a && Math.abs(t.a.ba) < 359.9) { const g = rad(t.a.a0 + t.a.ba / 2); out.push({p: [t.a.c[0] + t.a.r * Math.cos(g), t.a.c[1] + t.a.r * Math.sin(g)], tipo: "medio"}); }
@@ -569,6 +570,7 @@ function halo(o) {
   if (o.recorte) return;
   if (o.t === "grupo") { o.objetos.forEach(halo); return; }
   if (o.t === "escalera") { expandeEscalera(o, escalaAct()).forEach(halo); return; }
+  if (FORMAS.includes(o.t)) { expandeForma(o, escalaAct()).filter(x => x.t !== "texto").forEach(halo); return; }
   if (NOTAS.includes(o.t)) { expandeAnot(o, escalaAct()).filter(x => x.t !== "texto").forEach(halo); return; }
   const L = lienzoCanvas(ctx); ctx.save(); ctx.globalAlpha = HALO_A;
   if (["texto", "tabla", "simbolo", "imagen", "cota", "cadena", "locus", ...ANOTX].includes(o.t)) { const b = cajaObjVista(o); if (b) { ctx.strokeStyle = "rgb(" + HALO + ")"; ctx.lineWidth = HALO_W - 1; ctx.strokeRect(b[0] - 2, b[3] - 2, b[2] - b[0] + 4, b[1] - b[3] + 4); } }
@@ -634,6 +636,11 @@ const HERR = [
   ["pilar", "Column", '<path d="M8 4h8v16H8z"/><path d="M5 20h14M5 4h14"/>'],
   ["viga", "Structural Member", '<path d="M3 9h18v5H3z"/><path d="M6 14v6M18 14v6" stroke-dasharray="1.500 1.500"/>'],
   ["forjado", "Slab", '<path d="M3 13l9-5 9 5-9 5z"/><path d="M3 13v3l9 5 9-5v-3"/>'],
+  ["rampa", "Ramp", '<path d="M3 18h18L21 9z"/><path d="M8 13.500l5-2.500M10.500 10.700l2.500.300-1.300 2.300" stroke-width=".8"/>'],
+  ["barandilla", "Railing", '<path d="M3 7h18M3 18h18"/><path d="M4 7v11M8 7v11M12 7v11M16 7v11M20 7v11" stroke-width=".8"/>'],
+  ["cubierta", "Roof", '<path d="M2 15L12 6l10 9"/><path d="M5 12.500V20h14v-7.500"/>'],
+  ["terreno", "Create Site Model: 3D terrain from contour lines", '<path d="M3 17c3-6 5-9 9-9s6 4 9 9"/><path d="M6.500 17c2-4 3.500-5.500 5.500-5.500s3.500 2 5.500 5.500"/><path d="M2 20h20"/>'],
+  ["cotacurvas", "Contour Elevations: gives their elevation to the contour lines you cross", '<path d="M3 7c5-3 7 3 18-1M3 13c5-3 7 3 18-1M3 19c5-3 7 3 18-1"/><path d="M12 3v18" stroke-dasharray="1.500 1.500"/>'],
   ["nivel", "Elevation Benchmark", '<path d="M3 15h18"/><path d="M7 15l-3-5h6z"/><path d="M13 11h6"/>'],
   ["pendiente", "Slope", '<path d="M4 17L20 12"/><path d="M16.500 11.300L20 12l-2.600 2.500"/><path d="M9 7l-3 4M6.200 7.500h.1M9 10.500h.1"/>'],
   ["norte", "North Arrow", '<circle cx="12" cy="15" r="6"/><path d="M12 15V9M10 6V2l4 4V2"/>'],
@@ -660,6 +667,7 @@ function pintaBasic() {
 function ponHerr(h) {
   if (h === "viewport" && vista.tipo !== "hoja") { toast("Viewports go on a sheet layer: pick one in «View» or create one in Navigation › Sheet Layers"); return; }
   if (h === "extrusion") { extruirSeleccion(); return; }
+  if (h === "terreno") { Cuerpos.dlgTerreno(); return; }
   hx = {}; Ref.limpia(); if (h !== "recvp") recVP = null;
   herr = h; pts = []; tmp = null; cadena = null; arcoM = null; snapPt = null; trazo = null; datos.fijos = {}; datos.campos = []; datos.clave = ""; if ($("datos")) $("datos").hidden = true;
   document.querySelectorAll("[data-h]").forEach(b => { b.setAttribute("aria-pressed", b.dataset.h === h); if (b.dataset.h === h && b.scrollIntoView) b.scrollIntoView({block: "nearest", inline: "nearest"}); });
@@ -931,7 +939,7 @@ function objTemporal(p) {
 }
 /* ---- barra de datos flotante (como la «Floating Data Bar» de Vectorworks): medidas en directo junto al cursor o al lápiz;
    se escribe una medida (teclado o tocando el campo), Tab pasa al siguiente, Enter/✓ pone el punto, Esc/×/X cancela */
-const DIBUJO = ["medir", "moverpts", "eje", "pilar", "viga", "forjado", "pendiente", "ruptura", "detalle", "muro", "escalera", "linea", "polilinea", "poligono", "rect", "rectr", "ovalo", "circulo", "polreg", "arco", "cota", "cotaal", "cadena", "viewport", "espejo", "rotar"];
+const DIBUJO = ["medir", "moverpts", "rampa", "barandilla", "cubierta", "eje", "pilar", "viga", "forjado", "pendiente", "ruptura", "detalle", "muro", "escalera", "linea", "polilinea", "poligono", "rect", "rectr", "ovalo", "circulo", "polreg", "arco", "cota", "cotaal", "cadena", "viewport", "espejo", "rotar"];
 let datos = {campos: [], fijos: {}, pos: null, foco: false};
 function camposDatos() {
   if (!DIBUJO.includes(herr)) return [];
@@ -1487,7 +1495,7 @@ const MENUS = {
   modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⌘M"], ["Move by Points", () => ponHerr("moverpts")], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")], "-", ["Distribute Horizontally (equal gaps)", () => repartir(0)], ["Distribute Vertically (equal gaps)", () => repartir(1)], ["Distribute Centers Horizontally", () => repartir(0, true)], ["Distribute Centers Vertically", () => repartir(1, true)]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], ["New or Edit Hatch…", () => nuevaTrama((sel()[0] && (atrib(sel()[0]).relleno || {}).trama) || "")], "-", ["Fillet", () => ponHerr("empalme")], ["Chamfer", () => ponHerr("chaflan")], ["Split", () => ponHerr("partir")], ["Connect/Combine", () => ponHerr("conectar")], ["Reshape", () => ponHerr("reformar")], ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], ["Edit Symbol", () => { const o = sel().find(x => x.t === "simbolo"); if (o) editaSimbolo(o); else toast("Select a symbol"); }], "-", ["Divide…", dividir], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
   modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], ["Sweep…", barrer], ["Extrude Along Path…", () => Nurbs.dlgCamino()], ["Loft Surface…", () => Nurbs.dlgLoft()], ["NURBS", null, "", false, [["Convert to NURBS Curve…", () => Nurbs.aCurvas()], ["NURBS Surface…", () => Nurbs.dlgRejilla()], ["Create Surface from Curves", () => Nurbs.dlgBordes()], ["Reshape", () => en3D("puntos")], ["Rotate 3D…", () => Nurbs.girar3D()]]], ["Shell…", () => Nurbs.dlgShell()], "-", ["Push/Pull", () => en3D("push")], "-", ["Fillet Edge", () => en3D("redondeo")], ["Chamfer Edge", () => en3D("chaflan")], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Edit Solid", () => { const o = sel().find(x => x.t === "solido"); if (o) editaSolido(o); else toast("Select a solid"); }], ["Decompose Solid", descomponerSolido], "-", ["Move 3D…", mover3D, "⌥⌘M"], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
 };
-MENUS.aec = () => [["Wall", () => ponHerr("muro"), "9"], ["Door / Window / Opening", () => ponHerr("abertura"), "⌥⇧D"], ["Stair", () => ponHerr("escalera")], ["Space", () => ponHerr("espacio")], "-", ["Grid Line", () => ponHerr("eje")], ["Create Grid…", () => Obra.dlgReticula()], ["Column", () => ponHerr("pilar")], ["Structural Member", () => ponHerr("viga")], ["Slab", () => ponHerr("forjado")], "-", ["Redraw as Polylines (walls, objects)", BIM.redibuja], ["Create Walls from Drawing", BIM.murosDesdeDibujo], ["Create Spaces from Walls", BIM.espacios], "-", ["Mark as Study", () => BIM.estudio(true)], ["Unmark Study", () => BIM.estudio(false)], "-", ["Check Drawing…", BIM.abrePanel], ["Check Settings…", BIM.ajustes], "-", ["Export IFC", exportaIfc]];
+MENUS.aec = () => [["Wall", () => ponHerr("muro"), "9"], ["Door / Window / Opening", () => ponHerr("abertura"), "⌥⇧D"], ["Stair", () => ponHerr("escalera")], ["Space", () => ponHerr("espacio")], "-", ["Grid Line", () => ponHerr("eje")], ["Create Grid…", () => Obra.dlgReticula()], ["Column", () => ponHerr("pilar")], ["Structural Member", () => ponHerr("viga")], ["Slab", () => ponHerr("forjado")], ["Ramp", () => ponHerr("rampa")], ["Railing", () => ponHerr("barandilla")], ["Roof", () => ponHerr("cubierta")], ["Terrain", null, "", false, [["Create Site Model…", () => Cuerpos.dlgTerreno()], ["Contour Elevations", () => ponHerr("cotacurvas")], ["Crop Site Model to Selected Shape", () => Cuerpos.recorta()]]], "-", ["Redraw as Polylines (walls, objects)", BIM.redibuja], ["Create Walls from Drawing", BIM.murosDesdeDibujo], ["Create Spaces from Walls", BIM.espacios], "-", ["Mark as Study", () => BIM.estudio(true)], ["Unmark Study", () => BIM.estudio(false)], "-", ["Check Drawing…", BIM.abrePanel], ["Check Settings…", BIM.ajustes], "-", ["Export IFC", exportaIfc]];
 MENUS.herramientas = () => [["Dims/Notes", null, "", false, [["Elevation Benchmark", () => ponHerr("nivel")], ["Slope", () => ponHerr("pendiente")], ["North Arrow", () => ponHerr("norte")], ["Scale Bar", () => ponHerr("escalag")], ["Break Line", () => ponHerr("ruptura")], ["Detail Callout", () => ponHerr("detalle")]]], ["Reports", null, "", false, [["Area Schedule…", dlgCuadroSup], ["Export Area Schedule (CSV)", csvSuperficies]]], "-", ["Import Image/PDF as Underlay…", () => window.importaFondo && importaFondo()], ["Import DWG/DXF…", () => importaDwg()], ["Import PDF as Vectors…", BIM.importaPdfVector], ["Calibrate Underlay Scale", () => window.calibraFondo && calibraFondo(), "", !sel().some(o => o.t === "imagen")], "-", ["Resource Manager…", () => window.gestorRecursos && gestorRecursos()], ["Import from Vectorworks (.vwx)…", () => window.importaVwx && importaVwx()], "-", ["Version History…", () => window.historial && historial()]];
 let menuAbierto = null;
 function cierraMenus() { $("desplegable").hidden = true; document.querySelectorAll(".menu.abierto").forEach(m => m.classList.remove("abierto")); menuAbierto = null; const s = document.querySelector(".desplegable.sub"); if (s) s.remove(); }
@@ -1604,7 +1612,7 @@ $("bCierraPal").onclick = () => { $("cuerpo").classList.remove("conpal"); setTim
 function pintaAcciones() {
   const el = $("acciones"), dib = pts.length || cadena || colocar || calib, n = selec.size, clave = [dib ? 1 : 0, cadena || pts.length > 1 ? 1 : 0, n ? 1 : 0, pilaGrupo.length, anot ? 1 : 0, herr].join();
   if (el.dataset.k === clave) return; el.dataset.k = clave;
-  const l = []; if (cadena || (pts.length > 1 && ["polilinea", "poligono", "muro", "escalera", "recvp", "forjado"].includes(herr))) l.push(["Finish", termina]);
+  const l = []; if (cadena || (pts.length > 1 && ["polilinea", "poligono", "muro", "escalera", "recvp", "forjado", "rampa", "barandilla", "cubierta"].includes(herr))) l.push(["Finish", termina]);
   if (dib || (herr !== "sel" && herr !== "mano")) l.push([dib ? "Cancel" : "Done", () => cancelaAccion(!dib)]);
   else if (n) l.push(["Info", () => { verPaleta("info"); $("cuerpo").classList.add("conpal"); setTimeout(tam, 30); }], ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }], ["Delete", borrarSel], ["Deselect", () => { selec.clear(); pintaPaletas(); pedir(); }]);
   if (!dib && !n && (pilaGrupo.length || anot)) l.push(["Exit " + (pilaGrupo.length ? "Group" : "Viewport"), () => cancelaAccion()]);
@@ -1698,7 +1706,7 @@ function abrePopTramas(ancla, tr, actual) {
 const nfmt = x => (Math.round(x * 100) / 100).toString().replace(".", ",");
 const pnum = v => parseFloat(String(v).replace(",", "."));
 /* ---- Object Info: lo que se ve y se cambia del objeto sin redibujar (a la manera de la paleta de Vectorworks) */
-const TIPOS = {curva3: ["NURBS Curve", "NURBS Curves"], superficie: ["NURBS Surface", "NURBS Surfaces"], barrido: ["Sweep", "Sweeps"], muro: ["Wall", "Walls"], escalera: ["Stair", "Stairs"], locus: ["Locus", "Loci"], tabla: ["Area Schedule", "Area Schedules"], imagen: ["Image", "Images"], simbolo: ["Symbol", "Symbols"], linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], cotar: ["Radial Dimension", "Radial Dimensions"], cotang: ["Angular Dimension", "Angular Dimensions"], llamada: ["Callout", "Callouts"], grupo: ["Group", "Groups"], eje: ["Grid Line", "Grid Lines"], nivel: ["Elevation Benchmark", "Elevation Benchmarks"], pendiente: ["Slope", "Slopes"], norte: ["North Arrow", "North Arrows"], escalag: ["Scale Bar", "Scale Bars"], ruptura: ["Break Line", "Break Lines"], detalle: ["Detail Callout", "Detail Callouts"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
+const TIPOS = {curva3: ["NURBS Curve", "NURBS Curves"], superficie: ["NURBS Surface", "NURBS Surfaces"], barrido: ["Sweep", "Sweeps"], muro: ["Wall", "Walls"], escalera: ["Stair", "Stairs"], rampa: ["Ramp", "Ramps"], barandilla: ["Railing", "Railings"], cubierta: ["Roof", "Roofs"], terreno: ["Site Model", "Site Models"], locus: ["Locus", "Loci"], tabla: ["Area Schedule", "Area Schedules"], imagen: ["Image", "Images"], simbolo: ["Symbol", "Symbols"], linea: ["Line", "Lines"], polilinea: ["Polyline", "Polylines"], rect: ["Rectangle", "Rectangles"], circulo: ["Circle", "Circles"], ovalo: ["Oval", "Ovals"], arco: ["Arc", "Arcs"], texto: ["Text", "Texts"], cota: ["Dimension", "Dimensions"], cadena: ["Chain Dimension", "Chain Dimensions"], cotar: ["Radial Dimension", "Radial Dimensions"], cotang: ["Angular Dimension", "Angular Dimensions"], llamada: ["Callout", "Callouts"], grupo: ["Group", "Groups"], eje: ["Grid Line", "Grid Lines"], nivel: ["Elevation Benchmark", "Elevation Benchmarks"], pendiente: ["Slope", "Slopes"], norte: ["North Arrow", "North Arrows"], escalag: ["Scale Bar", "Scale Bars"], ruptura: ["Break Line", "Break Lines"], detalle: ["Detail Callout", "Detail Callouts"], extrusion: ["Extrude", "Extrudes"], solido: ["Solid", "Solids"]};
 function resumenTipos(lista) { const n = {}; for (const o of lista) n[o.t] = (n[o.t] || 0) + 1; return Object.entries(n).map(([t, k]) => k + " " + (TIPOS[t] ? TIPOS[t][k > 1 ? 1 : 0] : t)).join(", "); }
 // longitud y área (mm, mm²) de lo que dibuja el objeto
 const fmtL = mm => nfmt(mm), fmtA = mm2 => (mm2 / 1e6).toFixed(2).replace(".", ",") + " m²";
@@ -1718,7 +1726,7 @@ function muroParaUnir(o) {
   const P = poliAprox(o); if (!P || P.length < 3) return null;
   let mejor = null, Lm = 300;
   for (const w of muros) {
-    const cp = cuerpoMuro(w, muros); let L = 0;
+    const cp = contornoMuro(w, muros); let L = 0;
     for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (cp.some((q, j) => distSeg(m, q, cp[(j + 1) % cp.length]) < 2)) L += dist(a, b); }
     if (L >= Lm) { Lm = L; mejor = w; }
   }
@@ -1798,11 +1806,13 @@ function pintaInfo() {
     case "grupo": h += fila("Contains", [ro(resumenTipos(o.objetos))], true) + '<div class="botones"><button class="btn" id="bEdGr">Edit Group</button><button class="btn" id="bDesag">Ungroup</button></div>'; break;
     case "muro": h += BIM.info(o); break;
     case "escalera": h += BIM.infoEsc(o); break;
+    case "rampa": case "barandilla": case "cubierta": case "terreno": h += Cuerpos.info(o); break;
     case "eje": case "nivel": case "pendiente": case "norte": case "escalag": case "ruptura": case "detalle": h += Obra.info(o); break;
     case "curva3": case "superficie": h += Nurbs.info(o); break;
     case "solido": h += fila("Operation", [ro(({suma: "Add", resta: "Subtract", interseccion: "Intersect", redondeo: "Fillet", chaflan: "Chamfer"})[o.op] + ' · ' + (o.aristas ? o.aristas.length + ' edges' : componentes(o).length + ' pieces'))], true) + '<div class="botones"><button class="btn" id="bEdSol">Edit Solid</button><button class="btn" id="bDescSol">Decompose</button></div>' + (o.aristas ? fila(o.op === "redondeo" ? "Radius" : "Setback", [inp("cantor", o.r)]) : ""); break;
     case "barrido": h += fila("Bottom", [inp("z0", o.z0 || 0)]) + fila("Start · Arc", [inp("bini", o.ini || 0), inp("bang", o.ang || 360)]) + fila("Center", [inp("cx", o.c[0]), inp("cy", o.c[1])]); break;
   }
+  if (una && (o.cz !== undefined || o.zs)) h += Cuerpos.filaCota(o);
   if (una && (esCerrado(o) || o.t === "extrusion")) h += fila("Space Name", ['<input data-k="espacio" value="' + esc(o.espacio || "") + '" placeholder="room name → area schedule">']) + (o.huecos ? fila("Net Area", [ro(fmtA(areaNeta(o)))], true) : "");
   if (una && o.t === "simbolo") h += fila("Symbol", ['<select data-k="snombre">' + Object.keys(D.simbolos || {}).sort().map(n => '<option' + (n === o.nombre ? " selected" : "") + '>' + esc(n) + '</option>').join("") + '</select>']) + fila("Rotation · Scale", [inp("sgiro", o.giro || 0), inp("sesc", o.escala || 1)]) + '<div class="botones"><button class="btn" id="bSimGr">Convert to Group</button></div>';
   if (una && o.t === "imagen") h += fila("Opacity %", [inp("iop", Math.round((o.opacidad == null ? 0.5 : o.opacidad) * 100))]) + '<div class="botones"><button class="btn" id="bCalib">Calibrate Scale</button></div>';
@@ -1812,7 +1822,7 @@ function pintaInfo() {
   p.innerHTML = h;
   if (una && o.t === "muro") BIM.ataInfo(p, o);
   if (una && o.t === "escalera") BIM.ataEsc(p, o);
-  if (una) Obra.ata(p, o);
+  if (una) { Obra.ata(p, o); Cuerpos.ata(p, o); }
   p.querySelectorAll("[data-k]").forEach(i => i.onchange = () => cambiaInfo(i.dataset.k, i.type === "checkbox" ? i.checked : i.value, s, {W_, H_, c, R}));
   p.querySelectorAll("[data-ref]").forEach(i => i.onclick = () => { opt.ref = +i.dataset.ref; guardaOpt(); pintaInfo(); });
   p.querySelectorAll("[data-tcapa]").forEach(i => i.onchange = () => { marca(); const todas = D.capas.map(c => c.n), st = new Set(o.capas && o.capas.length ? o.capas : todas); i.checked ? st.add(i.dataset.tcapa) : st.delete(i.dataset.tcapa); o.capas = todas.filter(n => st.has(n)); if (o.capas.length === todas.length) delete o.capas; cambiado(); });
@@ -1839,7 +1849,7 @@ function cambiaInfo(k, v, s, g) {
   const o = s[0], n = pnum(v);
   if (k === "capa") { if (!confirm("Move to layer «" + D.capas.find(c => c.id === v).n + "»?")) { pintaInfo(); return; } marca(); const dest = D.capas.find(c => c.id === v); for (const x of sel()) { const l = listaEdit(); l.splice(l.indexOf(x), 1); dest.objetos.push(x); } vista.capa = dest.id; selec.clear(); cambiado(); return; }
   if (k === "estudio") { BIM.estudio(v); return; }
-  if (o.t === "muro" && /^m(e|alt|alin|comp|det|cm\d+|ce\d+)$/.test(k)) { const r = BIM.cambiaInfo(o, k, v); if (r) { cambiado(); pintaInfo(); } else pintaInfo(); return; }
+  if (o.t === "muro" && /^m(e|alt|alin|radio|comp|det|cm\d+|ce\d+)$/.test(k)) { const r = BIM.cambiaInfo(o, k, v); if (r) { cambiado(); pintaInfo(); } else pintaInfo(); return; }
   if (["pmat", "pacm", "pace", "pdet"].includes(k)) {
     if (k === "pace" && !(pnum(v) >= 0)) { pintaInfo(); return; }
     marca();

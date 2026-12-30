@@ -21,7 +21,7 @@ function ejeMuro(w) { const L = dist(w.a, w.b) || 1e-9, u = [(w.b[0] - w.a[0]) /
 function carasMuro(w) { const e = +w.e || MURO.e; return w.alin === "izq" ? [e, 0] : w.alin === "der" ? [0, -e] : [e / 2, -e / 2]; }
 const masN = (p, n, o) => [p[0] + n[0] * o, p[1] + n[1] * o];
 function cruceRectas(p, u, q, v) { const den = u[0] * v[1] - u[1] * v[0]; if (Math.abs(den) < 1e-9) return null; const t = ((q[0] - p[0]) * v[1] - (q[1] - p[1]) * v[0]) / den; return [p[0] + u[0] * t, p[1] + u[1] * t]; }
-function proyEje(w, p) { const {u, L} = ejeMuro(w); const t = (p[0] - w.a[0]) * u[0] + (p[1] - w.a[1]) * u[1]; return {t, L, d: Math.abs((p[0] - w.a[0]) * u[1] - (p[1] - w.a[1]) * u[0])}; }
+function proyEje(w, p) { if (w.arco) { const A = arcoMuro(w); let g = (Math.atan2(p[1] - A.c[1], p[0] - A.c[0]) - A.a0) * A.s; const T = Math.abs(A.t); g = ((g % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); if (g > T + (2 * Math.PI - T) / 2) g -= 2 * Math.PI; return {t: g * A.r, L: A.L, d: Math.abs(dist(p, A.c) - A.r), lado: (dist(p, A.c) - A.r) * A.s <= 0 ? 1 : -1}; } const {u, L} = ejeMuro(w); const t = (p[0] - w.a[0]) * u[0] + (p[1] - w.a[1]) * u[1]; return {t, L, d: Math.abs((p[0] - w.a[0]) * u[1] - (p[1] - w.a[1]) * u[0])}; }
 // rectángulo del cuerpo sin uniones (selección, caja, imán)
 function rectMuro(w, t0, t1) {
   const {u, n, L} = ejeMuro(w), [oL, oR] = carasMuro(w); if (t0 === undefined) { t0 = 0; t1 = L; }
@@ -35,7 +35,10 @@ function finCaras(w, extremo, lista) {
   const [oL, oR] = carasMuro(w), FL = masN(P, n, oL), FR = masN(P, n, oR);
   const otros = lista.filter(x => x !== w && x.t === "muro" && dist(x.a, x.b) > 1e-6);
   // en L: otro muro que acaba en el mismo punto
-  const enL = otros.filter(x => dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO);
+  let enL = otros.filter(x => dist(x.a, P) < TOL_MURO || dist(x.b, P) < TOL_MURO);
+  // muros curvos: un tramo sigue en el siguiente de su muro, y lo que llega a mitad de curva llega en T
+  if (w._de) { const h = enL.filter(x => x._de === w._de); if (h.length) enL = h; }
+  if (enL.length === 2 && enL[0]._de && enL[0]._de === enL[1]._de) enL = [];
   if (enL.length === 1) {
     const x = enL[0], Q = dist(x.a, P) < TOL_MURO ? "a" : "b", {u: ux0, n: nx} = ejeMuro(x), ux = Q === "a" ? ux0 : [-ux0[0], -ux0[1]];
     const par = Math.abs(u[0] * ux[1] - u[1] * ux[0]) < 1e-3;
@@ -157,7 +160,7 @@ function simbolosAbertura(w, ab) {
 /* ---- geometría de una lista de muros: cuerpos unidos por clase y relleno, menos los huecos */
 const CACHE_MUROS = new Map();
 function geoMuros(lista, conEstudio) {
-  const muros = lista.filter(o => o.t === "muro" && !o._oculto && (conEstudio || !o.estudio) && dist(o.a, o.b) > 1e-6);
+  lista = rectos(lista); const muros = lista.filter(o => o.t === "muro" && !o._oculto && (conEstudio || !o.estudio) && dist(o.a, o.b) > 1e-6);
   if (!muros.length) return {grupos: [], simbolos: []};
   // polígonos «junto» a un muro (lo que queda de un macizo pegado al muro al redibujar: la parte irregular de una medianera, el
   // machón de una esquina): se dibujan con su muro, sin línea entre los dos
@@ -172,7 +175,7 @@ function geoMuros(lista, conEstudio) {
     const g = grupos.get(k); g.muros.push(w);
     const cp = cuerpoMuro(w, muros), c0 = [cp.concat([cp[0]])]; let c1 = [c0];
     // el que llega en T a un muro de otra clase se para en su cara: si no, se le vería cruzar por encima
-    if (varios && typeof enT === "function") for (const v of muros) if (v !== w && claves.get(v) !== k && (enT(w, w.a, v, muros) || enT(w, w.b, v, muros))) { const cv = cuerpoMuro(v, muros); try { c1 = window.PC.difference(c1, [cv.concat([cv[0]])]).filter(p => { const c = cajaPts(p[0]); return Math.min(c[2] - c[0], c[3] - c[1]) > 1; }); } catch (e) { } }
+    if (varios && typeof enT === "function") for (const v of muros) if (v !== w && claves.get(v) !== k && (enT(w, w.a, v, muros) || enT(w, w.b, v, muros))) { const cv = cuerpoMuro(v, muros); try { c1 = window.PC.difference(c1, [cv.concat([cv[0]])]).filter(p => { const c = cajaPts(p[0]); return Math.min(c[2] - c[0], c[3] - c[1]) > (v._de ? 15 : 1); }); } catch (e) { } }
     g.cuerpos.push(...c1); g.crudos.push(c0);
     for (const r of w.recrecido || []) if (r.length > 2) g.cuerpos.push([r.concat([r[0]])]), g.crudos.push([r.concat([r[0]])]);     // parte de espesor variable del mismo muro
     for (const r of juntos.get(w.id) || []) g.cuerpos.push([r.concat([r[0]])]), g.crudos.push([r.concat([r[0]])]);
@@ -192,6 +195,7 @@ function geoMuros(lista, conEstudio) {
 }
 // polígonos de las estancias cerradas por los muros (sin contar los huecos): los agujeros de la unión de los cuerpos
 function recintosMuros(lista) {
+  lista = rectos(lista);
   const muros = lista.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6); if (!muros.length) return [];
   let u; try { u = window.PC.union(...muros.map(w => [cuerpoMuro(w, muros).concat([cuerpoMuro(w, muros)[0]])]), ...muros.flatMap(w => (w.recrecido || []).concat(w.camaras || []).filter(r => r.length > 2).map(r => [r.concat([r[0]])]))); } catch (e) { return []; }
   const out = []; for (const pol of u) for (const r of pol.slice(1)) out.push(r.slice(0, -1).map(q => [r3(q[0]), r3(q[1])]));
@@ -200,6 +204,7 @@ function recintosMuros(lista) {
 
 /* ---- 3D: los muros como extrusiones (la masa unida con sus huecos, más los antepechos y dinteles de las aberturas) */
 function extrusionesMuros(lista, capa) {
+  lista = rectos(lista);
   const muros = lista.filter(o => o.t === "muro" && !o.estudio && dist(o.a, o.b) > 1e-6); if (!muros.length) return [];
   const zc = +(capa && capa.cota) || 0, altC = +(capa && capa.altMuro) || MURO.alt, grupos = new Map(), out = [];
   for (const w of muros) { const k = (+w.alt || altC) + "|" + (+w.z0 || 0); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(w); }
@@ -298,6 +303,7 @@ function trazosContorno(g, grupos) {
   return out;
 }
 function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
+  if (lista.some(o => o.t === "muro" && o.arco)) { lista = rectos(lista); const op0 = opDe; opDe = op0 && (w => op0(w._de || w)); }
   const G = geoMuros(lista, conEstudio); if (!G.grupos.length) return;
   escalaPintado = e;
   const conCapas = typeof pintaCapasMuros === "function";       // materiales.js: capas de los muros en detalle (1:50)
@@ -336,7 +342,7 @@ function pintaMuros(L, lista, T, k, e, opDe, conEstudio) {
   }
   // el apoyo de un tabique en el muro al que llega, cuando alguno de los dos no tiene composición (con ella lo dibujan sus capas)
   if (conCapas) { const todos = G.grupos.flatMap(x => x.muros); for (const w of todos) if (detalleDe(w, e) !== "sencillo") for (const p of [w.a, w.b]) {
-    const v = todos.find(x => x !== w && enT(w, p, x, todos)); if (!v) continue;
+    let v = todos.find(x => x !== w && enT(w, p, x, todos)); if (!v) continue; if (v._de) { const f = x => { const q = proyEje(x, p); return Math.max(0, -q.t, q.t - q.L); }; for (const x of todos) if (x._de === v._de && f(x) < f(v)) v = x; }
     const op = (opDe && opDe(w)) || {}, {u, n} = ejeMuro(w), E = ejeMuro(v), s = (u[0] * E.n[0] + u[1] * E.n[1]) * (p === w.a ? 1 : -1); if (op.oculto || Math.abs(s) < 0.2) continue;
     const [vL, vR] = carasMuro(v), [oL, oR] = carasMuro(w), N = usaCapas(v, e) && nucleoMuro(v);
     if (N && usaCapas(w, e) && Math.abs(s > 0 ? N.o1 - vL : N.o2 - vR) > 0.5 || usaCapas(w, e) && usaCapas(v, e) && familia(w) === familia(v)) continue;      // (o cuando ese muro no lleva acabado por ahí: uno de hormigón)
@@ -725,8 +731,307 @@ function medidasEst(o) {
 }
 // contorno exterior de los muros que rodean p (sin contar puertas ni ventanas): el borde del forjado
 function contornoMuros(lista, p) {
-  const M = lista.filter(o => o.t === "muro" && !o.estudio && dist(o.a, o.b) > 1e-6); if (!M.length) return null; let P;
+  const M = rectos(lista).filter(o => o.t === "muro" && !o.estudio && dist(o.a, o.b) > 1e-6); if (!M.length) return null; let P;
   try { P = window.PC.union(...M.map(w => { const c = typeof cuerpoCompleto === "function" ? cuerpoCompleto(w, M) : cuerpoMuro(w, M); return [c.map(q => [q[0], q[1]]).concat([[c[0][0], c[0][1]]])]; })); } catch (e) { return null; }
   const R = P.map(x => x[0].slice(0, -1)).filter(r => !p || dentro(p, r)).sort((a, b) => Math.abs(areaObj({t: "polilinea", cerrada: true, v: b})) - Math.abs(areaObj({t: "polilinea", cerrada: true, v: a})))[0]; if (!R) return null;
   return R.filter((q, i) => distSeg(q, R[(i + R.length - 1) % R.length], R[(i + 1) % R.length]) > 0.5);
+}
+
+/* ======================================================================== cuerpos: rampas, barandillas, cubiertas y terreno
+   Cada uno se dibuja en planta con expandeForma(o, e) y tiene su cuerpo en cuerposForma(o): poliedros {V: [[x, y, z]], C: [[índices]]} con las caras
+   hacia fuera, que valen igual para el 3D, las secciones, el IFC y Vectorworks. Las alturas, desde la cota de la capa.
+   rampa      {v: [[x, y]…] (eje; en los puntos intermedios, descansos), ancho, h (sube), losa, descanso, z0}
+   barandilla {v: [[x, y, z?]…], cerrada, alto, tipo: "barrotes" | "vidrio" | "pasamanos", z0, escalera? (de la que ha salido)}
+   cubierta   {v (contorno de los muros), pend: [% de cada lado; null, hastial], alero, esp, z0 (altura a la que apoya en la cara del muro), flechas,
+             cierre (espesor del muro que sube hasta la cubierta: hastiales; 0, nada)}
+   terreno    {curvas: [[z, cerrada, [x, y, x, y…]]], puntos: [[x, y, z]], borde: [[x, y]…]?, cero (cota que es el ±0,00), eq?, maestra, rotulos, base} */
+const FORMAS = ["rampa", "barandilla", "cubierta", "terreno"];
+const FORMA = {rampa: {ancho: 1200, losa: 200, descanso: 1500}, barandilla: {alto: 1100, sep: 100}, cubierta: {pend: 30, alero: 400, esp: 300}, terreno: {base: 1000, maestra: 5}};
+const NOMF = {rampa: "Ramp", barandilla: "Railing", cubierta: "Roof", terreno: "Site Model"};
+const areaV = v => { let a = 0; for (let i = 0; i < v.length; i++) { const p = v[i], q = v[(i + 1) % v.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+const antih = v => areaV(v) < 0 ? v.slice().reverse() : v.slice();
+const uni2 = (a, b) => { const L = dist(a, b) || 1e-9; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; };
+// prisma de caras laterales verticales: arriba y abajo, los mismos puntos en planta (en sentido antihorario) a distinta altura
+function prismaV(pol, zAbajo, zArriba) {
+  const n = pol.length, V = pol.map((p, i) => [p[0], p[1], zAbajo(p, i)]).concat(pol.map((p, i) => [p[0], p[1], zArriba(p, i)])), C = [pol.map((_, i) => n - 1 - i), pol.map((_, i) => n + i)];
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n; C.push([i, j, n + j, n + i]); } return {V: V.map(q => q.map(r3)), C};
+}
+// barra de p a q (con su inclinación): ancho en horizontal y canto en vertical, centrada
+function barraP(p, q, w, c) { const u = uni2(p, q), n = [-u[1] * w / 2, u[0] * w / 2], pol = [[p[0] - n[0], p[1] - n[1]], [q[0] - n[0], q[1] - n[1]], [q[0] + n[0], q[1] + n[1]], [p[0] + n[0], p[1] + n[1]]], z = [p[2], q[2], q[2], p[2]]; return prismaV(pol, (_, i) => z[i] - c / 2, (_, i) => z[i] + c / 2); }
+
+/* ---- rampa */
+function trazaRampa(o) {
+  const v = o.v.filter((p, i) => !i || dist(p, o.v[i - 1]) > 1), w = (o.ancho || FORMA.rampa.ancho) / 2, n = v.length, seg = [], N = []; if (n < 2) return null;
+  for (let i = 0; i < n - 1; i++) { const u = uni2(v[i], v[i + 1]); seg.push({u, n: [-u[1], u[0]], L: dist(v[i], v[i + 1])}); }
+  // lo que ocupa el descanso a cada lado de un vértice: en un quiebro, lo que pide el giro; en línea, media meseta
+  for (let i = 1; i < n - 1; i++) { const a = seg[i - 1].u, b = seg[i].u, cr = a[0] * b[1] - a[1] * b[0], g = Math.abs(Math.atan2(cr, a[0] * b[0] + a[1] * b[1])); N[i] = g < 0.02 ? (o.descanso || FORMA.rampa.descanso) / 2 : Math.max(w * Math.tan(Math.min(g, 2.6) / 2), w); }
+  const P = (i, t, y) => [v[i][0] + seg[i].u[0] * t + seg[i].n[0] * y, v[i][1] + seg[i].u[1] * t + seg[i].n[1] * y], tramos = []; let total = 0;
+  for (let i = 0; i < n - 1; i++) { const t0 = N[i] || 0, t1 = seg[i].L - (N[i + 1] || 0), entre = i && i < n - 2; if (t1 - t0 < (entre ? -1 : 1)) return {corta: true, v}; const llano = entre && t1 - t0 < 600; tramos.push({i, t0, t1: Math.max(t0, t1), llano}); if (!llano) total += t1 - t0; }   // entre dos giros seguidos, la meseta de la vuelta
+  const pd = (+o.h || 0) / total, piezas = [], eje = []; let z = 0;
+  tramos.forEach((t, k) => {
+    const L = t.t1 - t.t0, pend = t.llano ? 0 : pd; if (L > 1) piezas.push({tipo: t.llano ? "descanso" : "tramo", v: [P(t.i, t.t0, -w), P(t.i, t.t1, -w), P(t.i, t.t1, w), P(t.i, t.t0, w)], z: [z, z + pend * L, z + pend * L, z], L}); z += pend * L; eje.push(P(t.i, t.t0, 0), P(t.i, t.t1, 0));
+    if (k === tramos.length - 1) return; const i = t.i, j = i + 1, a = seg[i].u, b = seg[j].u, esq = y => { const c = cruceRectas(P(i, 0, y), a, P(j, 0, y), b); return c || P(j, 0, y); }, recto = Math.abs(a[0] * b[1] - a[1] * b[0]) < 0.02, pol = [P(i, t.t1, -w)].concat(recto ? [] : [esq(-w)], [P(j, N[j], -w), P(j, N[j], w)], recto ? [] : [esq(w)], [P(i, t.t1, w)]).filter((p, x, l) => dist(p, l[(x + 1) % l.length]) > 0.5);
+    piezas.push({tipo: "descanso", v: pol, z: pol.map(() => z)}); eje.push(v[j]);
+  });
+  // el recorrido de su barandilla por un lado (1, izquierda subiendo; -1, derecha), a 50 mm del borde
+  const lado = s => { const y = s * (w - 50), out = []; let z = 0; const pon = p => { const u = out[out.length - 1]; if (!u || dist(u, p) > 20) out.push([r3(p[0]), r3(p[1]), r3(z)]); }; tramos.forEach((t, k) => { pon(P(t.i, t.t0, y)); z += (t.llano ? 0 : pd) * (t.t1 - t.t0); pon(P(t.i, t.t1, y)); if (k < tramos.length - 1) { const i = t.i, a = seg[i].u, b = seg[i + 1].u; if (Math.abs(a[0] * b[1] - a[1] * b[0]) >= 0.02) { const c = cruceRectas(P(i, 0, y), a, P(i + 1, 0, y), b); if (c) pon(c); } } }); return out; };
+  return {piezas, pend: pd, total, eje, alto: z, lado};
+}
+// pendiente máxima orientativa de un tramo (CTE DB-SUA 1): 12 % en general; accesible, 10 % hasta 3 m, 8 % hasta 6 m y 6 % hasta 9 m
+const maxRampa = L => L < 3000 ? 10 : L < 6000 ? 8 : 6;
+
+/* ---- barandilla */
+function piezasBarandilla(o) {
+  const H = +o.alto || FORMA.barandilla.alto, z0 = +o.z0 || 0, v = o.v.map(p => [p[0], p[1], (+p[2] || 0) + z0]), S = v.slice(1).map((q, i) => [v[i], q]).concat(o.cerrada && v.length > 2 ? [[v[v.length - 1], v[0]]] : []).filter(([p, q]) => dist(p, q) > 5), out = [], tipo = o.tipo || "barrotes";
+  const poste = (p, u, z1, z2, w) => { const n = [-u[1], u[0]], a = w / 2; out.push(prismaV([[p[0] - u[0] * a - n[0] * a, p[1] - u[1] * a - n[1] * a], [p[0] + u[0] * a - n[0] * a, p[1] + u[1] * a - n[1] * a], [p[0] + u[0] * a + n[0] * a, p[1] + u[1] * a + n[1] * a], [p[0] - u[0] * a + n[0] * a, p[1] - u[1] * a + n[1] * a]], () => z1, () => z2)); };
+  S.forEach(([p, q], s) => {
+    const L = dist(p, q), u = uni2(p, q), at = t => [p[0] + u[0] * t, p[1] + u[1] * t, p[2] + (q[2] - p[2]) * t / L], alza = (a, d) => [a[0], a[1], a[2] + d], n = Math.max(1, Math.ceil(L / 1200)), ult = s === S.length - 1 && !o.cerrada;
+    out.push(barraP(alza(p, H - 20), alza(q, H - 20), 50, 40)); for (let i = 0; i <= (ult ? n : n - 1); i++) { const x = at(Math.min(L - 20, Math.max(20, L * i / n))); poste(x, u, x[2], x[2] + H - 40, 40); }
+    if (tipo === "barrotes") { out.push(barraP(alza(p, 80), alza(q, 80), 30, 20)); const m = Math.ceil(L / n / (FORMA.barandilla.sep + 12)); for (let i = 0; i < n; i++) for (let j = 1; j < m; j++) { const x = at(L * (i + j / m) / n); poste(x, u, x[2] + 90, x[2] + H - 40, 12); out[out.length - 1].fina = [[x[0], x[1], x[2] + 90], [x[0], x[1], x[2] + H - 40]]; } }
+    if (tipo === "vidrio") for (let i = 0; i < n; i++) { const a = at(L * i / n + 40), b = at(L * (i + 1) / n - 40); if (dist(a, b) > 20) out.push(barraP(alza(a, H / 2), alza(b, H / 2), 16, H - 140)); }
+  });
+  return out;
+}
+// el recorrido de la barandilla de una escalera, por un lado (1, izquierda subiendo; -1, derecha), a 50 mm del borde
+function ladoEscalera(o, s) {
+  const {tr} = plantaEsc(o), r = contraEsc(o), g = +o.huella, y = s * (o.ancho / 2 - 50), P = (q, t) => [q.c[0] + q.u[0] * t + q.n[0] * y, q.c[1] + q.u[1] * t + q.n[1] * y], out = [], pon = (p, z) => { const u = out[out.length - 1]; if (!u || dist(u, p) > 20) out.push([r3(p[0]), r3(p[1]), r3(z)]); };
+  tr.forEach((q, i) => {
+    pon(P(q, 0), (q.k0 + 1) * r); const L = q.m * g, zf = (q.k0 + q.m + 1) * r; pon(P(q, L), zf); const sig = tr[i + 1]; if (!sig) return;
+    const fuera = Math.sign((o.giros || [])[i] || 0) !== s, giro = Math.abs((o.giros || [])[i] || 0); if (!fuera || !giro) return; const f = o.ancho - 50;
+    pon(P(q, L + f), zf); if (giro === 2) pon(P(sig, -f), zf); pon(P(sig, -g), zf);
+  });
+  return out;
+}
+
+/* ---- cubierta */
+// quita vértices repetidos, los que sobran en una recta y las puntas de ida y vuelta que dejan las operaciones de polígonos
+function limpiaV(v, tol) { v = v.slice(); for (let i = 0, n = 0; v.length > 2 && n < v.length; ) { const N = v.length, p = v[(i + N - 1) % N], q = v[i % N], r = v[(i + 1) % N]; if (dist(q, r) < tol || dist(p, r) < tol || distSeg(q, p, r) < tol / 5 || distSeg(p, q, r) < tol / 5 || distSeg(r, p, q) < tol / 5) { v.splice(i % N, 1); n = 0; i = (i + N - 2) % N; if (i >= v.length) i = 0; } else { i = (i + 1) % N; n++; } } return v; }
+function planosCubierta(o) {
+  const v = antih(o.v), giro = areaV(o.v) < 0, n = v.length, al = +o.alero || 0, pd = giro ? o.pend.slice(0, -1).reverse().concat(o.pend.slice(-1)) : o.pend, E = v.map((a, i) => { const b = v[(i + 1) % n], u = uni2(a, b); return {a, u, n: [-u[1], u[0]], m: pd[i] === null || pd[i] === undefined ? null : pd[i] / 100, i}; });
+  // el alero: el contorno, hacia fuera
+  const Q = v.map((p, i) => { const A = E[(i + n - 1) % n], B = E[i]; return cruceRectas([p[0] - A.n[0] * al, p[1] - A.n[1] * al], A.u, [p[0] - B.n[0] * al, p[1] - B.n[1] * al], B.u) || [p[0] - B.n[0] * al, p[1] - B.n[1] * al]; });
+  for (const e of E) if (e.m !== null) e.z = p => ((p[0] - e.a[0]) * e.n[0] + (p[1] - e.a[1]) * e.n[1]) * e.m;
+  return {v, E, Q};
+}
+// los faldones: {pol, z (altura en cada punto), pend, lado}. Lados con la misma pendiente en una planta con entrantes: el tejado que sale de encoger el contorno
+function faldones(o) { let m = null; for (const g of [100, 10, 1000, 37]) { const F = faldones_(o, g); if (!m || F.falta < m.falta) m = F; if (m.falta < 1e-4) break; } return m; }
+function faldones_(o, G) {
+  const {v, E, Q} = planosCubierta(o), n = Q.length, F = E.filter(e => e.m !== null), z0 = +o.z0 || 0, cierra = p => { const Z = p.map(q => [Math.round(q[0] * G) / G, Math.round(q[1] * G) / G]); return [Z.concat([Z[0]])]; };   // a centésimas: las operaciones con aristas casi coincidentes fallan
+  if (F.length < 2) { const e = F[0]; return {caras: [{pol: Q, z: e ? p => z0 + e.z(p) : () => z0, pend: e ? e.m : 0, u: e ? e.n : null, lado: e ? e.i : -1}], Q, falta: 0}; }
+  const R = 4 * Math.max(...Q.map(p => dist(p, Q[0])), 1000), A = Math.abs(areaV(Q)), reflejo = Q.map((p, i) => { const a = Q[(i + n - 1) % n], b = Q[(i + 1) % n]; return (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]) < -1e-6 * dist(a, p) * dist(p, b); }), convexa = !reflejo.some(Boolean);
+  // semiplano donde el plano e queda por debajo del f
+  const menor = (e, f) => { const k = [e.n[0] * e.m - f.n[0] * f.m, e.n[1] * e.m - f.n[1] * f.m], c = e.z([0, 0]) - f.z([0, 0]), L = Math.hypot(...k); if (L < 1e-9) return c <= 1e-6 ? null : []; const p = [-k[0] * c / L / L, -k[1] * c / L / L], u = [-k[1] / L, k[0] / L], d = [-k[0] / L, -k[1] / L]; return [[p[0] - u[0] * R * 3, p[1] - u[1] * R * 3], [p[0] + u[0] * R * 3, p[1] + u[1] * R * 3], [p[0] + u[0] * R * 3 + d[0] * R * 6, p[1] + u[1] * R * 3 + d[1] * R * 6], [p[0] - u[0] * R * 3 + d[0] * R * 6, p[1] - u[1] * R * 3 + d[1] * R * 6]]; };
+  const zona = new Map(), barre = (p, q, d) => [p, q, [q[0] + d[0] * R, q[1] + d[1] * R], [p[0] + d[0] * R, p[1] + d[1] * R]];
+  if (!convexa) {
+    // de cada esquina entrante sale una limahoya; llega hasta el otro lado o hasta la que la corta antes
+    const M_ = []; reflejo.forEach((r, i) => { const a = E[(i + n - 1) % n], b = E[i]; if (!r || a.m === null || b.m === null) return; const k = [a.n[0] * a.m - b.n[0] * b.m, a.n[1] * a.m - b.n[1] * b.m]; let d = [-k[1], k[0]]; const L = Math.hypot(...d) || 1; d = d.map(x => x / L); if (d[0] * (a.n[0] + b.n[0]) + d[1] * (a.n[1] + b.n[1]) < 0) d = d.map(x => -x); const at = Math.max(...[[Q[(i + n - 1) % n], a.u], [Q[i], b.u]].map(([q, u]) => { const c = cruceRectas(v[i], d, q, u); return c ? dist(c, v[i]) : 0; })), p0 = [v[i][0] - d[0] * at, v[i][1] - d[1] * at]; let t = R; for (let j = 0; j < n; j++) { if (j === i || j === (i + n - 1) % n) continue; const c = cruce(v[i], [v[i][0] + d[0] * R, v[i][1] + d[1] * R], Q[j], Q[(j + 1) % n]); if (c) t = Math.min(t, dist(v[i], c) + at); } M_.push({i, p: p0, at, d, t, s: d[0] * a.n[0] + d[1] * a.n[1], a, b}); });
+    const X = []; for (const x of M_) for (const y of M_) if (x !== y) { const c = cruce(x.p, [x.p[0] + x.d[0] * x.t, x.p[1] + x.d[1] * x.t], y.p, [y.p[0] + y.d[0] * y.t, y.p[1] + y.d[1] * y.t]); if (c) { const tx = dist(x.p, c), ty = dist(y.p, c); const hx = (tx - x.at) * x.s * x.a.m, hy = (ty - y.at) * y.s * y.a.m; if (hx > hy - 1e-3 && hx > 0) X.push({x, y, tx, ty, h: hx}); } } X.sort((p, q) => p.h - q.h); for (const c of X) if (c.x.t >= c.tx - 1e-6 && c.y.t >= c.ty - 1e-6) c.x.t = c.tx;
+    for (const e of F) {
+      const i = e.i, j = (i + 1) % n, en = (k, q) => { const m = M_.find(m => m.i === k); return m && cruceRectas(m.p, m.d, Q[i], e.u) || q; }, l = [barre(en(i, Q[i]), en(j, Q[j]), e.n)]; for (const m of M_) if (m.a === e || m.b === e) l.push(barre(m.p, [m.p[0] + m.d[0] * m.t, m.p[1] + m.d[1] * m.t], e.n));
+      // junto a un hastial que no va a escuadra, la cuña que queda hasta él
+      for (const [q, h, s] of [[Q[i], E[(i + n - 1) % n], -1], [Q[j], E[j], 1]]) if (h.m === null) l.push([q, [q[0] + e.n[0] * R, q[1] + e.n[1] * R], [q[0] + s * h.u[0] * R, q[1] + s * h.u[1] * R]]);
+      try { zona.set(e, window.PC.union(...l.filter(p => Math.abs(areaV(p)) > 1).map(cierra))); } catch (x) { zona.set(e, [cierra(l[0])]); }
+    }
+  }
+  const caras = []; let cubre = 0;
+  for (const e of F) {
+    let P = [cierra(Q)]; try { if (!convexa) P = window.PC.intersection(P, zona.get(e)); for (const f of F) { if (f === e || !P.length) continue; const s = menor(e, f); if (convexa) { if (s === null) continue; if (!s.length) { P = []; break; } P = window.PC.intersection(P, [cierra(s)]); } else { const m = menor(f, e); if (m && !m.length) continue; const quita = m === null ? zona.get(f) : window.PC.intersection(zona.get(f), [cierra(m)]); if (m === null && f.i > e.i && Math.abs(e.z([0, 0]) - f.z([0, 0])) < 1e-6) continue; if (quita.length) P = window.PC.difference(P, quita); } } } catch (x) { continue; }
+    for (const p of P) { const pol = limpiaV(antih(p[0].slice(0, -1)), 0.5); if (pol.length < 3 || areaV(pol) < 1.5 * pol.reduce((s, q, i) => s + dist(q, pol[(i + 1) % pol.length]), 0)) continue; cubre += Math.abs(areaV(pol)); caras.push({pol, z: q => z0 + e.z(q), pend: e.m, u: e.n, lado: e.i}); }
+  }
+  return {caras, Q, falta: Math.abs(1 - cubre / A)};
+}
+
+// lados seguidos que apenas giran (la fachada de un muro curvo): su faldón es uno, redondeado, sin limas entre medias. El grupo de cada lado
+function gruposLados(o) { const v = o.v, n = v.length, u = v.map((a, i) => uni2(a, v[(i + 1) % n])), suave = i => { const a = u[(i + n - 1) % n], b = u[i]; return a[0] * b[0] + a[1] * b[1] > 0.9 && o.pend[(i + n - 1) % n] !== null && o.pend[(i + n - 1) % n] === o.pend[i]; }, g = v.map((_, i) => i); let i0 = 0; while (i0 < n && suave(i0)) i0++; if (i0 === n) return v.map(() => 0); for (let k = 1; k < n; k++) { const i = (i0 + k) % n; if (suave(i)) g[i] = g[(i + n - 1) % n]; } return areaV(v) < 0 ? g.slice(0, -1).reverse().concat(g.slice(-1)) : g; }
+// las aristas de la cubierta, sin las de lo redondeado: [p, q, altura en p, altura en q]
+function aristasCubierta(o) {
+  const F = faldones(o), g = gruposLados(o), M_ = new Map(), k = p => Math.round(p[0] / 5) + "," + Math.round(p[1] / 5); for (const c of F.caras) c.pol.forEach((p, i) => { const q = c.pol[(i + 1) % c.pol.length], x = [k(p), k(q)].sort().join("|"), y = M_.get(x); if (y) y.c.push(c); else M_.set(x, {p, q, c: [c]}); });
+  return [...M_.values()].filter(({c}) => !(c.length > 1 && g[c[0].lado] === g[c[1].lado] && c[0].lado >= 0 && c[0].u[0] * c[1].u[0] + c[0].u[1] * c[1].u[1] > 0.8)).map(({p, q, c}) => [p, q, c[0]]);
+}
+// el contorno de los muros para una cubierta: el de uno curvo son muchos lados cortos, y la cubierta lo sigue con menos
+function contornoCubierta(lista, p) { const v = contornoMuros(lista, p); return v && v.length > 24 ? limpiaV(simplificaP(v.concat([v[0]]), 8).slice(0, -1), 1) : v; }
+// el muro que sube de z0 a la cubierta: los hastiales y la cuña de encima de los muros
+function cierresCubierta(o) {
+  const e = +o.cierre || 0, z0 = +o.z0 || 0, out = []; if (!(e > 0)) return out; const v = antih(o.v), n = v.length, cr = p => { const Z = p.map(q => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]); return [Z.concat([Z[0]])]; }, F = faldones(o).caras;
+  const dentroV = v.map((p, i) => { const a = v[(i + n - 1) % n], b = v[(i + 1) % n], u = uni2(a, p), w = uni2(p, b); return cruceRectas([p[0] - u[1] * e, p[1] + u[0] * e], u, [p[0] - w[1] * e, p[1] + w[0] * e], w) || [p[0] - w[1] * e, p[1] + w[0] * e]; });
+  v.forEach((p, i) => { const j = (i + 1) % n; for (const c of F) { let P = []; try { P = window.PC.intersection([cr([p, v[j], dentroV[j], dentroV[i]])], [cr(c.pol)]); } catch (x) { continue; } for (const q of P) { const pol = limpiaV(antih(q[0].slice(0, -1)), 0.5); if (pol.length < 3 || areaV(pol) < 100 || Math.max(...pol.map(c.z)) - z0 < 5) continue; const b = prismaV(pol, () => z0, x => Math.max(z0 + 0.5, c.z(x))); b.cierre = true; out.push(b); } } }); return out;
+}
+
+/* ---- terreno: malla de triángulos con las curvas como aristas (Delaunay con restricciones) */
+const MALLAS = new WeakMap();
+const curvaPts = c => { const l = c[2], out = []; for (let i = 0; i < l.length; i += 2) out.push([l[i], l[i + 1]]); return out; };
+function mallaTerreno(o) {
+  const ya = MALLAS.get(o.curvas); if (ya && ya.borde === o.borde && ya.puntos === o.puntos) return ya; const k = 1, V = [], ix = new Map(), R = [];
+  const pon = (x, y, z) => { const q = Math.round(x / k) + "," + Math.round(y / k); let i = ix.get(q); if (i === undefined) { i = V.length; V.push([x, y, z]); ix.set(q, i); } return i; };
+  for (const c of o.curvas) { const p = curvaPts(c).map(q => pon(q[0], q[1], c[0])); for (let i = 1; i < p.length; i++) if (p[i] !== p[i - 1]) R.push([p[i - 1], p[i]]); if (c[1] && p.length > 2 && p[0] !== p[p.length - 1]) R.push([p[p.length - 1], p[0]]); }
+  for (const q of o.puntos || []) pon(q[0], q[1], q[2]);
+  const teje = (V, R) => { if (V.length < 3) return []; const d = TIN.Delaunator.from(V), c = new TIN.Constrainautor(d); for (const [a, b] of R) try { c.constrainOne(a, b); } catch (e) { /* dos curvas que se cruzan: manda la primera */ } try { c.delaunify(true); } catch (e) { /* vale como está */ } const T = []; for (let i = 0; i < d.triangles.length; i += 3) T.push([d.triangles[i], d.triangles[i + 1], d.triangles[i + 2]]); return T; };
+  let T = teje(V, R), out = V;
+  if (o.borde && o.borde.length > 2 && T.length) {
+    // recorte exacto: el borde entra en la malla con la altura del terreno, y se quita lo de fuera
+    const cel = rejillaT(V, T), B = [], b = antih(o.borde), RB = []; const L = b.reduce((s, p, i) => s + dist(p, b[(i + 1) % b.length]), 0), paso = Math.max(250, L / 600);
+    b.forEach((p, i) => { const q = b[(i + 1) % b.length], n = Math.max(1, Math.ceil(dist(p, q) / paso)); for (let j = 0; j < n; j++) B.push([p[0] + (q[0] - p[0]) * j / n, p[1] + (q[1] - p[1]) * j / n]); });
+    const W = V.filter(p => dentro(p, b)).map(p => p.slice()), nv = new Map(W.map((p, i) => [Math.round(p[0]) + "," + Math.round(p[1]), i])), pn = (x, y, z) => { const q = Math.round(x) + "," + Math.round(y); let i = nv.get(q); if (i === undefined) { i = W.length; W.push([x, y, z]); nv.set(q, i); } return i; };
+    // los cruces de las curvas con el borde
+    const cr = b.map(() => []); for (const [a, c] of R) { const p = V[a], q = V[c], ip = dentro(p, b), iq = dentro(q, b); if (!ip && !iq) { const X = []; b.forEach((s, i) => { const x = cruce(p, q, s, b[(i + 1) % b.length]); if (x) X.push([x, i]); }); if (X.length !== 2) continue; const z = x => p[2] + (q[2] - p[2]) * x[2], I = X.map(([x, i]) => { const j = pn(x[0], x[1], z(x)); cr[i].push([x[3], j]); return j; }); RB.push(I); continue; } if (ip && iq) { RB.push([pn(...p), pn(...q)]); continue; } for (let i = 0; i < b.length; i++) { const x = cruce(p, q, b[i], b[(i + 1) % b.length]); if (x) { const j = pn(x[0], x[1], p[2] + (q[2] - p[2]) * x[2]); cr[i].push([x[3], j]); RB.push([j, ip ? pn(...p) : pn(...q)]); break; } } }
+    let i0 = 0; const anillo = []; b.forEach((p, i) => { const q = b[(i + 1) % b.length], n = Math.max(1, Math.ceil(dist(p, q) / paso)), l = cr[i].slice(); for (let j = 0; j < n; j++, i0++) { const x = B[i0], z = alturaT(V, T, cel, x, true); if (!l.some(([t]) => Math.abs(t - j / n) * dist(p, q) < 20) || !j) l.push([j / n, pn(x[0], x[1], z)]); } l.sort((x, y) => x[0] - y[0]); for (const [, j] of l) if (anillo[anillo.length - 1] !== j) anillo.push(j); });
+    for (let i = 0; i < anillo.length; i++) if (anillo[i] !== anillo[(i + 1) % anillo.length]) RB.unshift([anillo[i], anillo[(i + 1) % anillo.length]]);
+    T = teje(W, RB).filter(t => dentro([(W[t[0]][0] + W[t[1]][0] + W[t[2]][0]) / 3, (W[t[0]][1] + W[t[1]][1] + W[t[2]][1]) / 3], b)); out = W;
+  }
+  T = T.filter(([a, b, c]) => Math.abs((out[b][0] - out[a][0]) * (out[c][1] - out[a][1]) - (out[b][1] - out[a][1]) * (out[c][0] - out[a][0])) > 1).map(([a, b, c]) => (out[b][0] - out[a][0]) * (out[c][1] - out[a][1]) - (out[b][1] - out[a][1]) * (out[c][0] - out[a][0]) > 0 ? [a, b, c] : [a, c, b]);
+  const m = {V: out, T, borde: o.borde, puntos: o.puntos, z: T.length ? cajaZ(out, T) : [0, 0]}; m.cel = null; MALLAS.set(o.curvas, m); return m;
+}
+const cajaZ = (V, T) => { let a = Infinity, b = -Infinity; for (const t of T) for (const i of t) { if (V[i][2] < a) a = V[i][2]; if (V[i][2] > b) b = V[i][2]; } return [a, b]; };
+function rejillaT(V, T) { const c = cajaPts(V), n = Math.max(1, Math.round(Math.sqrt(T.length))), w = (c[2] - c[0]) / n || 1, h = (c[3] - c[1]) / n || 1, m = new Map(), I = (x, a, b) => Math.max(0, Math.min(n - 1, Math.floor((x - a) / b))); T.forEach((t, k) => { const q = cajaPts(t.map(i => V[i])); for (let i = I(q[0], c[0], w); i <= I(q[2], c[0], w); i++) for (let j = I(q[1], c[1], h); j <= I(q[3], c[1], h); j++) { const x = i * n + j; if (!m.has(x)) m.set(x, []); m.get(x).push(k); } }); return {c, n, w, h, m, I}; }
+// altura del terreno en p; fuera de la malla, null (o la del vértice más cercano)
+function alturaT(V, T, g, p, cerca) {
+  if (p[0] >= g.c[0] - 1 && p[0] <= g.c[2] + 1 && p[1] >= g.c[1] - 1 && p[1] <= g.c[3] + 1) for (const k of g.m.get(g.I(p[0], g.c[0], g.w) * g.n + g.I(p[1], g.c[1], g.h)) || []) { const [a, b, c] = T[k].map(i => V[i]), d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), s = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / d, t = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / d; if (s >= -1e-6 && t >= -1e-6 && s + t <= 1 + 1e-6) return a[2] + (b[2] - a[2]) * s + (c[2] - a[2]) * t; }
+  if (!cerca) return null; let m = null, md = Infinity; for (const q of V) { const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (d < md) { md = d; m = q; } } return m ? m[2] : null;
+}
+function zTerreno(o, p) { const m = mallaTerreno(o); if (!m.T.length) return null; m.cel = m.cel || rejillaT(m.V, m.T); return alturaT(m.V, m.T, m.cel, p); }
+const cotaTerr = o => o.cero === undefined || o.cero === null ? 0 : +o.cero;
+// las curvas que se dibujan: las del archivo o, con otra equidistancia o con recorte, las que salen de la malla
+function curvasTerreno(o) {
+  const m = mallaTerreno(o), k = (o.eq || 0) + "|" + (o.borde ? 1 : 0); if (m.curvas && m.k === k) return m.curvas; m.k = k; if (!o.eq && !o.borde) return m.curvas = o.curvas.map(c => ({z: c[0], cerrada: !!c[1], v: curvaPts(c)}));
+  const eq = +o.eq || 0, prop = new Map(), out = []; for (const c of o.curvas) { if (!prop.has(c[0])) prop.set(c[0], []); prop.get(c[0]).push(c); }
+  const Z = eq > 0 ? Array.from({length: Math.floor(m.z[1] / eq + 1e-9) - Math.ceil(m.z[0] / eq - 1e-9) + 1}, (_, i) => (Math.ceil(m.z[0] / eq - 1e-9) + i) * eq) : [...prop.keys()], por = new Map();
+  for (const z of Z) { if (prop.has(z)) for (const c of prop.get(z)) { const v = curvaPts(c); if (o.borde) for (const x of recortaLinea(v, !!c[1], o.borde)) out.push(Object.assign({z}, x)); else out.push({z, cerrada: !!c[1], v}); } else por.set(z, []); }
+  const lz = [...por.keys()].sort((a, b) => a - b);
+  if (lz.length) for (const t of m.T) { const P = t.map(i => m.V[i]), lo = Math.min(P[0][2], P[1][2], P[2][2]), hi = Math.max(P[0][2], P[1][2], P[2][2]); for (const z of lz) { const zz = z + 1e-3; if (zz <= lo) continue; if (zz >= hi) break; const x = []; for (let i = 0; i < 3; i++) { const a = P[i], b = P[(i + 1) % 3]; if (a[2] > zz !== b[2] > zz) { const s = (zz - a[2]) / (b[2] - a[2]), k = [t[i], t[(i + 1) % 3]].sort((p, q) => p - q).join(","); x.push({k, p: [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]}); } } if (x.length === 2) por.get(z).push(x); } }
+  for (const [z, S] of por) for (const c of encadena(S)) out.push({z, cerrada: c.cerrada, v: c.v}); return m.curvas = out;
+}
+// une tramos por la clave de sus extremos ({k, p})
+function encadena(S) {
+  const M_ = new Map(), us = new Set(), out = []; for (const s of S) for (const x of s) { if (!M_.has(x.k)) M_.set(x.k, []); M_.get(x.k).push(s); }
+  for (const s of S) { if (us.has(s)) continue; us.add(s); const v = [s[0], s[1]]; for (const fin of [1, 0]) for (;;) { const f = fin ? v[v.length - 1] : v[0], n = M_.get(f.k).find(x => !us.has(x)); if (!n) break; us.add(n); const q = n[0].k === f.k ? n[1] : n[0]; fin ? v.push(q) : v.unshift(q); } const c = v.length > 3 && v[0].k === v[v.length - 1].k; if (c) v.pop(); const p = v.map(x => x.p).filter((q, i, l) => !i || dist(q, l[i - 1]) > 1); if (p.length > (c ? 2 : 1)) out.push({v: p, cerrada: c}); } return out;
+}
+// los trozos de una línea que quedan dentro de un polígono
+function recortaLinea(v, cerrada, pol) {
+  const w = cerrada ? v.concat([v[0]]) : v, out = []; let l = null, corta = false, d = dentro(w[0], pol); if (d) l = [w[0]];
+  for (let i = 1; i < w.length; i++) { const X = []; pol.forEach((a, j) => { const x = cruce(w[i - 1], w[i], a, pol[(j + 1) % pol.length]); if (x) X.push(x); }); X.sort((a, b) => a[2] - b[2]); for (const x of X) { corta = true; const p = [x[0], x[1]]; if (d) { l.push(p); if (l.length > 1) out.push({v: l, cerrada: false}); l = null; } else l = [p]; d = !d; } if (d) l.push(w[i]); }
+  if (l && l.length > 1) out.push({v: l, cerrada: false}); if (!corta && d && cerrada) return [{v, cerrada: true}];
+  if (cerrada && corta && out.length > 1 && dist(out[0].v[0], out[out.length - 1].v[out[out.length - 1].v.length - 1]) < 1e-6) { const f = out.pop(); out[0].v = f.v.concat(out[0].v.slice(1)); } return out;
+}
+// menos vértices, sin apartarse más de tol
+function simplificaP(v, tol) { if (v.length < 3) return v; const usa = new Uint8Array(v.length), pila = [[0, v.length - 1]]; usa[0] = usa[v.length - 1] = 1; while (pila.length) { const [a, b] = pila.pop(); let m = -1, md = tol; for (let i = a + 1; i < b; i++) { const d = distSeg(v[i], v[a], v[b]); if (d > md) { md = d; m = i; } } if (m > 0) { usa[m] = 1; pila.push([a, m], [m, b]); } } return v.filter((_, i) => usa[i]); }
+/* de unos objetos con cota (cz) a un terreno: curvas y puntos. tol: lo que se puede simplificar */
+function terrenoDe(objs, x) {
+  const curvas = [], puntos = [], mete = o => {
+    if (o.t === "grupo") { o.objetos.forEach(mete); return; } if (o.t === "locus" || o.t === "texto") { if (o.cz !== undefined) puntos.push([Math.round(o.p[0]), Math.round(o.p[1]), Math.round(o.cz)]); return; }
+    if (o.t === "simbolo") { if (o.cz !== undefined) puntos.push([Math.round(o.p[0]), Math.round(o.p[1]), Math.round(o.cz)]); return; }
+    if (o.zs && o.t === "linea") { [o.a, o.b].forEach((p, i) => puntos.push([Math.round(p[0]), Math.round(p[1]), Math.round(o.zs[i])])); return; }
+    if (o.zs && o.v && o.zs.length === o.v.length) { o.v.forEach((p, i) => puntos.push([Math.round(p[0]), Math.round(p[1]), Math.round(o.zs[i])])); return; }
+    if (o.cz === undefined || !["linea", "polilinea", "arco", "circulo", "ovalo", "rect"].includes(o.t)) return; let v = poliAprox(o); const c = o.t === "polilinea" ? !!o.cerrada : ["circulo", "ovalo", "rect"].includes(o.t); if (c && dist(v[0], v[v.length - 1]) > 1) v = v.concat([v[0]]); v = simplificaP(v, x.tol || 20); if (c) v = v.slice(0, -1); if (v.length > 1) curvas.push([Math.round(o.cz), c ? 1 : 0, v.flatMap(p => [Math.round(p[0]), Math.round(p[1])])]);
+  };
+  objs.forEach(mete); const z = curvas.map(c => c[0]).concat(puntos.map(p => p[2])); return {curvas, puntos, z: z.length ? [z.reduce((a, b) => Math.min(a, b)), z.reduce((a, b) => Math.max(a, b))] : null};
+}
+const m1 = z => (Math.round(z / 10) / 100).toFixed(2).replace(/0$/, "").replace(".", ",").replace(/,0$/, "");
+
+/* ---- planta de cada uno (líneas y textos; e: escala, para lo que va a tamaño de papel) */
+const CACHE_FORMA = new Map();
+function expandeForma(o, e) {
+  e = e || 50; const cl = o.clase || "l-0.05";
+  if (o.t === "terreno") { const m = mallaTerreno(o), k = JSON.stringify([e, cl, o.lw, o.linea, o.pluma, o.eq, o.maestra, o.rotulos, !!o.borde]); if (m.kx !== k) { m.kx = k; m.x = expandeForma_(o, e); } return m.x; }
+  const k = e + JSON.stringify(o, (q, v) => q === "objetos" || q === "malla" || q === "id" ? undefined : v); let x = CACHE_FORMA.get(k); if (!x) { x = expandeForma_(o, e); if (CACHE_FORMA.size > 300) CACHE_FORMA.clear(); CACHE_FORMA.set(k, x); } return x;
+}
+function expandeForma_(o, e) {
+  const cl = o.clase || "l-0.05", out = [], at = {}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) at[k] = o[k]; const h = 6 * PT * e;
+  const fig = (v, x) => out.push(Object.assign({t: "polilinea", cerrada: true, relleno: null, clase: cl, v}, at, x)), lin = (a, b, x) => out.push(Object.assign({t: "linea", clase: cl, a: a.slice(), b: b.slice()}, at, x)), txt = (p, t, x) => out.push(Object.assign({t: "texto", clase: "l-text", p, txt: t, pt: 6, alin: "centro"}, x));
+  const punta = (a, b) => { const u = uni2(a, b), t = Math.min(0.63 * e, dist(a, b) / 2), s = t * 0.57; for (const y of [1, -1]) lin(b, [b[0] - u[0] * t - u[1] * s * y, b[1] - u[1] * t + u[0] * s * y]); };
+  if (o.t === "rampa") {
+    const R = trazaRampa(o); if (!R || R.corta) { for (let i = 1; i < o.v.length; i++) lin(o.v[i - 1], o.v[i]); return out; } let P = null; try { P = window.PC.union(...R.piezas.map(q => [q.v.concat([q.v[0]])])); } catch (x) { P = R.piezas.map(q => [q.v]); } for (const p of P) fig(p[0].slice(0, -1).filter((q, i, l) => distSeg(q, l[(i + l.length - 1) % l.length], l[(i + 1) % l.length]) > 0.5));
+    R.piezas.forEach((q, i) => { if (q.tipo === "tramo") { if (i) lin(q.v[0], q.v[3]); if (i < R.piezas.length - 1) lin(q.v[1], q.v[2]); } }); const E = R.eje.filter((p, i) => !i || dist(p, R.eje[i - 1]) > 1).filter((p, i, l) => !i || i === l.length - 1 || distSeg(p, l[i - 1], l[i + 1]) > 0.5); for (let i = 1; i < E.length; i++) lin(E[i - 1], E[i]); punta(E[E.length - 2], E[E.length - 1]);
+    if (o.rotulo !== false) for (const q of R.piezas) if (q.tipo === "tramo") { const c = lerp2(q.v[0], q.v[2]), u = uni2(q.v[0], q.v[1]); let g = grad(Math.atan2(u[1], u[0])); if (g > 90.01 || g <= -89.99) g += g > 0 ? -180 : 180; const k = [-Math.sin(rad(g)), Math.cos(rad(g))]; txt([c[0] + k[0] * 0.8 * e, c[1] + k[1] * 0.8 * e], String(Math.round(R.pend * 1000) / 10).replace(".", ",") + " %", {giro: g}); }
+  } else if (o.t === "barandilla") {
+    const v = o.v, n = v.length, S = v.slice(1).map((q, i) => [v[i], q]).concat(o.cerrada && n > 2 ? [[v[n - 1], v[0]]] : []).filter(([p, q]) => dist(p, q) > 5), B = S.map(([p, q], i) => { const u = uni2(p, q), a = 25, x = i || o.cerrada ? a : 0, y = i < S.length - 1 || o.cerrada ? a : 0; return [[p[0] - u[1] * -a - u[0] * x, p[1] + u[0] * -a - u[1] * x], [q[0] - u[1] * -a + u[0] * y, q[1] + u[0] * -a + u[1] * y], [q[0] - u[1] * a + u[0] * y, q[1] + u[0] * a + u[1] * y], [p[0] - u[1] * a - u[0] * x, p[1] + u[0] * a - u[1] * x]]; });
+    let P; try { P = window.PC.union(...B.map(q => [q.concat([q[0]])])); } catch (x) { P = B.map(q => [q.concat([q[0]])]); } for (const p of P) { const x = {relleno: {color: [255, 255, 255]}}; if (p.length > 1) x.huecos = p.slice(1).map(r => r.slice(0, -1)); fig(p[0].slice(0, -1), x); }
+  } else if (o.t === "cubierta") {
+    const F = faldones(o), g0 = gruposLados(o), n0 = {}; for (const [p, q] of aristasCubierta(o)) lin(p, q); for (const c of F.caras) if (c.lado >= 0) (n0[g0[c.lado]] = n0[g0[c.lado]] || []).push(c);
+    if (o.v.length > 2 && o.alero > 1) fig(o.v.map(p => p.slice()), {clase: "l-dashed"});
+    if (o.flechas !== false) for (const c of Object.values(n0).map(l => l[Math.floor(l.length / 2)])) if (c.u && c.pend) {      // en lo redondeado, una sola
+      const m = centroideV(c.pol), L = 6 * e, a = [m[0] + c.u[0] * L / 2, m[1] + c.u[1] * L / 2], b = [m[0] - c.u[0] * L / 2, m[1] - c.u[1] * L / 2]; if (!dentro(a, c.pol) || !dentro(b, c.pol)) continue; lin(a, b); punta(a, b); let g = grad(Math.atan2(c.u[1], c.u[0])); if (g > 90.01 || g <= -89.99) g += g > 0 ? -180 : 180; const k = [-Math.sin(rad(g)), Math.cos(rad(g))]; txt([m[0] + k[0] * 0.8 * e, m[1] + k[1] * 0.8 * e], String(Math.round(c.pend * 1000) / 10).replace(".", ",") + " %", {giro: g}); }
+  } else if (o.t === "terreno") {
+    const paso = pasoCurvas(o), M_ = Math.max(1, o.maestra || FORMA.terreno.maestra) * paso, rot = new Map();
+    for (const c of curvasTerreno(o)) {
+      const gorda = paso > 0 && Math.abs(c.z / M_ - Math.round(c.z / M_)) < 1e-3, x = gorda ? {lw: 0.13} : {}; let v = c.cerrada ? c.v.concat([c.v[0]]) : c.v; const L = v.reduce((s, p, i) => i ? s + dist(p, v[i - 1]) : 0, 0), t = m1(c.z), w = (t.length * 0.56 * h + 1.2 * e) / 2;
+      // el rótulo, en la curva maestra y en horizontal, con la curva interrumpida
+      if (o.rotulos !== false && gorda && L > 60 * e) { let s = 0, i = 1; while (i < v.length && s + dist(v[i], v[i - 1]) < L / 2) { s += dist(v[i], v[i - 1]); i++; } const q = v[Math.min(i, v.length - 1)], p = v[Math.min(i, v.length - 1) - 1], f = (L / 2 - s) / (dist(p, q) || 1), c0 = [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f], cj = [c0[0] - w, c0[1] - h * 0.62, c0[0] + w, c0[1] + h * 0.62]; txt([c0[0], c0[1] - h * 0.36], t); for (const l of fueraCaja(v, cj)) if (l.length > 1) out.push(Object.assign({t: "polilinea", cerrada: false, relleno: null, clase: cl, v: l}, at, x)); continue; }
+      out.push(Object.assign({t: "polilinea", cerrada: c.cerrada, relleno: null, clase: cl, v: c.v}, at, x));
+    }
+    if (o.borde) fig(o.borde.map(p => p.slice()));
+  }
+  return out;
+}
+const centroideV = v => { let A = 0, x = 0, y = 0; for (let i = 0; i < v.length; i++) { const p = v[i], q = v[(i + 1) % v.length], c = p[0] * q[1] - q[0] * p[1]; A += c; x += (p[0] + q[0]) * c; y += (p[1] + q[1]) * c; } return Math.abs(A) > 1e-9 ? [x / 3 / A, y / 3 / A] : v[0]; };
+function fueraCaja(v, c) { const out = [[]], en = p => p[0] > c[0] && p[0] < c[2] && p[1] > c[1] && p[1] < c[3], B = [[c[0], c[1]], [c[2], c[1]], [c[2], c[3]], [c[0], c[3]]]; for (let i = 0; i < v.length; i++) { if (i) { const X = B.map((b, j) => cruce(v[i - 1], v[i], b, B[(j + 1) % 4])).filter(Boolean).sort((a, b) => a[2] - b[2]); let d = en(v[i - 1]); for (const x of X) { if (!d) { out[out.length - 1].push([x[0], x[1]]); out.push([]); } else out[out.length - 1].push([x[0], x[1]]); d = !d; } } if (!en(v[i])) out[out.length - 1].push(v[i]); } return out; }
+// equidistancia: la pedida o la que traen las curvas
+function pasoCurvas(o) { if (o.eq > 0) return +o.eq; const m = mallaTerreno(o); if (m.paso !== undefined) return m.paso; const Z = [...new Set(o.curvas.map(c => c[0]))].sort((a, b) => a - b); const d = Z.slice(1).map((z, i) => z - Z[i]).filter(x => x > 1).sort((a, b) => a - b); return m.paso = d.length ? d[Math.floor(d.length / 2)] : 0; }
+
+/* ---- cuerpo de cada uno */
+function cuerposForma(o) {
+  if (o.t === "terreno") { const m = mallaTerreno(o), k = JSON.stringify([o.cero, o.base]); if (m.kc !== k) { m.kc = k; m.c = cuerposForma_(o); } return m.c; }
+  const k = "c" + JSON.stringify(o, (q, v) => q === "objetos" || q === "malla" || q === "id" ? undefined : v); let x = CACHE_FORMA.get(k); if (!x) { x = cuerposForma_(o); if (CACHE_FORMA.size > 300) CACHE_FORMA.clear(); CACHE_FORMA.set(k, x); } return x;
+}
+function cuerposForma_(o) {
+  if (o.t === "rampa") { const R = trazaRampa(o), z0 = +o.z0 || 0, t = o.losa === undefined ? FORMA.rampa.losa : +o.losa; if (!R || R.corta) return []; return R.piezas.map(q => { const v = antih(q.v), z = areaV(q.v) < 0 ? q.z.slice().reverse() : q.z; return prismaV(v, (_, i) => t > 0 ? z0 + z[i] - t : z0 - 100, (_, i) => z0 + z[i]); }); }      // losa 0: maciza
+  if (o.t === "barandilla") return piezasBarandilla(o);
+  if (o.t === "cubierta") return faldones(o).caras.map(c => { const t = (+o.esp || FORMA.cubierta.esp) * Math.hypot(1, c.pend || 0); return prismaV(c.pol, p => c.z(p), p => c.z(p) + t); }).concat(cierresCubierta(o));
+  if (o.t === "terreno") {
+    const m = mallaTerreno(o); if (!m.T.length) return []; const c0 = cotaTerr(o), zb = r3(m.z[0] - c0 - (o.base === undefined ? FORMA.terreno.base : Math.max(1, +o.base))), usa = new Map(), V = [], id = i => { let j = usa.get(i); if (j === undefined) { j = V.length; usa.set(i, j); V.push([r3(m.V[i][0]), r3(m.V[i][1]), r3(m.V[i][2] - c0)]); } return j; }, C = m.T.map(t => t.map(id)), n = V.length, lados = new Map();
+    for (const v of V.slice(0, n)) V.push([v[0], v[1], zb]); for (const t of C.slice()) { C.push([t[2] + n, t[1] + n, t[0] + n]); for (let i = 0; i < 3; i++) { const a = t[i], b = t[(i + 1) % 3], k = Math.min(a, b) + "," + Math.max(a, b); if (lados.has(k)) lados.set(k, null); else lados.set(k, [a, b]); } } for (const l of lados.values()) if (l) C.push([l[0], l[0] + n, l[1] + n].slice(0, 3), [l[0], l[1] + n, l[1]]);
+    return [{V, C, malla: true}];
+  }
+  return [];
+}
+// lo que se dibuja en 3D del terreno: sus curvas, a su altura, y el borde (no los triángulos)
+function lineas3Terreno(o) {
+  const c0 = cotaTerr(o), out = []; for (const c of curvasTerreno(o)) { const v = c.cerrada ? c.v.concat([c.v[0]]) : c.v; out.push(v.map(p => [p[0], p[1], c.z - c0])); }
+  out.curvas = out.length; const [q] = cuerposForma(o); if (!q) return out; const n = q.V.length / 2, B = q.C.filter(c => c.length === 3 && c[0] < n && c[1] >= n && c[2] >= n && c[1] - n === c[0]).map(c => [c[0], c[2] - n]); for (const [a, b] of B) out.push([q.V[a], q.V[b]], [q.V[a + n], q.V[b + n]]);
+  const sig = new Map(B); for (const [a, b] of B) { const c = sig.get(b); if (c === undefined) continue; const u = uni2(q.V[a], q.V[b]), w = uni2(q.V[b], q.V[c]); if (u[0] * w[0] + u[1] * w[1] < 0.94) out.push([q.V[b], q.V[b + n]]); } return out;
+}
+function validaForma(o) {
+  if (!Array.isArray(o.v) && o.t !== "terreno") return "v (points) missing"; if (o.t === "rampa") { const R = trazaRampa(o); if (!R) return "the ramp needs two points"; if (R.corta) return "a flight is too short for its landings"; } if (o.t === "cubierta") { if (o.v.length < 3) return "the outline needs 3+ points"; if (!Array.isArray(o.pend) || o.pend.length !== o.v.length) return "pend needs one slope per side"; }
+  if (o.t === "terreno" && (!Array.isArray(o.curvas) || !mallaTerreno(Object.assign({}, o)).T.length)) return "no surface: it needs contours or points at different places"; return null;
+}
+
+/* ======================================================================== muros curvos: un muro con `arco` (tan(ángulo/4), + a la izquierda del sentido de giro: antihorario de a a b).
+   Todo lo que calcula con muros trabaja con tramos rectos (rectos): cortos, sin que se aparten más de 1,5 mm de la curva, y con cada puerta o ventana entera en el suyo */
+const RECTOS = new WeakMap();
+function arcoMuro(w) { const L = dist(w.a, w.b) || 1e-9, t = 4 * Math.atan(w.arco), r = L / 2 / Math.sin(Math.abs(t) / 2), s = Math.sign(t), u = uni2(w.a, w.b), k = Math.cos(Math.abs(t) / 2) * r * s, c = [(w.a[0] + w.b[0]) / 2 - u[1] * k, (w.a[1] + w.b[1]) / 2 + u[0] * k]; return {c, r, s, t, a0: Math.atan2(w.a[1] - c[1], w.a[0] - c[0]), L: r * Math.abs(t)}; }
+const largoMuro = w => w.arco ? arcoMuro(w).L : dist(w.a, w.b);
+function enArco(A, s) { const g = A.a0 + A.s * s / A.r; return [A.c[0] + A.r * Math.cos(g), A.c[1] + A.r * Math.sin(g)]; }
+function arcoPor(a, b, m) { const x = (a[0] - m[0]) * (b[1] - m[1]) - (a[1] - m[1]) * (b[0] - m[0]), y = (a[0] - m[0]) * (b[0] - m[0]) + (a[1] - m[1]) * (b[1] - m[1]), g = Math.atan2(Math.abs(x), y), t = 2 * (Math.PI - g); if (t < 0.02 || t > 6) return 0; const lado = (b[0] - a[0]) * (m[1] - a[1]) - (b[1] - a[1]) * (m[0] - a[0]); return Math.tan(t / 4) * (lado < 0 ? 1 : -1); }
+function tramosMuro(w) {
+  const k = JSON.stringify(w, (q, v) => q === "" || q.charAt(0) !== "_" ? v : undefined), ya = RECTOS.get(w); if (ya && ya.k === k) return ya.l;
+  const A = arcoMuro(w), e = +w.e || MURO.e, paso = Math.max(50, A.r * 2 * Math.acos(Math.max(0.5, 1 - 1.5 / (A.r + e)))), cortes = [], l = []; let s = 0;
+  for (const ab of (w.aberturas || []).slice().sort((a, b) => a.pos - b.pos)) { const m = A.r * Math.asin(Math.min(0.9, (+ab.ancho || 0) / 2 / A.r)); cortes.push([ab.pos - m, ab.pos + m, ab]); }
+  const recto = (x, y, ab) => { const a = enArco(A, x), b = enArco(A, y), q = Object.assign({}, w, {id: w.id + "~" + l.length, a, b, aberturas: ab ? [Object.assign({}, ab, {pos: dist(a, b) / 2, ancho: Math.min(+ab.ancho || 0, dist(a, b))})] : [], _de: w}); delete q.arco; delete q.recrecido; delete q.camaras; l.push(q); };
+  const relleno_ = (x, y) => { const n = Math.max(1, Math.ceil((y - x) / paso)); if (y - x > 1) for (let i = 0; i < n; i++) recto(x + (y - x) * i / n, x + (y - x) * (i + 1) / n); };
+  for (const [x, y, ab] of cortes) { relleno_(s, Math.max(s, x)); recto(Math.max(s, x), y, ab); s = y; } relleno_(s, A.L); l[0].a = w.a.slice(); l[l.length - 1].b = w.b.slice(); RECTOS.set(w, {k, l}); return l;
+}
+const rectos = lista => lista.some(o => o.t === "muro" && o.arco) ? lista.flatMap(o => o.t === "muro" && o.arco && dist(o.a, o.b) > 1 ? tramosMuro(o) : [o]) : lista;
+// cuerpo de un muro (curvo o no) en un solo contorno, con sus uniones
+function contornoMuro(w, lista) {
+  const R = rectos(lista && lista.includes(w) ? lista : (lista || []).concat([w])); if (!w.arco) return cuerpoCompleto(w, R); const l = tramosMuro(w), D1 = [], I = []; for (const x of l) { const c = cuerpoMuro(x, R); D1.push(c[0], c[1]); I.push(c[3], c[2]); }
+  return D1.concat(I.reverse()).filter((p, i, v) => dist(p, v[(i + 1) % v.length]) > 0.5);
+}
+const contCurvo = w => { const c = tramosMuro(w), D1 = [], I = []; for (const x of c) { const r = rectMuro(x); D1.push(r[0], r[1]); I.push(r[3], r[2]); } return D1.concat(I.reverse()).filter((p, i, v) => dist(p, v[(i + 1) % v.length]) > 0.5); };
+// el tramo recto en el que está una abertura (el propio muro, si es recto)
+const tramoDe = (w, ab) => w.arco ? tramosMuro(w).find(x => x.aberturas.length && x.aberturas[0].id === ab.id) || w : w;
+const abDe = (w, ab) => w.arco ? tramoDe(w, ab).aberturas[0] : ab;
+/* terreno, rampas, barandillas y cubiertas quedan dibujados y con su cuerpo dentro del documento, para Vectorworks */
+function congelaForma(o, e) { o.objetos = expandeForma(o, e); const B = cuerposForma(o); if (o.t === "terreno") { const q = B[0]; o.malla = q ? [{V: q.V.map(p => p.map(Math.round)), C: q.C}] : []; if (o.borde || o.eq) o.lin = curvasTerreno(o).map(c => [c.z - cotaTerr(o), c.cerrada ? 1 : 0, c.v.flatMap(p => p.map(Math.round))]); else delete o.lin; } else o.malla = B.map(q => ({V: q.V, C: q.C})); }
+const tieneCota = o => o.t === "grupo" ? o.objetos.some(tieneCota) : o.cz !== undefined || !!o.zs;
+// los recorridos de las barandillas de una escalera o una rampa
+function barandillasDe(o, lados) { const S = {left: [1], right: [-1], both: [1, -1]}[lados] || [1, -1]; if (o.t === "escalera") return S.map(s => ladoEscalera(o, s)); const R = trazaRampa(o); return R && !R.corta ? S.map(s => R.lado(s)) : []; }
+// las pendientes de cada lado según el tipo: a cuatro aguas, con hastiales en los testeros, o a un agua desde el lado más largo
+function pendientesDe(v, tipo, p) {
+  const n = v.length, L = v.map((a, i) => dist(a, v[(i + 1) % n])), g = areaV(v) < 0 ? -1 : 1, conv = i => { const a = v[(i + n - 1) % n], b = v[i], c = v[(i + 1) % n]; return ((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) * g > 0.7 * dist(a, b) * dist(b, c); };
+  if (tipo === "shed") { const m = L.indexOf(Math.max(...L)); return L.map((_, i) => i === m ? p : null); } if (tipo !== "gable") return L.map(() => p);
+  const out = L.map(() => p); for (let i = 0; i < n; i++) if (conv(i) && conv((i + 1) % n) && L[i] <= L[(i + 1) % n] + 1 && L[i] <= L[(i + n - 1) % n] + 1 && out[(i + n - 1) % n] !== null && out[(i + 1) % n] !== null) out[i] = null; return out;
+}
+function resumenForma(o) {
+  const R = Math.round; if (o.t === "rampa") { const T = trazaRampa(o); return "width " + o.ancho + " · up " + o.h + " mm" + (T && !T.corta ? " · " + (T.pend * 100).toFixed(1) + " % · flights " + T.piezas.filter(q => q.tipo === "tramo").map(q => R(q.L)).join(", ") : "") + " · axis " + o.v.map(p => p.map(R)).join(" → "); }
+  if (o.t === "barandilla") return (o.tipo || "barrotes") + " · height " + o.alto + " · " + o.v.map(p => p.map(R)).join(" → ") + (o.de ? " (of " + o.de + ")" : ""); if (o.t === "cubierta") return "slopes [" + o.pend.map(p => p === null ? "gable" : p).join(", ") + "] % · overhang " + (o.alero || 0) + " · thickness " + o.esp + " · bearing " + (o.z0 || 0) + " · outline " + o.v.map(p => p.map(R)).join(" ");
+  const m = mallaTerreno(o); return o.curvas.length + " contours, " + (o.puntos || []).length + " points · from " + m1(m.z[0]) + " to " + m1(m.z[1]) + " m · ±0,00 at " + m1(cotaTerr(o)) + " m" + (o.borde ? " · cropped" : "");
 }

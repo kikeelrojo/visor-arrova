@@ -91,7 +91,7 @@ function recorrido(o) {
     case "arco": return {T: [{a: {c: o.c, r: o.r, a0: o.ini, ba: o.barrido}}], cerrado: false};
     case "ovalo": return {T: [{e: o}], cerrado: true};
     case "polilinea": return recorridoPoli(o.v, !!o.cerrada);
-    case "muro": { const p = rectMuro(o); for (let i = 0; i < 4; i++) T.push({l: [p[i], p[(i + 1) % 4]]}); return {T, cerrado: true}; }
+    case "muro": { const p = o.arco ? contCurvo(o) : rectMuro(o); for (let i = 0; i < p.length; i++) T.push({l: [p[i], p[(i + 1) % p.length]]}); return {T, cerrado: true}; }
   }
   return {T, cerrado: false};
 }
@@ -174,7 +174,8 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "extrusion": return o.v.map(v => [v[0], v[1]]);
     case "solido": case "barrido": case "superficie": return (o.plano || []).flat();
     case "curva3": return NU.poli(o).filter((_, i, l) => i === 0 || i === l.length - 1 || o.g === 1).map(q => [q[0], q[1]]);
-    case "muro": return [o.a, o.b].concat(rectMuro(o));
+    case "muro": if (o.arco) { const A = arcoMuro(o), l = tramosMuro(o), p = rectMuro(l[0]), q = rectMuro(l[l.length - 1]); return [o.a, o.b, enArco(A, A.L / 2), A.c, p[0], p[3], q[1], q[2]]; } return [o.a, o.b].concat(rectMuro(o));
+    case "rampa": { const R = trazaRampa(o); return o.v.concat(R && !R.corta ? R.piezas.flatMap(q => q.v) : []); } case "barandilla": return o.v.map(p => [p[0], p[1]]); case "cubierta": return o.v.concat(faldones(o).caras.flatMap(c => c.pol)); case "terreno": return o.borde || [];
   }
   return [];
 }
@@ -186,7 +187,9 @@ function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; 
   if (o.t === "solido" || o.t === "barrido" || o.t === "superficie") return o.plano || [];
   if (o.t === "eje" || o.t === "ruptura" || o.t === "pendiente") return [[o.a, o.b]];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena" || ANOTX.includes(o.t)) return [];
-  if (o.t === "muro") { const r = rectMuro(o); return [[o.a, o.b], [r[0], r[1]], [r[3], r[2]]]; }
+  if (o.t === "muro") { if (o.arco) return tramosMuro(o).flatMap(x => { const r = rectMuro(x); return [[x.a, x.b], [r[0], r[1]], [r[3], r[2]]]; }); const r = rectMuro(o); return [[o.a, o.b], [r[0], r[1]], [r[3], r[2]]]; }
+  if (o.t === "terreno") return o.borde ? o.borde.map((p, i) => [p, o.borde[(i + 1) % o.borde.length]]) : [];      // sus curvas no enganchan: se dibuja encima como si no estuvieran
+  if (FORMAS.includes(o.t)) return expandeForma(o, escalaPintado).filter(x => x.t !== "texto").flatMap(segmentosObj);
   const s = recorrido(o).T.filter(t => t.l).map(t => t.l);
   for (const h of o.huecos || []) s.push(...recorrido({t: "polilinea", v: h, cerrada: true}).T.filter(t => t.l).map(t => t.l));
   return s;
@@ -197,6 +200,8 @@ function cajaObj(o) {
   if (o.t === "texto") return cajaTexto(o);
   if (o.t === "simbolo") return cajaPts(expandeSimbolo(o, escalaPintado).map(cajaObj).flatMap(c => isFinite(c[0]) ? [[c[0], c[1]], [c[2], c[3]]] : []));
   if (o.t === "escalera") return cajaPts(plantaEsc(o).items.filter((x, i, l) => (o.caso || "arranque") !== "arranque" || o.sobre !== "nada" || corteEsc(o, l) < 0 || i < corteEsc(o, l)).flatMap(x => x.v));
+  if (o.t === "terreno") { const m = mallaTerreno(o); return m.caja || (m.caja = cajaPts(m.T.length ? m.T.flatMap(t => t.map(i => m.V[i])) : m.V)); }
+  if (FORMAS.includes(o.t)) return cajaPts(expandeForma(o, escalaPintado).map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "tabla") return cajaPts(expandeTabla(o, escalaPintado).map(cajaObj).flatMap(c => [[c[0], c[1]], [c[2], c[3]]]));
   if (o.t === "imagen") return [o.p[0], o.p[1], o.p[0] + o.w, o.p[1] + o.h];
   if (o.t === "locus") { const d = 1.5 * (escalaPintado || 1); return [o.p[0] - d, o.p[1] - d, o.p[0] + d, o.p[1] + d]; }
@@ -224,11 +229,14 @@ function distObj(p, o) {
   if (o.t === "simbolo") return Math.min(...expandeSimbolo(o, escalaPintado).map(x => distObj(p, x)));
   if (o.t === "escalera") return Math.min(...expandeEscalera(o, escalaPintado).map(x => distSeg(p, x.a, x.b)));
   if (o.t === "locus") return dist(p, o.p);
+  if (o.t === "terreno") { let m = Infinity; for (const c of curvasTerreno(o)) { const v = c.v; for (let i = 1; i < v.length; i++) { const d = distSeg(p, v[i - 1], v[i]); if (d < m) m = d; } } if (o.borde) o.borde.forEach((q, i) => { m = Math.min(m, distSeg(p, q, o.borde[(i + 1) % o.borde.length])); }); return m; }
+  if (FORMAS.includes(o.t)) return Math.min(...expandeForma(o, escalaPintado).map(x => distObj(p, x)));
   if (ANOTX.includes(o.t)) return Math.min(...expandeAnot(o, escalaPintado).map(x => distObj(p, x)));
   if (o.t === "tabla" || o.t === "imagen") { const b = cajaObj(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "texto") { const b = cajaTexto(o); return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3] ? 0 : Infinity; }
   if (o.t === "cota" || o.t === "cadena") { let m = Infinity; for (const [a, b] of lineasCota(o)) m = Math.min(m, distSeg(p, a, b)); return m; }
   if (o.t === "solido" || o.t === "barrido" || o.t === "superficie") { let m = Infinity; for (const [a, b] of (o.plano || [])) m = Math.min(m, distSeg(p, a, b)); return m; }
+  if (o.t === "muro" && o.arco) return Math.min(...tramosMuro(o).map(x => distObj(p, x)));
   if (o.t === "muro") { const r = rectMuro(o); if (dentro(p, r)) return 0; let m = Infinity; for (let i = 0; i < 4; i++) m = Math.min(m, distSeg(p, r[i], r[(i + 1) % 4])); for (const s of (o.aberturas || []).flatMap(ab => simbolosAbertura(o, ab))) m = Math.min(m, distObj(p, s)); return m; }
   const pol = o.t === "extrusion" ? o.v : poliAprox(o); let m = Infinity;
   for (let i = 0; i < pol.length - 1; i++) m = Math.min(m, distSeg(p, pol[i], pol[i + 1]));
@@ -280,7 +288,10 @@ function transformar(o, m) {
     case "nivel": P(o.p); if (m[0] < -0.7) o.lado = -(o.lado || 1); return o;
     case "norte": P(o.p); o.ang = (((I.espejo ? I.ang - (o.ang === undefined ? 90 : o.ang) : (o.ang === undefined ? 90 : o.ang) + I.ang) % 360) + 360) % 360; return o;
     case "escalag": P(o.p); return o;
-    case "muro": { P(o.a); P(o.b); for (const k of ["recrecido", "camaras"]) if (o[k]) o[k] = o[k].map(r => r.map(q => { const x = q.slice(); P(x); return x; })); if (I.espejo) { if (o.alin === "izq") o.alin = "der"; else if (o.alin === "der") o.alin = "izq"; for (const ab of o.aberturas || []) ab.abre = -(ab.abre || 1); } return o; }
+    case "rampa": o.v.forEach(P); if (I.uniforme && I.sx !== 1 && o.ancho) o.ancho = r3(o.ancho * I.sx); return o;
+    case "barandilla": case "cubierta": o.v.forEach(P); return o;
+    case "terreno": o.curvas = o.curvas.map(c => { const l = c[2].slice(), q = [0, 0]; for (let i = 0; i < l.length; i += 2) { q[0] = l[i]; q[1] = l[i + 1]; P(q); l[i] = r3(q[0]); l[i + 1] = r3(q[1]); } return [c[0], c[1], l]; }); o.puntos = (o.puntos || []).map(p => { const q = p.slice(); P(q); return q; }); if (o.borde) o.borde = o.borde.map(p => { const q = p.slice(); P(q); return q; }); return o;
+    case "muro": { P(o.a); P(o.b); if (I.espejo && o.arco) o.arco = -o.arco; for (const k of ["recrecido", "camaras"]) if (o[k]) o[k] = o[k].map(r => r.map(q => { const x = q.slice(); P(x); return x; })); if (I.espejo) { if (o.alin === "izq") o.alin = "der"; else if (o.alin === "der") o.alin = "izq"; for (const ab of o.aberturas || []) ab.abre = -(ab.abre || 1); } return o; }
     case "grupo": o.objetos = o.objetos.map(x => transformar(x, m)); return o;
     case "barrido": { P(o.c); if (I.uniforme && I.sx !== 1) { for (const q of o.v) { q[0] *= I.sx; q[1] *= I.sx; } o.z0 = (o.z0 || 0) * I.sx; } if ((o.ang || 360) < 360) o.ini = I.espejo ? I.ang - (o.ini || 0) - o.ang : (o.ini || 0) + I.ang; if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o; }
     case "curva3": case "superficie": {
@@ -426,6 +437,7 @@ function pintaObj(L, o, T, k, e, op) {
   if (o.t === "grupo") { for (const x of o.objetos) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "simbolo") { for (const x of expandeSimbolo(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "escalera") { for (const x of expandeEscalera(o, e)) pintaObj(L, x, T, k, e, op); return; }
+  if (FORMAS.includes(o.t)) { for (const x of expandeForma(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "tabla") { for (const x of expandeTabla(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (ANOTX.includes(o.t)) { for (const x of expandeAnot(o, e)) pintaObj(L, x, T, k, e, op); return; }
   if (o.t === "imagen") { if (L.imagen) L.imagen(o, T, op); return; }
@@ -678,7 +690,7 @@ function expandeNota(o, e, {cl, out, pt, h, b, lin, txt, recto}) {
 // lo que Vectorworks no tiene igual se le pasa ya dibujado: al guardar (y en cada operación) se deja en o.objetos
 function congelaDoc(doc) {
   const antes = D; D = doc; try {
-    const r = (l, e) => { for (const o of l || []) { if (o.t === "grupo") r(o.objetos, e); if (o.t === "tabla") o.objetos = expandeTabla(o, e); if (NOTAS.includes(o.t)) o.objetos = expandeAnot(o, e); } };
+    const r = (l, e) => { for (const o of l || []) { if (o.t === "grupo") r(o.objetos, e); if (o.t === "tabla") o.objetos = expandeTabla(o, e); if (NOTAS.includes(o.t)) o.objetos = expandeAnot(o, e); if (typeof FORMAS !== "undefined" && FORMAS.includes(o.t)) try { congelaForma(o, e); } catch (x) { o.objetos = []; o.malla = []; } } };
     for (const c of doc.capas || []) r(c.objetos, c.escala); for (const h of doc.hojas || []) { r(h.objetos, 1); for (const v of h.viewports || []) { r(v.anotaciones, v.escala); const E = ejesDeVP(v); if (E.length) v.ejesV = E.flatMap(o => expandeAnot(o, v.escala)); else delete v.ejesV; } }
   } finally { D = antes; }
 }

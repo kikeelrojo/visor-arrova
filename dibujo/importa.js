@@ -183,7 +183,18 @@ const IMP = (() => {
         case "VIEWPORT": break;
         default: salta({XLINE: "construction line", RAY: "construction line", "3DSOLID": "3D solid", REGION: "region", BODY: "3D solid", SURFACE: "surface", IMAGE: "image", PDFUNDERLAY: "PDF underlay", DGNUNDERLAY: "DGN underlay", DWFUNDERLAY: "DWF underlay", OLE2FRAME: "OLE object", TOLERANCE: "tolerance", SHAPE: "shape", ACAD_PROXY_ENTITY: "proxy object", MESH: "3D mesh"}[t] || t.toLowerCase() || "unknown object");
       }
-      return out;
+      cota3(e, t, out); return out;
+    }
+    /* la cota (z) de lo que la trae: aquí todo entra plano, al nivel de su capa, y la cota queda apuntada en cz (mm absolutos), o en zs, una por
+       vértice, si sube y baja. De ahí sale el terreno (cuerpos.js) */
+    function cota3(e, t, out) {
+      const z1 = q => q && isFinite(q.z) ? q.z * f : 0, pon1 = (o, z) => { z = Math.round(z); if (z) o.cz = z; }, o = out[0]; if (!o) return;
+      if (t === "INSERT") { const z0 = z1(e.insertPoint), k = e.zScale || 1, sube = x => { if (x.t === "grupo") { x.objetos.forEach(sube); return; } if (x.zs) x.zs = x.zs.map(z => Math.round(z * k + z0)); else if (x.cz) pon1(x, x.cz * k + z0); }; for (const x of out) { if (x.t === "simbolo") pon1(x, z0); else sube(x); } return; }
+      if (out.length > 1 && t !== "HATCH") return; let Z = null;
+      if (t === "LINE") Z = [z1(e.startPoint), z1(e.endPoint)]; else if (t === "CIRCLE" || t === "ARC" || t === "ELLIPSE") Z = [z1(e.center)]; else if (t === "POINT") Z = [z1(e.location || e.center || e.insertPoint)]; else if (t === "TEXT") Z = [z1(e.insertPoint)];
+      else if (t === "3DFACE") Z = [e.firstCorner, e.secondCorner, e.thirdCorner, e.fourthCorner].map(z1); else if (t === "SPLINE") { const l = (e.fitPoints && e.fitPoints.length ? e.fitPoints : e.controlPoints || []).map(z1); if (l.length) Z = [l.reduce((a, b) => a + b, 0) / l.length]; }
+      else if (t === "LWPOLYLINE" || t === "POLYLINE") { const V = [...e.vertices].filter(v => !(v.flags & 16)).map(v => z1(v.location || v)), z = +e.elevation || (e.elevation && +e.elevation.z) || 0; Z = z && V.every(v => !v || Math.abs(v - z * f) < 1e-3) ? [z * f] : V; }
+      if (!Z || !Z.length) return; const a = Math.min(...Z), b = Math.max(...Z); if (b - a < 1) { pon1(o, a); return; } if (o.t === "polilinea" && o.v.length === Z.length) o.zs = Z.map(Math.round); else if (o.t === "linea") o.zs = Z.map(Math.round);
     }
     function flecha(e, a, b, ctx) { const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) return null; const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], t = Math.min(1.8 * ctx.e, L), w = t / 6, o = atr({t: "polilinea", cerrada: true, v: [a.slice(), [a[0] + u[0] * t - u[1] * w, a[1] + u[1] * t + u[0] * w], [a[0] + u[0] * t + u[1] * w, a[1] + u[1] * t - u[0] * w]]}, e); o.relleno = {color: o.pluma || (clases[o.clase] || {}).pluma || [0, 0, 0]}; return o; }
     function cota(e, ctx) {
@@ -277,6 +288,9 @@ async function importaDwg(archivo) {
   for (const k of R.ocultas) claseVis[k] = 2; ls("dib.clasesvis2", claseVis); const g = grupoDe(o.prefijo + "x"); if (g) { navCol[(o.destino === "capas" ? "k:" : "c:") + g] = true; ls("dib.navcol", navCol); }
   // lo que no está en la lista de «Layers to import» queda fuera de todos los viewports que ya había
   const nuevas = R.capas.map(c => c.n); for (const h of D.hojas) if (!R.hojas.includes(h)) for (const v of h.viewports || []) if (!v.capas || !v.capas.length) v.capas = D.capas.map(c => c.n).filter(n => !nuevas.includes(n));
+  const conCota = l => l.reduce((s, o) => { if (o.t === "grupo") o.objetos.forEach(x => s.add(x.cz)); else if (["linea", "polilinea", "locus", "simbolo"].includes(o.t)) s.add(o.zs ? o.zs[0] : o.cz); s.delete(undefined); return s; }, new Set()), cotas = conCota(R.capas.flatMap(c => c.objetos)).size;
   if (R.capas.length) irVista(R.capas[0].id); cambiado(); encuadrar(); const no = Object.entries(R.saltos).map(([k, n]) => n + " " + k).join(", ");
   toast(R.total + " objects imported" + (o.destino === "clases" ? " in " + Object.keys(R.clases).length + " classes" : " in " + R.capas.length + " layers") + (R.hojas.length ? " · " + R.hojas.length + " sheets" : "") + (no ? " · not imported: " + no : ""), no ? 9000 : 5000);
+  // curvas de nivel con su cota: se ofrece hacer el terreno
+  if (cotas > 2) Cuerpos.dlgTerreno(R.capas);
 }

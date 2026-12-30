@@ -89,7 +89,7 @@ const Obra = (() => {
   const modoNiv = () => opt.modoNiv === "planta" || opt.modoNiv === "alzado" ? opt.modoNiv : esc_() && esc_().corte ? "alzado" : "planta";
   const cotaCapa = () => { const c = anot ? capasDeVP(anot.vp)[0] : vista.tipo === "capa" ? capaAct() : null; return c ? +c.cota || 0 : 0; };
   function nivelEn(p) {
-    const o = nota("nivel", {p: [r3(p[0]), r3(p[1])], modo: modoNiv(), lado: opt.nivLado === "izq" ? -1 : 1}); if (o.modo === "planta") { o.z = opt.nivZ === undefined ? cotaCapa() : opt.nivZ; return o; }
+    const o = nota("nivel", {p: [r3(p[0]), r3(p[1])], modo: modoNiv(), lado: opt.nivLado === "izq" ? -1 : 1}); if (o.modo === "planta") { const t = opt.nivZ === undefined && !anot ? Cuerpos.cotaEn(p) : null; o.z = t !== null ? r3(t) : opt.nivZ === undefined ? cotaCapa() : opt.nivZ; return o; }
     if (esc_() && esc_().corte) o.ref = 0; else { const x = listaEdit().filter(q => q.t === "nivel" && q.modo === "alzado" && (q.z === undefined || q.z === null))[0]; o.ref = x ? x.ref || 0 : o.p[1]; } return o;
   }
   HX.nivel = {clic(p) { pon([nivelEn(p)]); }, tmp: p => [nivelEn(p)], ayuda: () => modoNiv() === "planta" ? "Click where the elevation is marked" : esc_() && esc_().corte ? "Click on the level: the height is read from the section" : "Click on the level: the first one is ±0,00 and the others measure from it",
@@ -110,7 +110,7 @@ const Obra = (() => {
   function ataModo(m) {
     m.querySelectorAll("[data-hs]").forEach(i => i.onchange = () => { opt[i.dataset.hs] = i.value; guardaOpt(); pintaModo(); actualizaTmp(); });
     m.querySelectorAll("[data-ht]").forEach(i => i.onchange = () => { const k = i.dataset.ht, v = i.value.trim(), num = !["ejeN", "detN"].includes(k); if (!v || num && !isFinite(pnum(v))) delete opt[k]; else opt[k] = num ? pnum(v) : v; guardaOpt(); pintaModo(); actualizaTmp(); });
-    m.querySelectorAll("[data-hb]").forEach(b => b.onclick = () => ({ret: dlgReticula, cruces: enCruces})[b.dataset.hb]());
+    m.querySelectorAll("[data-hb]").forEach(b => b.onclick = () => { const f = ({ret: dlgReticula, cruces: enCruces})[b.dataset.hb]; if (f) f(); });
   }
 
   /* ---- Object Info */
