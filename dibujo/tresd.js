@@ -252,7 +252,16 @@ const Tres = (() => {
     ctl = new OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.screenSpacePanning = true; ctl.addEventListener("change", () => { siluetas(); flechas(); pinta(); });
   }
   function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); flechas(); pinta(); }
-  function pinta() { if (ren && abiertoYa) { ren.setClearColor(fondoDibujo(), 1); matC.color.set(fondoDibujo()); ren.render(escena, cam); } }
+  function pinta() { if (ren && abiertoYa) { pagina3d(); ren.render(escena, cam); } }
+  // la hoja (vport.js), también aquí: en el plano de la pantalla y centrada en el modelo, para exportar la vista tal cual (Export Page to PDF)
+  let marcoP = null;
+  const paginaVista = () => { const v = {vista: vistaAct, dir: dirActual()}, B = baseVP({vista3d: v}), c = caja.getCenter(new THREE.Vector3()); return {vista3d: v, B, c, p: [c.dot(B.der), c.dot(B.arr)]}; };
+  function pagina3d() {
+    if (!marcoP) { marcoP = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color: 0xcacac6, depthTest: false, depthWrite: false})); marcoP.renderOrder = -10; marcoP.frustumCulled = false; escena.add(marcoP); }
+    const g = paginaDe(); marcoP.visible = g.ver !== false && !caja.isEmpty(); if (!marcoP.visible) return; const {B, c} = paginaVista(), e = capaAct().escala, w = g.papel[0] * e / 2, h = g.papel[1] * e / 2;
+    marcoP.geometry.setFromPoints([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => c.clone().addScaledVector(B.der, x * w).addScaledVector(B.arr, y * h)));
+  }
+  function encuadraPagina3() { const g = paginaDe(), e = capaAct().escala, r = div.getBoundingClientRect(), H0 = cam.userData.h || 10000; ctl.target.copy(caja.getCenter(new THREE.Vector3())); const d = new THREE.Vector3(); cam.getWorldDirection(d); const s = caja.getSize(new THREE.Vector3()); cam.position.copy(ctl.target).addScaledVector(d, -2 * (Math.max(s.x, s.y, s.z) || 1000)); cam.zoom = 0.9 * Math.min(H0 / (g.papel[1] * e), H0 * r.width / (r.height || 1) / (g.papel[0] * e)); cam.updateProjectionMatrix(); ctl.update(); pinta(); }
   const verCl = o => typeof claseVis === "undefined" || claseVis[o.clase || "l-0.05"] !== 2;
   function solidosDeCapa(c, todas) { const dz = +c.cota || 0; return solidosDe(c.objetos, []).filter(o => todas || verCl(o)).map(o => dz ? Object.assign({}, o, {_dz: dz}) : o).concat(murosDe(c, todas), escalerasDe(c, todas)); }
   // el cuerpo de las escaleras (muros.js): sus prismas, a la cota de la capa
@@ -581,7 +590,7 @@ const Tres = (() => {
   }
   // para las pruebas: punto del modelo → pantalla, y las flechas
   const _pt = p => { const q = aPant(p), r = ren.domElement.getBoundingClientRect(); return [q[0] + r.left, q[1] + r.top]; }, _fl = k => { const f = vivo.children.find(x => x.userData.fl === k).userData; return [_pt(arr3(f.c.clone().lerp(f.z, 0.8))), _pt(arr3(f.z.clone().addScaledVector(f.d, 1000)))]; };
-  return {alMomento, encuadraVP, deVP, calculaVP, dirActual, hayVista: () => !!cam, DIRS: () => Object.keys(DIRS), _pt, _fl, triangulos, cajaTri, stl, solidosVisibles: () => solidosVisibles(), refresca, marcaSel, pon3: h => { pon3(h); }, geoSolido, aristas, lineasVistas, solidosDeCapa, calculaCuch, medidas, mallaSup, herr3: () => h3, _pp: (o, i, j) => { const q = deP([o, i, j]); return _pt([q[0], q[1], q[2] + dzA()]); }, abrir, cerrar, tam, vista2d, vpALineas, abierto: () => abiertoYa, booleana, planta, solidosDe};
+  return {paginaVista, encuadraPagina3, nombreVista: () => vistaAct, alMomento, encuadraVP, deVP, calculaVP, dirActual, hayVista: () => !!cam, DIRS: () => Object.keys(DIRS), _pt, _fl, triangulos, cajaTri, stl, solidosVisibles: () => solidosVisibles(), refresca, marcaSel, pon3: h => { pon3(h); }, geoSolido, aristas, lineasVistas, solidosDeCapa, calculaCuch, medidas, mallaSup, herr3: () => h3, _pp: (o, i, j) => { const q = deP([o, i, j]); return _pt([q[0], q[1], q[2] + dzA()]); }, abrir, cerrar, tam, vista2d, vpALineas, abierto: () => abiertoYa, booleana, planta, solidosDe};
 })();
 window.Tres = Tres;
 $("bSalirAxo").onclick = () => Tres.cerrar();

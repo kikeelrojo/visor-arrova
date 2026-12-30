@@ -181,6 +181,57 @@ function asasVP(v) {
 function cajaVP(v) { const m = geoVP(v).marco; return [m[0][0], m[0][1], m[1][0], m[1][1]]; }
 function copiaVP(v) { const c = clon(v); c.id = nid(); const ids = l => { for (const o of l || []) { o.id = nid(); if (o.objetos) ids(o.objetos); } }; ids(c.anotaciones); return c; }
 
+/* ======================================================================== la hoja sobre el dibujo (Page), como en Vectorworks
+   D.pagina = {papel: [ancho, alto] mm, c: centro (mm del modelo), ver: false si no se enseña}. Va a la escala de la capa activa, solo en las capas de
+   diseño, y sirve para sacar un PDF de lo que cae dentro sin montar una lámina. Se mueve con Move Page (pulsación larga en la mano) y se
+   cambia en File › Page Setup…. Mientras un dibujo no la tenga, sale la hoja en la que cabe, centrada en él. */
+const PAGINAS = {"ISO A4": [210, 297], "ISO A3": [297, 420], "ISO A2": [420, 594], "ISO A1": [594, 841], "ISO A0": [841, 1189]};
+let PAGDEF = null;
+function cajaDibujado(solo) { let c = null; for (const k of D.capas) if (k === capaAct() || !solo && visCapa(k) !== 2) for (const o of k.objetos) { if (visCl(o) === 2) continue; escalaPintado = k.escala; const b = cajaObj(o); if (isFinite(b[0]) && isFinite(b[2])) c = c ? [Math.min(c[0], b[0]), Math.min(c[1], b[1]), Math.max(c[2], b[2]), Math.max(c[3], b[3])] : b; } return c; }
+function paginaJusta() {
+  const b = cajaDibujado(), e = capaAct().escala; if (!b) return {papel: [420, 297], c: [0, 0]};
+  const w = (b[2] - b[0]) / e, h = (b[3] - b[1]) / e, tum = w >= h, l = Object.values(PAGINAS).map(p => tum ? [p[1], p[0]] : p);
+  return {papel: (l.find(p => p[0] >= w + 10 && p[1] >= h + 10) || l[l.length - 1]).slice(), c: [r3((b[0] + b[2]) / 2), r3((b[1] + b[3]) / 2)]};
+}
+function paginaDe() { if (D.pagina) return D.pagina; const k = docId || ""; if (!PAGDEF || PAGDEF.k !== k || !PAGDEF.llena && cajaDibujado()) PAGDEF = {k, llena: !!cajaDibujado(), p: paginaJusta()}; return PAGDEF.p; }
+function cajaPagina() { const g = paginaDe(), e = capaAct().escala, w = g.papel[0] * e / 2, h = g.papel[1] * e / 2; return [g.c[0] - w, g.c[1] - h, g.c[0] + w, g.c[1] + h]; }
+function pintaPagina(T) {
+  const act = herr === "pagina"; if (anot || paginaDe().ver === false && !act) return; const c = cajaPagina(), a = T([c[0], c[3]]), b = T([c[2], c[1]]);
+  ctx.save(); ctx.setLineDash([]); ctx.strokeStyle = act ? "rgb(0,64,255)" : "#cacac6"; ctx.lineWidth = act ? 1 : 1.5; ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.restore();
+}
+function encuadraPagina() {
+  if (vista.tipo !== "capa") { encuadrar(); return; } if (window.Tres && Tres.abierto()) { Tres.encuadraPagina3(); return; }
+  const c = cajaPagina(); cx = (c[0] + c[2]) / 2; cy = (c[1] + c[3]) / 2; z = Math.min((W || 800) / (c[2] - c[0]), (H || 600) / (c[3] - c[1])) * 0.92; pedir();
+}
+async function dlgPagina() {
+  if (vista.tipo === "hoja") { editaHoja(hojaAct()); return; }
+  const g = paginaDe(), P = g.papel, tum = P[0] >= P[1], cor = [Math.min(...P), Math.max(...P)], nom = Object.keys(PAGINAS).find(k => PAGINAS[k][0] === cor[0] && PAGINAS[k][1] === cor[1]) || "Custom";
+  const r = await dialogo("Page Setup", '<label>Paper<select name="p">' + Object.keys(PAGINAS).concat("Custom").map(k => "<option" + (k === nom ? " selected" : "") + ">" + k + "</option>").join("") + '</select></label><label>Orientation<select name="o"><option value="h"' + (tum ? " selected" : "") + '>Landscape</option><option value="v"' + (tum ? "" : " selected") + '>Portrait</option></select></label>' +
+    '<label>Width (mm)<input name="w" value="' + nfmt(P[0]) + '" inputmode="decimal"></label><label>Height (mm)<input name="h" value="' + nfmt(P[1]) + '" inputmode="decimal"></label><label>Center X · Y on the drawing (mm)<span style="display:flex;gap:6px"><input name="x" value="' + nfmt(g.c[0]) + '" inputmode="decimal"><input name="y" value="' + nfmt(g.c[1]) + '" inputmode="decimal"></span></label>' +
+    '<label><input type="checkbox" name="ver"' + (g.ver === false ? "" : " checked") + '> Show page boundary</label><p class="notaVP">At the scale of the active layer (1:' + nfmt(capaAct().escala) + '). To move it: Move Page, holding down the Pan tool.</p>',
+    [["Cancel", null], ["Fit to Drawing", "ajusta"], ["OK", 1]], m => {
+      const q = n => m.querySelector('[name="' + n + '"]'), pon = () => { const x = PAGINAS[q("p").value]; if (x) { const l = q("o").value === "h"; q("w").value = nfmt(l ? x[1] : x[0]); q("h").value = nfmt(l ? x[0] : x[1]); } };
+      q("p").onchange = pon; q("o").onchange = () => { if (PAGINAS[q("p").value]) pon(); else { const a = q("w").value; q("w").value = q("h").value; q("h").value = a; } }; q("w").oninput = q("h").oninput = () => { q("p").value = "Custom"; };
+    });
+  if (!r) return; let n; if (r.v === "ajusta") n = paginaJusta(); else { const v = ["w", "h", "x", "y"].map(k => pnum(r.f[k])); if (!(v[0] >= 10 && v[1] >= 10) || !v.every(isFinite)) { toast("Check the size of the page"); return; } n = {papel: [r3(v[0]), r3(v[1])], c: [r3(v[2]), r3(v[3])]}; }
+  marca(); D.pagina = Object.assign(n, {ver: r.v === "ajusta" ? true : r.f.ver}); cambiado(); if (window.Tres && Tres.abierto()) Tres.refresca(); if (r.v === "ajusta") encuadraPagina();
+}
+// lo que cae en la página, como una lámina con un solo viewport: las capas y clases, tal como se están viendo
+function hojaRapida() {
+  const g = paginaDe(), act = capaAct(), e = act.escala, tres = window.Tres && Tres.abierto() ? Tres.paginaVista() : null, c = tres ? tres.p : g.c, w = g.papel[0] * e / 2, h = g.papel[1] * e / 2, clases = {};
+  for (const k of new Set(clasesLista().concat(Object.keys(cuentaClases()), "BIM-recintos", "None"))) { const v = k === "None" ? visCl({clase: k}) : estadoClase({clase: k}).ver; clases[k] = v === 2 ? false : v === 1 ? "gris" : true; }
+  const vis = D.capas.filter(k => estadoCapa(k).ver !== 2), v = {id: "_pagina", n: act.n, escala: e, centro: [g.papel[0] / 2, g.papel[1] / 2], recorte: rectR([c[0] - w, c[1] - h, c[0] + w, c[1] + h]), capas: vis.map(k => k.n), capasGris: vis.filter(k => estadoCapa(k).ver === 1).map(k => k.n), clases};
+  if (tres) v.vista3d = Object.assign({modo: "oculta"}, tres.vista3d); return {id: "_pagina", n: tres ? Tres.nombreVista() : act.n, papel: g.papel.slice(), viewports: [v], objetos: []};
+}
+// File › Export Page to PDF (⌘P): sin preguntar nada, con las últimas opciones de Export PDF
+async function exportaPagina() {
+  const h = vista.tipo === "hoja" ? hojaAct() : hojaRapida(), o = Object.assign({}, PDF_DEF, opt.pdf || {}, {papel: "hoja"}); let fuera = "";
+  if (vista.tipo === "capa" && !(window.Tres && Tres.abierto())) { const b = cajaDibujado(true), c = cajaPagina(); if (!b || b[0] > c[2] || b[2] < c[0] || b[1] > c[3] || b[3] < c[1]) { toast("There is nothing on the page: move it with Move Page or use File › Page Setup… › Fit to Drawing", 5000); return; } if (b[0] < c[0] - 1 || b[1] < c[1] - 1 || b[2] > c[2] + 1 || b[3] > c[3] + 1) fuera = " · part of «" + capaAct().n + "» is outside the page"; }
+  toast("Exporting…", 20000); await new Promise(res => setTimeout(res, 30));
+  try { const pdf = await hazPdf([{doc: D, h}], o); descarga(pdf.output("blob"), limpiaN(D.nombre + " " + h.n) + ".pdf", o.abrir); toast("PDF exported · " + nfmt(h.papel ? h.papel[0] : papelDe(h)[0]) + " × " + nfmt(papelDe(h)[1]) + " mm" + (vista.tipo === "capa" ? " · 1:" + nfmt(capaAct().escala) : "") + " · " + comoSalio(o) + fuera, 5000); }
+  catch (e) { console.error(e); toast("Could not export: " + (e.message || e), 6000); }
+}
+
 /* ======================================================================== Export PDF y Publish */
 const PPP = [72, 150, 200, 300, 400, 600, 1200];
 const PDF_DEF = {papel: "hoja", ajustar: true, mantenerGrosor: false, rasterizar: false, fondos: false, ppp: 300, gris: 50};
@@ -232,11 +283,10 @@ function descarga(blob, nombre, abrir) { const u = URL.createObjectURL(blob); if
 const comoSalio = o => o.rasterizar ? "rasterized at " + o.ppp + " dpi" : "vector, live text" + (o.fondos ? " · images at " + o.ppp + " dpi" : "");
 
 async function exportarPdf() {
-  if (!D.hojas.length) { toast("Create a sheet layer with viewports to export a PDF"); return; }
-  const o = Object.assign({}, PDF_DEF, opt.pdf || {}), act = vista.tipo === "hoja" ? hojaAct() : D.hojas[0];
-  const r = await dialogo("Export PDF", '<label>Sheet Layer<select name="h">' + D.hojas.map(h => '<option value="' + h.id + '"' + (h === act ? " selected" : "") + '>' + esc(h.n + (h.titulo ? " · " + h.titulo : "")) + '</option>').join("") + '</select></label><p class="notaVP">Several sheets at once: File › Publish…</p>' + opcionesPdf(o) + chkP("abrir", "Open PDF in a new tab instead of downloading", o.abrir), [["Cancel", null], ["Publish…", "pub"], ["Export", 1]], ataPpp);
+  const o = Object.assign({}, PDF_DEF, opt.pdf || {}), pag = vista.tipo === "capa" ? hojaRapida() : null, act = vista.tipo === "hoja" ? hojaAct() : pag;
+  const r = await dialogo("Export PDF", '<label>Export<select name="h">' + (pag ? '<option value="_pagina" selected>Page on the drawing · ' + esc(pag.n) + " 1:" + nfmt(capaAct().escala) + "</option>" : "") + D.hojas.map(h => '<option value="' + h.id + '"' + (h === act ? " selected" : "") + '>' + esc(h.n + (h.titulo ? " · " + h.titulo : "")) + '</option>').join("") + '</select></label><p class="notaVP">Several sheets at once: File › Publish…</p>' + opcionesPdf(o) + chkP("abrir", "Open PDF in a new tab instead of downloading", o.abrir), [["Cancel", null], ["Publish…", "pub"], ["Export", 1]], ataPpp);
   if (!r) return; leePdf(r.f, o); o.abrir = r.f.abrir; opt.pdf = o; guardaOpt(); if (r.v === "pub") { publicar(); return; }
-  const h = D.hojas.find(x => x.id === r.f.h); toast("Exporting…", 20000); await new Promise(res => setTimeout(res, 30));
+  const h = r.f.h === "_pagina" ? pag : D.hojas.find(x => x.id === r.f.h); toast("Exporting…", 20000); await new Promise(res => setTimeout(res, 30));
   const pdf = await hazPdf([{doc: D, h}], o); descarga(pdf.output("blob"), limpiaN(D.nombre + " " + h.n) + ".pdf", o.abrir); toast("PDF exported · " + comoSalio(o), 4000);
 }
 

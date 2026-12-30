@@ -77,7 +77,7 @@ function ataGrupos(p, nombres, poner, repinta) { p.querySelectorAll("[data-gr]")
 let defAtr = {};                                       // atributos para lo nuevo (paleta Atributos sin selección): vacío = por clase
 const selec = new Set();
 let portapapeles = null;
-function docNuevo(nombre) { return {formato: "arrova-dibujo", version: 1, nombre: nombre || "Untitled", plantilla: "arrova-2025", papel: [841, 594], capas: [{id: nid(), n: "1.50 planos generales", escala: 50, vis: true, objetos: []}], hojas: [], clases: {}}; }
+function docNuevo(nombre) { return {formato: "arrova-dibujo", version: 1, nombre: nombre || "Untitled", plantilla: "arrova-2025", papel: [841, 594], pagina: {papel: [420, 297], c: [0, 0]}, capas: [{id: nid(), n: "1.50 planos generales", escala: 50, vis: true, objetos: []}], hojas: [], clases: {}}; }
 const capaAct = () => D.capas.find(c => c.id === vista.capa) || D.capas[0];
 const hojaAct = () => vista.tipo === "hoja" ? D.hojas.find(h => h.id === vista.id) : null;
 function escalaAct() { if (anot) return anot.vp.escala; if (vista.tipo === "hoja") return 1; return (capaAct() || {}).escala || 100; }
@@ -450,9 +450,10 @@ function pintaLista(L, lista, T, k, e, otra, vp) {
     pintaObj(L, o, T, k, e, {color: colorDe(o, otra || (pilaGrupo.length && !enGrupo(o)), vp)});
   }
 }
-// como en Vectorworks: el espacio de dibujo (capas de diseño y 3D), en un amarillo muy claro que cansa menos la vista; las hojas son papel, blancas.
+// como en Vectorworks: las capas de diseño en planta, en un amarillo muy claro (el suyo) que cansa menos la vista y dice que se dibuja en plano; el 3D
+// y las hojas, en blanco.
 // Solo en pantalla: ni el PDF ni los archivos lo llevan. En modo oscuro el dibujo va en negativo y se queda neutro
-const FONDO_DIB = "#fbf9ea", fondoDibujo = () => document.documentElement.classList.contains("oscuro") ? "#ffffff" : FONDO_DIB;
+const FONDO_DIB = "#fafaf4", fondoDibujo = () => document.documentElement.classList.contains("oscuro") ? "#ffffff" : FONDO_DIB;
 function dibujar() {
   if (!D) return;
   const L = lienzoCanvas(ctx), fondo = vista.tipo === "capa" ? fondoDibujo() : "#ffffff";
@@ -461,7 +462,7 @@ function dibujar() {
   if (fondo !== "#ffffff") { const im = L.imagen; L.imagen = (o, T) => { im.call(L, o, T); if (!imagenDe(o)) return; const q = [[0, 0], [o.w, 0], [o.w, o.h], [0, o.h]].map(d => T([o.p[0] + d[0], o.p[1] + d[1]])); ctx.save(); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = o.opacidad == null ? 0.5 : o.opacidad; ctx.fillStyle = fondo; ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.fill(); ctx.restore(); }; }
   const T = p => aP(p[0], p[1]);
   if (vista.tipo === "capa") {
-    const act = capaAct();
+    const act = capaAct(); pintaPagina(T);
     for (const c of D.capas) { const v = estadoCapa(c).ver; if (v === 2) continue; pintaLista(L, c.objetos, T, z * c.escala, c.escala, v === 1); }
   } else {
     const h = hojaAct(); if (!h) return;
@@ -489,7 +490,7 @@ function pintaHoja(L, h, T, k, op) {
 function encuadrar() {
   let caja = null; const suma = b => { if (!isFinite(b[0])) return; caja = caja ? [Math.min(caja[0], b[0]), Math.min(caja[1], b[1]), Math.max(caja[2], b[2]), Math.max(caja[3], b[3])] : b; };
   if (vista.tipo === "hoja") { const P = papelDe(hojaAct()); caja = [0, 0, P[0], P[1]]; }
-  else { for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) for (const o of c.objetos) { escalaPintado = c.escala; suma(cajaObj(o)); } if (!caja) { const e = capaAct().escala; caja = [0, 0, 297 * e, 210 * e]; } }
+  else { for (const c of D.capas) if (c === capaAct() || visCapa(c) !== 2) for (const o of c.objetos) { escalaPintado = c.escala; suma(cajaObj(o)); } if (!caja) caja = cajaPagina(); }
   const w = Math.max(caja[2] - caja[0], 1), hh = Math.max(caja[3] - caja[1], 1);
   cx = (caja[0] + caja[2]) / 2; cy = (caja[1] + caja[3]) / 2; z = Math.min((W || 800) / w, (H || 600) / hh) * 0.88; pedir();
 }
@@ -595,6 +596,7 @@ function cajaObjVista(o) { escalaPintado = escalaAct(); const c = cajaObj(o); if
 const HERR = [
   ["sel", "Selection (V)", '<path d="M6 3l12 9-5 1 3 6-2 1-3-6-4 4z"/>'],
   ["mano", "Pan (space)", '<path d="M8 12V6a1.5 1.5 0 013 0v5m0-6a1.5 1.5 0 013 0v6m0-5a1.5 1.5 0 013 0v7c0 4-3 6-6 6s-5-2-7-5l-2-3a1.5 1.5 0 012-2l2 2"/>'],
+  ["pagina", "Move Page", '<rect x="3" y="3" width="13" height="17"/><path d="M12 14h9M18.500 11.500L21 14l-2.500 2.500"/>'],
   ["texto", "Text (T)", '<path d="M5 5h14M12 5v15M9 20h6"/>'],
   ["linea", "Line (L)", '<path d="M4 20L20 4"/>'],
   ["rect", "Rectangle (R)", '<rect x="4" y="6" width="16" height="12"/>'],
@@ -657,7 +659,7 @@ function ponHerr(h) {
 }
 /* cursor como en Vectorworks: flecha para seleccionar, mano para desplazar y una cruz pequeña y fina para dibujar con precisión */
 const CRUZ = "url(\"data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17"><path d="M8.5 0v17M0 8.5h17" stroke="#fff" stroke-width="3"/><path d="M8.5 0v17M0 8.5h17" stroke="#000" stroke-width="1"/></svg>') + "\") 8 8, crosshair";
-function ponCursor() { const cv = $("cv"); if (cv) cv.style.cursor = herr === "sel" || herr === "similar" ? "default" : herr === "mano" ? "grab" : CRUZ; }
+function ponCursor() { const cv = $("cv"); if (cv) cv.style.cursor = herr === "sel" || herr === "similar" ? "default" : herr === "mano" ? "grab" : herr === "pagina" ? "move" : CRUZ; }
 /* modos de la herramienta Polyline, como en Vectorworks (la U pasa al siguiente) */
 const MODOS_POLI = [
   ["esquina", "Corner Vertex Mode", '<path d="M3 18L9 6l6 12 6-12"/><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="18" r="1.4"/>'],
@@ -737,6 +739,7 @@ function ayuda() {
     recortar: "Click the segment to trim", desfase: pts.length ? "Click the side for the offset" : "Click the line or shape to offset", espejo: pts.length ? "Second point of the mirror axis" : "First point of the mirror axis (with the objects selected)",
     rotar: ["Rotation center (with the objects selected)", "Reference point", "Rotation (or type the angle)"][pts.length] || "", cuentagotas: "Click the object to pick up class and attributes", similar: (modoSim() === "sel" ? "Current Selection: click an object to keep only the similar ones" : "Click an object to select all the similar ones") + " · Shift: add to the selection", viewport: pts.length ? "Opposite corner of the viewport" : "First corner of the viewport on the sheet"}[herr] || "";
   if (herr === "recvp") { $("ayuda").textContent = "Corners of the crop on the sheet · double click, Enter or the first corner to finish · Esc: cancel"; return; }
+  if (herr === "pagina") { $("ayuda").textContent = (vista.tipo === "capa" ? "Drag to move the page over the drawing · size and orientation: File › Page Setup…" : "The page only moves on a design layer") + " · Esc: cancel"; return; }
   if (HX[herr]) { $("ayuda").textContent = HX[herr].ayuda() + " · Esc: cancel"; return; }
   $("ayuda").textContent = (BIM.ayudaDe(herr) || t) + (MODS[herr] || "");
 }
@@ -1202,6 +1205,7 @@ cv.addEventListener("pointerdown", ev => {
     else { if (!ev.shiftKey) selec.clear(); cajaSel = [[ev.offsetX, ev.offsetY], [ev.offsetX, ev.offsetY]]; }
     pintaPaletas(); pedir(); return;
   }
+  if (herr === "pagina") { if (vista.tipo === "capa") { const g = paginaDe(); marca(); arrastre = {pagina: [ev.offsetX, ev.offsetY], c: g.c.slice()}; } return; }
   if (herr === "reformar") { Ref.baja(ev.offsetX, ev.offsetY, ev); return; }
   const p = puntoCursor(ev.offsetX, ev.offsetY);
   if (herr === "recvp") { if (doble && pts.length > 2) terminaRecorte(); else if (pts.length > 2 && dist(p, pts[0]) <= 3 / escPx()) terminaRecorte(); else { pts.push(p); tmp = objTemporal(p); } pedir(); return; }
@@ -1221,6 +1225,7 @@ cv.addEventListener("pointermove", ev => {
   cursorUlt = [ev.offsetX, ev.offsetY];
   if (gesto && ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = dist(a, b), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; z = gesto.z * d / gesto.d; const M0 = [gesto.cx + (gesto.m[0] - W / 2) / gesto.z, gesto.cy - (gesto.m[1] - H / 2) / gesto.z]; cx = M0[0] - (m[0] - W / 2) / z; cy = M0[1] + (m[1] - H / 2) / z; pedir(); return; }
   if (arrastre && arrastre.pan) { cx = arrastre.cx - (ev.offsetX - arrastre.p[0]) / z; cy = arrastre.cy + (ev.offsetY - arrastre.p[1]) / z; pedir(); return; }
+  if (arrastre && arrastre.pagina) { D.pagina = Object.assign({}, paginaDe(), {c: [r3(arrastre.c[0] + (ev.offsetX - arrastre.pagina[0]) / z), r3(arrastre.c[1] - (ev.offsetY - arrastre.pagina[1]) / z)], ver: true}); arrastre.hecho = true; pedir(); return; }
   if (arrastre && arrastre.asa) { let p = aEdit(ev.offsetX, ev.offsetY); snapPt = imanar(p); if (snapPt) p = snapPt.p; arrastre.asa.a.set([p[0], p[1]]); arrastre.hecho = true; pedir(); return; }
   if (arrastre && arrastre.mover) {
     let p = aEdit(ev.offsetX, ev.offsetY); const s = imanar(p); snapPt = s; if (s) p = s.p;
@@ -1232,7 +1237,7 @@ cv.addEventListener("pointermove", ev => {
   if (herr === "reformar") { if (Ref.mueve(ev.offsetX, ev.offsetY)) return; snapPt = null; return; }
   if (cajaSel) { cajaSel[1] = [ev.offsetX, ev.offsetY]; pedir(); return; }
   if (trazo && trazo.id === ev.pointerId && dist(trazo.p0, [ev.offsetX, ev.offsetY]) > 10) trazo.movido = true;
-  if (herr !== "sel" && herr !== "mano") {
+  if (herr !== "sel" && herr !== "mano" && herr !== "pagina") {
     let p = puntoCursor(ev.offsetX, ev.offsetY);
     if (Object.keys(datos.fijos).length && pts.length) p = puntoDatos(p);
     if (herr === "cadena") { if (cadena && cadena._situar) { cadena.d = cadena.orient === "h" ? p[1] - cadena.pts[0][1] : p[0] - cadena.pts[0][0]; tmp = [cadena]; } else if (cadena) tmp = [Object.assign({}, cadena, {pts: cadena.pts.concat([p])})]; }
@@ -1246,7 +1251,8 @@ function finPuntero(ev) {
   ptrs.delete(ev.pointerId); if (ptrs.size < 2) gesto = null;
   if (trazo && trazo.id === ev.pointerId) { const t = trazo; trazo = null; if (t.movido && ev.type === "pointerup" && pts.length && DIBUJO.includes(herr)) { let p = puntoCursor(ev.offsetX, ev.offsetY); if (Object.keys(datos.fijos).length) p = puntoDatos(p); if (herr === "cadena") clicCadena(p); else clic(p, ev); pintaDatos(ev.offsetX, ev.offsetY); ayuda(); pedir(); return; } }
   if (arrastre && (arrastre.mover || arrastre.asa) && arrastre.hecho) { if (arrastre.asa) { const o = arrastre.asa.o; if (o.recorte) {} } cambiado(); }
-  else if (arrastre && arrastre.asa) hist.pop();
+  else if (arrastre && arrastre.pagina && arrastre.hecho) cambiado();
+  else if (arrastre && (arrastre.asa || arrastre.pagina)) hist.pop();
   if (cajaSel) {
     const [p, q] = cajaSel; const a = aEdit(Math.min(p[0], q[0]), Math.max(p[1], q[1])), b = aEdit(Math.max(p[0], q[0]), Math.min(p[1], q[1]));
     if (Math.abs(p[0] - q[0]) > 4) { escalaPintado = escalaAct(); for (const o of seleccionables()) { const c = o.recorte ? cajaPts(geoVP(o).marco) : cajaObj(o); if (c[0] >= a[0] && c[2] <= b[0] && c[1] >= a[1] && c[3] <= b[1]) selec.add(o); } }
@@ -1462,9 +1468,9 @@ function superficie(op) {
 
 /* ======================================================================== menús */
 const MENUS = {
-  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], Archivo.menu()[0], "-", ["Close", () => cerrarDibujo()], ["Save", () => Archivo.guardaTodo(), "⌘S"], ...Proy.ordenes(), ["Save As…", dlgGuardarComo], Archivo.menu()[1], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()], ...Archivo.menuInst().flatMap(x => ["-", x])],
+  archivo: () => [["New…", dlgNuevo], ["Open…", dlgAbrir, "⌘O"], Archivo.menu()[0], "-", ["Close", () => cerrarDibujo()], ["Save", () => Archivo.guardaTodo(), "⌘S"], ...Proy.ordenes(), ["Save As…", dlgGuardarComo], Archivo.menu()[1], "-", ["Project Sharing", null, "", false, Proy.menu()], "-", ["Page Setup…", dlgPagina], ["Export Page to PDF", exportaPagina, "⌘P"], ["Export PDF…", exportarPdf], ["Publish…", publicar], ["Export to Vectorworks (.vwx)", aVectorworks], ["Export DWG (AutoCAD)", exportaDwg], ["Export IFC", exportaIfc], "-", ["Export STL at Scale…", exportaStl], "-", ["Import from Vectorworks (.vwx)…", () => importaVwx()], ["Version History…", () => historial()], ...Archivo.menuInst().flatMap(x => ["-", x])],
   edicion: () => [["Undo", deshacer, "⌘Z", !hist.length], ["Redo", rehacer, "⇧⌘Z", !fut.length], "-", ["Cut", cortar, "⌘X"], ["Copy", copiar, "⌘C"], ["Paste", () => pegar(false), "⌘V", !portapapeles], ["Paste in Place", () => pegar(true), "⌥⌘V", !portapapeles], "-", ["Duplicate", () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, "⌘D"], ["Clear", borrarSel, "⌫"], "-", ["Select All", selTodo, "⌘A"]],
-  vista: () => [["Zoom", null, "", false, [["Fit to Page Area", encuadrar, "⌘4"], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], ["Create Section Viewport…", () => { if (vista.tipo !== "capa") irVista("capa"); if (window.Tres) Tres.cerrar(); ponHerr("corte"); }], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
+  vista: () => [["Zoom", null, "", false, [["Fit to Page Area", encuadraPagina, "⌘4"], ["Fit to Drawing", encuadrar], ["Zoom In", () => zoom(1.5), "⌘+"], ["Zoom Out", () => zoom(1 / 1.5), "⌘−"]]], ["Class Options", null, "", false, OPCIONES.map(([k, t]) => [(opClases() === k ? "✓ " : "   ") + t, () => { opt.clasesOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], ["Layer Options", null, "", false, OPCIONES.map(([k, t]) => [(opCapas() === k ? "✓ " : "   ") + t, () => { opt.capasOp = k; guardaOpt(); pintaPaletas(); pedir(); }])], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], "-", ["Create Viewport…", crearViewport], ["Create Section Viewport…", () => { if (vista.tipo !== "capa") irVista("capa"); if (window.Tres) Tres.cerrar(); ponHerr("corte"); }], "-", ["Go To Layer", null, "", false, [["Design Layers", () => irVista("capa")]].concat(D.hojas.map(h => ["Sheet Layer " + h.n, () => irVista(h.id)]))], ["Dark Mode", null, "", false, [["auto", "Automatic (as the Mac / iPad)"], ["claro", "Light"], ["oscuro", "Dark"]].map(([k, t]) => [((opt.tema || "auto") === k ? "✓ " : "   ") + t, () => { opt.tema = k; guardaOpt(); aplicaTema(); }])], ["Interface", null, "", false, [["auto", "Automatic (by device)"], ["escritorio", "Desktop"], ["tableta", "Tablet"], ["movil", "Phone"]].map(([k, t]) => [((opt.disp || "auto") === k ? "✓ " : "   ") + t, () => { opt.disp = k; guardaOpt(); aplicaDisp(); }])], ["Palettes", () => $("bPaletas").click()]],
   texto: () => [["Size", null, "", false, [4, 5, 6, 8, 10, 12, 14, 18, 24].map(n => [n + " pt", () => textoSel(o => o.pt = n)])], ["Font Style", null, "", false, [["Plain", () => textoSel(o => { o.negrita = false; o.cursiva = false; })], ["Bold", () => textoSel(o => o.negrita = !o.negrita), "⌘B"], ["Italic", () => textoSel(o => o.cursiva = !o.cursiva), "⌘I"]]], ["Alignment", null, "", false, [["Left", () => textoSel(o => o.alin = "izq")], ["Center", () => textoSel(o => o.alin = "centro")], ["Right", () => textoSel(o => o.alin = "der")]]], ["Spacing", null, "", false, [["Single", () => textoSel(o => o.interlineado = 1.2)], ["1 1/2", () => textoSel(o => o.interlineado = 1.8)], ["Double", () => textoSel(o => o.interlineado = 2.4)]]], ["Capitalization", null, "", false, [["UPPERCASE", () => textoSel(o => o.txt = o.txt.toUpperCase())], ["lowercase", () => textoSel(o => o.txt = o.txt.toLowerCase())], ["Sentence case", () => textoSel(o => o.txt = o.txt.charAt(0).toUpperCase() + o.txt.slice(1).toLowerCase())]]], "-", ["Edit Text", () => { const t = sel().find(o => o.t === "texto"); if (t) editaTextoEnSitio(t); }, "double tap"], ["Font: Helvetica", null, "", true]],
   modificar: () => [["Move", null, "", false, [["Move…", dlgMover, "⌘M"], ["Move by Points", () => ponHerr("moverpts")], ["Duplicate Array…", dlgMatriz]]], ["Send", null, "", false, [["Bring to Front", () => enviar("frente"), "⌘F"], ["Bring Forward", () => enviar("adelante")], ["Send Backward", () => enviar("atras")], ["Send to Back", () => enviar("fondo"), "⌘B"]]], ["Align", null, "", false, [["Left", () => alinear("izq")], ["Center (horizontal)", () => alinear("ch")], ["Right", () => alinear("der")], "-", ["Top", () => alinear("arr")], ["Center (vertical)", () => alinear("cv")], ["Bottom", () => alinear("abj")], "-", ["Distribute Horizontally (equal gaps)", () => repartir(0)], ["Distribute Vertically (equal gaps)", () => repartir(1)], ["Distribute Centers Horizontally", () => repartir(0, true)], ["Distribute Centers Vertically", () => repartir(1, true)]]], ["Rotate", null, "", false, [["Rotate Left 90°", () => transfMenu(M.girar(centroSel(), 90)), "⌘L"], ["Rotate Right 90°", () => transfMenu(M.girar(centroSel(), -90)), "⇧⌘L"], ["Rotate…", dlgGirar], "-", ["Flip Horizontal", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0], c[1] + 1])); }], ["Flip Vertical", () => { const c = centroSel(); transfMenu(M.simetria(c, [c[0] + 1, c[1]])); }]]], ["Scale Objects…", dlgEscalar], "-", ["Hatch…", dlgTrama], ["New or Edit Hatch…", () => nuevaTrama((sel()[0] && (atrib(sel()[0]).relleno || {}).trama) || "")], "-", ["Fillet", () => ponHerr("empalme")], ["Chamfer", () => ponHerr("chaflan")], ["Split", () => ponHerr("partir")], ["Connect/Combine", () => ponHerr("conectar")], ["Reshape", () => ponHerr("reformar")], ["Trim", () => ponHerr("recortar"), "⌘T"], ["Join", unir, "⌘J"], "-", ["Add Surface", () => superficie("suma")], ["Clip Surface", () => superficie("resta")], ["Intersect Surface", () => superficie("interseccion")], "-", ["Compose", componer], ["Decompose", descomponer], ["Convert", null, "", false, [["Convert to Polyline", convertirPoli], ["Convert to Lines", descomponer], ["Convert to Group", simboloAGrupo], "-", ["Convert Copy to Lines…", convertirCopiaLineas]]], ["Create Symbol…", crearSimbolo], ["Edit Symbol", () => { const o = sel().find(x => x.t === "simbolo"); if (o) editaSimbolo(o); else toast("Select a symbol"); }], "-", ["Divide…", dividir], "-", ["Group", agrupar, "⌘G"], ["Ungroup", desagrupar, "⌘U"], ["Edit Group", () => editarGrupo(), "⌘["], ["Exit Group", salirGrupo, "⌘]", !pilaGrupo.length], "-", ["Lock", () => bloquear(true), "⌘K"], ["Unlock", () => bloquear(false), "⇧⌘K"]],
   modelo: () => [["Extrude…", extruirSeleccion, "⌘E"], ["Sweep…", barrer], ["Extrude Along Path…", () => Nurbs.dlgCamino()], ["Loft Surface…", () => Nurbs.dlgLoft()], ["NURBS", null, "", false, [["Convert to NURBS Curve…", () => Nurbs.aCurvas()], ["NURBS Surface…", () => Nurbs.dlgRejilla()], ["Create Surface from Curves", () => Nurbs.dlgBordes()], ["Reshape", () => en3D("puntos")], ["Rotate 3D…", () => Nurbs.girar3D()]]], ["Shell…", () => Nurbs.dlgShell()], "-", ["Push/Pull", () => en3D("push")], "-", ["Fillet Edge", () => en3D("redondeo")], ["Chamfer Edge", () => en3D("chaflan")], "-", ["Add Solids", () => booleana("suma"), "⌥⌘A"], ["Subtract Solids…", () => booleana("resta"), "⌥⌘S"], ["Intersect Solids", () => booleana("interseccion"), "⌥⌘I"], ["Edit Solid", () => { const o = sel().find(x => x.t === "solido"); if (o) editaSolido(o); else toast("Select a solid"); }], ["Decompose Solid", descomponerSolido], "-", ["Move 3D…", mover3D, "⌥⌘M"], "-", ["Standard Views", null, "", false, VISTAS3D.map(v => [v, () => vistaEstandar(v)])], ["Convert Copy to Lines…", convertirCopiaLineas]],
@@ -1522,7 +1528,7 @@ addEventListener("keydown", ev => {
     const kc = (ev.code || "").replace("Key", "").toLowerCase();
     if (ev.altKey && kc === "c" && Proy.activo()) { ev.preventDefault(); Proy.enviar(false); return; }
     if (ev.altKey && ["a", "s", "i"].includes(kc)) { ev.preventDefault(); booleana({a: "suma", s: "resta", i: "interseccion"}[kc]); return; }
-    const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: () => Archivo.guardaTodo(), o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadrar, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo};
+    const acc = {z: () => ev.shiftKey ? rehacer() : deshacer(), s: () => Archivo.guardaTodo(), o: dlgAbrir, c: copiar, x: cortar, v: () => pegar(ev.altKey), d: () => { marca(); duplicaSel(10 * escalaAct(), -10 * escalaAct()); cambiado(); }, a: selTodo, g: agrupar, u: desagrupar, j: unir, k: () => bloquear(!ev.shiftKey), l: () => transfMenu(M.girar(centroSel(), ev.shiftKey ? -90 : 90)), e: extruirSeleccion, f: () => enviar("frente"), b: () => sel().some(o => o.t === "texto") ? textoSel(o => o.negrita = !o.negrita) : enviar("fondo"), i: () => textoSel(o => o.cursiva = !o.cursiva), "4": encuadraPagina, p: exportaPagina, t: () => ponHerr("recortar"), "[": () => editarGrupo(), "]": salirGrupo};
     if (acc[k]) { ev.preventDefault(); acc[k](); }
     return;
   }

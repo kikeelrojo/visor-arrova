@@ -126,6 +126,8 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   el cuerpo es el de la planta donde arranca). El grafismo es el de las plantas 1_100 de Lodosa. Operaciones: add_stair, update_stair,
   stair_to_floor_above. En 3D e IFC (IfcStair), prismas de `prismasEsc`; en .vwx, símbolo híbrido con IfcStair en la capa BIM. Las cuentas
   están también en a_vwx.py: si se toca una, `node servidor/construir.js && node servidor/prueba_escalera.mjs` (tienen que dar lo mismo).
+- `pagina` (del documento, opcional): `{papel: [ancho, alto] mm, c: [x, y] centro en mm del modelo, ver}`. La hoja que se ve sobre las capas de
+  diseño, a la escala de la activa (vport.js): Page Setup…, Move Page y Export Page to PDF (⌘P). Si no está, la app enseña la que ajusta.
 - Capa de diseño: `cota` (elevación, mm) y `altMuro` (altura de muro por defecto, 2700).
 - Espacios: polilíneas cerradas de la clase `BIM-recintos` con `espacio` (nombre). En .vwx son objetos Space de Vectorworks.
   Las demás polilíneas con `espacio` (esquemas de superficies) siguen siendo polilíneas.

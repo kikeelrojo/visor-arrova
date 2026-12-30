@@ -10,7 +10,7 @@ const Espacio = (() => {
   HX.lupa = {clic(p, ev) { if (ev && ev.altKey) { z /= 2; [cx, cy] = [cx + (p[0] - cx) / 2, cy + (p[1] - cy) / 2]; pedir(); return; } pts.push(p); if (pts.length < 2) { ayuda(); return; } const [a, b] = pts.map(q => anot ? geoVP(anot.vp).S(q) : q); pts = []; tmp = null; const w = Math.abs(a[0] - b[0]), h = Math.abs(a[1] - b[1]); if (w * z < 5 && h * z < 5) z *= 2; else z = Math.min(W / Math.max(w, 1e-6), H / Math.max(h, 1e-6)) * 0.95; cx = (a[0] + b[0]) / 2; cy = (a[1] + b[1]) / 2; pedir(); }, tmp: p => pts.length ? [{t: "rect", clase: "l-dotted", a: pts[0], b: p}] : null, ayuda: () => pts.length ? "Opposite corner of the area to zoom in on" : "First corner of the area to zoom in on · Alt+click: zoom out"};
   HX.locus = {clic(p) { marca(); const o = añade(nuevoObj({t: "locus", p: [r3(p[0]), r3(p[1])]})); selec.clear(); selec.add(o); cambiado(); }, tmp: () => null, ayuda: () => "Click to place a 2D locus"};
   const nuevoTool = (tras, l) => { const i = HERR.findIndex(h => h[0] === tras); HERR.splice(i + 1, 0, ...l); };
-  nuevoTool("mano", [["lupa", "Zoom", '<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L21 21M7.5 10h5M10 7.5v5"/>']]); nuevoTool("texto", [["locus", "2D Locus", '<path d="M12 5v14M5 12h14"/>']]);
+  nuevoTool("pagina", [["lupa", "Zoom", '<circle cx="10" cy="10" r="6"/><path d="M14.5 14.5L21 21M7.5 10h5M10 7.5v5"/>']]); nuevoTool("texto", [["locus", "2D Locus", '<path d="M12 5v14M5 12h14"/>']]);
 
   /* ---- qué hay en cada paleta y con qué atajo (los de Vectorworks 2025 en Mac) */
   const abre3 = h => () => en3D(h), ab = t => () => { opt.tipoAb = t; guardaOpt(); ponHerr("abertura"); basic(); };
@@ -31,9 +31,20 @@ const Espacio = (() => {
   const activa = k => k === herr || herr === "abertura" && k === (opt.tipoAb || "puerta");
   const boton = k => { const d = deH(k); return '<button ' + (ACC[k] ? "" : 'data-h="' + k + '" ') + 'data-e="' + k + '" aria-pressed="' + activa(k) + '" title="' + esc(d.t + (TECLAS[k] ? " (" + TECLAS[k] + ")" : "") + (CREAR[k] ? " · double-click: Create Object…" : "")) + '"><svg viewBox="0 0 24 24">' + d.svg + '</svg></button>'; };
   function ataBotones(p) { p.querySelectorAll("[data-e]").forEach(b => { const k = b.dataset.e; b.onclick = () => { deH(k).f(); marcaH(); }; if (CREAR[k]) b.ondblclick = ev => { ev.preventDefault(); dlgCrear(k); }; if (k === "lupa") b.ondblclick = () => zoom(2); }); }
+  /* la mano lleva dentro Move Page, como en Vectorworks: pulsación larga (o clic derecho) y se elige; queda a la vista la última usada */
+  const enMano = () => opt.enMano === "pagina" ? "pagina" : "mano";
+  function ataMano() {
+    const b = $("basic").querySelector('[data-e="' + enMano() + '"]'); if (!b) return; b.classList.add("conMas"); b.title += " · hold down for Pan / Move Page"; let t = null, largo = false;
+    const saca = () => {
+      largo = true; const v = document.querySelector(".masH"); if (v) v.remove(); const m = el("div", "masH"), r = b.getBoundingClientRect(); m.style.left = r.left + "px"; m.style.top = r.bottom + 2 + "px";
+      for (const k of ["mano", "pagina"]) { const d = deH(k), x = el("button", k === enMano() ? "on" : "", '<svg viewBox="0 0 24 24">' + d.svg + "</svg><span>" + esc(d.t) + "</span>"); x.onclick = () => { m.remove(); opt.enMano = k; guardaOpt(); ponHerr(k); basic(); }; m.appendChild(x); }
+      document.body.appendChild(m); const fuera = ev => { if (m.contains(ev.target)) return; m.remove(); removeEventListener("pointerdown", fuera, true); }; setTimeout(() => addEventListener("pointerdown", fuera, true), 0);
+    };
+    const f = b.onclick; b.onclick = () => { if (largo) { largo = false; return; } f(); }; b.onpointerdown = ev => { largo = false; if (ev.button === 0) t = setTimeout(saca, 400); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(t); b.oncontextmenu = ev => { ev.preventDefault(); saca(); largo = false; };
+  }
   function marcaH() { if (on) document.querySelectorAll("#izq [data-e]").forEach(b => b.setAttribute("aria-pressed", activa(b.dataset.e))); }
   function basic() {
-    $("basic").innerHTML = BASIC.map(boton).join(""); ataBotones($("basic")); const s = $("sets"); if (!s) return;
+    $("basic").innerHTML = BASIC.map(k => boton(k === "mano" ? enMano() : k)).join(""); ataBotones($("basic")); ataMano(); const s = $("sets"); if (!s) return;
     s.innerHTML = '<div class="setsT">' + Object.entries(SETS).map(([k, [t, , svg]]) => '<button data-set="' + k + '" title="' + t + '" class="' + (k === conjunto ? "on" : "") + '"><svg viewBox="0 0 24 24">' + svg + '</svg></button>').join("") + '<span>' + SETS[conjunto][0] + '</span></div><div class="setsH">' + SETS[conjunto][1].map(boton).join("") + '</div>';
     s.querySelectorAll("[data-set]").forEach(b => b.onclick = () => { conjunto = opt.toolset = b.dataset.set; guardaOpt(); basic(); }); ataBotones(s);
   }
@@ -54,7 +65,7 @@ const Espacio = (() => {
     const lab = (t, s) => { const x = el("label"); x.append(el("span", "", t), s); return x; }, dos = el("div", "dosL"); guarda($("selClase")); guarda($("selCapa")); guarda($("snaps")); guarda($("bOrto")); dos.append(lab("Class", $("selClase")), lab("Layer", $("selCapa")));
     const zo = el("select"); zo.id = "selZoom"; zo.title = "Current Zoom"; zo.onchange = () => { z *= +zo.value / pct(); pedir(); }; const es = el("button", "btn"); es.id = "bEscala"; es.title = "Layer Scale"; es.onclick = () => vista.tipo === "capa" ? editaCapa(capaAct()) : anot ? 0 : editaHoja(hojaAct());
     const vb = el("div", "vbar"); vb.id = "vbar"; vb.append(g("View", bt("bVAnt", "Previous View", '<path d="M14 5l-8 7 8 7z"/>', () => pasa(-1)), bt("bVSig", "Next View", '<path d="M10 5l8 7-8 7z"/>', () => pasa(1)), std), g("Layers/Classes", dos), g("Snapping", $("snaps"), $("bOrto")),
-      g("Zoom", zo, bt("bPag", "Fit to Page Area (⌘4)", '<path d="M6 3h12v18H6z"/><path d="M9 9V6h3M15 15v3h-3"/>', encuadrar), bt("bObj", "Fit to Objects (⌘6)", '<path d="M3 8V3h5M21 16v5h-5M16 3h5v5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8"/>', aObjetos)), g("Scale", es)); b.before(vb);
+      g("Zoom", zo, bt("bPag", "Fit to Page Area (⌘4)", '<path d="M6 3h12v18H6z"/><path d="M9 9V6h3M15 15v3h-3"/>', encuadraPagina), bt("bObj", "Fit to Objects (⌘6)", '<path d="M3 8V3h5M21 16v5h-5M16 3h5v5M8 21H3v-5"/><rect x="8" y="8" width="8" height="8"/>', aObjetos)), g("Scale", es), g("Page", bt("bPagS", "Page Setup…", '<path d="M5 3h9l5 5v13H5zM14 3v5h5"/><path d="M8 14h8M8 17h5" stroke-width=".7"/>', dlgPagina), bt("bPagE", "Export Page to PDF (⌘P)", '<path d="M5 3h9l5 5v3M14 3v5h5M5 3v18h6"/><path d="M16 12v8M13 17.5l3 3 3-3"/>', exportaPagina))); b.before(vb);
     // Tool bar: la barra que ya había, con los modos de la herramienta
     raiz.classList.add("vw"); const hn = el("b"); hn.id = "herrN"; $("ayuda").before(hn); const ht = el("b"); ht.id = "herrT"; b.prepend(ht); const pr = $("bProy"); guarda(pr);
     // menús en el mismo orden, con Window
