@@ -252,7 +252,7 @@ const Tres = (() => {
     ctl = new OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.screenSpacePanning = true; ctl.addEventListener("change", () => { siluetas(); flechas(); pinta(); });
   }
   function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); flechas(); pinta(); }
-  function pinta() { if (ren && abiertoYa) ren.render(escena, cam); }
+  function pinta() { if (ren && abiertoYa) { ren.setClearColor(fondoDibujo(), 1); matC.color.set(fondoDibujo()); ren.render(escena, cam); } }
   const verCl = o => typeof claseVis === "undefined" || claseVis[o.clase || "l-0.05"] !== 2;
   function solidosDeCapa(c, todas) { const dz = +c.cota || 0; return solidosDe(c.objetos, []).filter(o => todas || verCl(o)).map(o => dz ? Object.assign({}, o, {_dz: dz}) : o).concat(murosDe(c, todas), escalerasDe(c, todas)); }
   // el cuerpo de las escaleras (muros.js): sus prismas, a la cota de la capa

@@ -450,10 +450,15 @@ function pintaLista(L, lista, T, k, e, otra, vp) {
     pintaObj(L, o, T, k, e, {color: colorDe(o, otra || (pilaGrupo.length && !enGrupo(o)), vp)});
   }
 }
+// como en Vectorworks: el espacio de dibujo (capas de diseño y 3D), en un amarillo muy claro que cansa menos la vista; las hojas son papel, blancas.
+// Solo en pantalla: ni el PDF ni los archivos lo llevan. En modo oscuro el dibujo va en negativo y se queda neutro
+const FONDO_DIB = "#fbf9ea", fondoDibujo = () => document.documentElement.classList.contains("oscuro") ? "#ffffff" : FONDO_DIB;
 function dibujar() {
   if (!D) return;
-  const L = lienzoCanvas(ctx);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
+  const L = lienzoCanvas(ctx), fondo = vista.tipo === "capa" ? fondoDibujo() : "#ffffff";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = fondo; ctx.fillRect(0, 0, W, H);
+  // el papel de un PDF o una imagen puestos debajo coge el tono del fondo, sin hacer mancha blanca
+  if (fondo !== "#ffffff") { const im = L.imagen; L.imagen = (o, T) => { im.call(L, o, T); if (!imagenDe(o)) return; const q = [[0, 0], [o.w, 0], [o.w, o.h], [0, o.h]].map(d => T([o.p[0] + d[0], o.p[1] + d[1]])); ctx.save(); ctx.globalCompositeOperation = "multiply"; ctx.globalAlpha = o.opacidad == null ? 0.5 : o.opacidad; ctx.fillStyle = fondo; ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.fill(); ctx.restore(); }; }
   const T = p => aP(p[0], p[1]);
   if (vista.tipo === "capa") {
     const act = capaAct();
