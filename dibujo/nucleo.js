@@ -168,7 +168,8 @@ function puntosObj(o) {               // puntos característicos (imán)
     case "simbolo": return [o.p].concat(expandeSimbolo(o, escalaPintado).flatMap(puntosObj));
     case "cota": return [o.a, o.b];
     case "cadena": return o.pts;
-    case "cotar": case "cotang": return [o.c]; case "llamada": return [o.p];
+    case "cotar": case "cotang": return [o.c]; case "llamada": case "nivel": case "norte": case "escalag": return [o.p];
+    case "eje": case "pendiente": case "ruptura": return [o.a, o.b]; case "detalle": return esquinasRect(o);
     case "grupo": return o.objetos.flatMap(puntosObj);
     case "extrusion": return o.v.map(v => [v[0], v[1]]);
     case "solido": case "barrido": case "superficie": return (o.plano || []).flat();
@@ -183,6 +184,7 @@ function segmentosObj(o) {            // tramos rectos (imán: medios y cruces; 
   if (o.t === "escalera") return expandeEscalera(o, escalaPintado).flatMap(segmentosObj);
   if (o.t === "extrusion") return segmentosObj({t: "polilinea", v: o.v, cerrada: true});
   if (o.t === "solido" || o.t === "barrido" || o.t === "superficie") return o.plano || [];
+  if (o.t === "eje" || o.t === "ruptura" || o.t === "pendiente") return [[o.a, o.b]];
   if (o.t === "texto" || o.t === "cota" || o.t === "cadena" || ANOTX.includes(o.t)) return [];
   if (o.t === "muro") { const r = rectMuro(o); return [[o.a, o.b], [r[0], r[1]], [r[3], r[2]]]; }
   const s = recorrido(o).T.filter(t => t.l).map(t => t.l);
@@ -274,6 +276,10 @@ function transformar(o, m) {
     case "cotar": { P(o.c); const f = Math.sqrt(I.sx * I.sy); o.r *= f; o.ext = (o.ext || 0) * f; o.ang = I.espejo ? I.ang - o.ang : o.ang + I.ang; return o; }
     case "cotang": { P(o.c); o.r *= Math.sqrt(I.sx * I.sy); if (I.espejo) { const fin = I.ang - o.ini - o.barrido; o.ini = fin; } else o.ini += I.ang; return o; }
     case "llamada": P(o.p); P(o.q); return o;
+    case "eje": case "pendiente": case "ruptura": case "detalle": P(o.a); P(o.b); return o;
+    case "nivel": P(o.p); if (m[0] < -0.7) o.lado = -(o.lado || 1); return o;
+    case "norte": P(o.p); o.ang = (((I.espejo ? I.ang - (o.ang === undefined ? 90 : o.ang) : (o.ang === undefined ? 90 : o.ang) + I.ang) % 360) + 360) % 360; return o;
+    case "escalag": P(o.p); return o;
     case "muro": { P(o.a); P(o.b); for (const k of ["recrecido", "camaras"]) if (o[k]) o[k] = o[k].map(r => r.map(q => { const x = q.slice(); P(x); return x; })); if (I.espejo) { if (o.alin === "izq") o.alin = "der"; else if (o.alin === "der") o.alin = "izq"; for (const ab of o.aberturas || []) ab.abre = -(ab.abre || 1); } return o; }
     case "grupo": o.objetos = o.objetos.map(x => transformar(x, m)); return o;
     case "barrido": { P(o.c); if (I.uniforme && I.sx !== 1) { for (const q of o.v) { q[0] *= I.sx; q[1] *= I.sx; } o.z0 = (o.z0 || 0) * I.sx; } if ((o.ang || 360) < 360) o.ini = I.espejo ? I.ang - (o.ini || 0) - o.ang : (o.ini || 0) + I.ang; if (o.plano) for (const l of o.plano) { P(l[0]); P(l[1]); } return o; }
@@ -547,6 +553,7 @@ function pintaViewport(L, h, v, T, k, op) {
       for (const o of c.objetos) { if (o.t === "muro" && !o.estudio) continue; const x = opVP(o); if (x.oculto) continue; pintaObj(Lg, o, Tm, k, v.escala, x); }
     }
     L.restore();
+    for (const o of ejesDeVP(v)) pintaObj(Lg, o, Tm, k, v.escala, {color: op.color || (o._gris ? gris : null)});
     for (const o of v.anotaciones || []) { const x = vis(o); if (x === 2 || (o.estudio && !op.estudio)) continue; pintaObj(Lg, o, Tm, k, v.escala, {color: op.colorAnot ? op.colorAnot(o) : x === 1 ? gris : null, sinEstudio: !op.estudio}); }
   } finally { FAC = facVP(null); CLVP = null; }
   if (v.borde) { const at = atrib({clase: v.borde}), gu = guionesDe(at.linea); g.pol.forEach((p, i) => i ? L.lineTo(T(p)) : L.moveTo(T(p))); L.close(); if (gu === "sin") L.discard(); else L.stroke(at.lw * k * FAC.grosor, gu ? gu.map(x => x * k) : null, at.pluma); }
@@ -565,12 +572,58 @@ function rotuloVP(h, v) {
    cotar  {c, r, ang (grados), ext (lo que sale del círculo), diam, pt, texto}
    cotang {c, r (radio del arco de cota), ini, barrido, pt, texto}
    llamada {p (lo que señala), q (dónde va el texto), txt, pt, punta: "punto" | "flecha" | "nada"}: solo tramos rectos en horizontal y vertical */
-const ANOTX = ["cotar", "cotang", "llamada"];
+/* Notas y ejes (Dims/Notes y Grid Line), también a tamaño de papel:
+   eje       {a, b (clase l-eje), n (rótulo), globo: "ini" | "fin" | "ambos" | "no", diam (del globo, mm de papel), pt}
+   nivel     {p, modo: "planta" | "alzado", z (mm; vacío en alzado: la altura de p sobre ref), ref (Y del ±0,00), lado: 1 | -1, largo (mm de papel), txt, pt}
+   pendiente {a, b (hacia donde baja), valor, unidad: "%" | "°" | "1:n", txt, pt}
+   norte     {p, ang (grados: hacia dónde está el norte), r (mm de papel), pt}
+   escalag   {p, paso (mm reales por división), n (divisiones), esc (en una hoja: la escala del dibujo que mide), pt}
+   ruptura   {a, b}
+   detalle   {a, b (recuadro), n, hoja, pt} */
+const ANOTX = ["cotar", "cotang", "llamada", "eje", "nivel", "pendiente", "norte", "escalag", "ruptura", "detalle"], NOTAS = ANOTX.slice(3);
+const EJE = {diam: 7, pt: 6, linea: "ISO-10 Dashed Dotted", hombro: 2};
+const nivelDe = o => o.z !== undefined && o.z !== null ? +o.z : o.p[1] - (o.ref || 0);
+function txtNivel(mm) { const v = Math.round(mm / 10) / 100; return (v > 0 ? "+" : v < 0 ? "-" : "±") + Math.abs(v).toFixed(2).replace(".", ","); }
+function txtPendiente(o) { const v = +o.valor || 0, t = String(Math.round(v * 100) / 100).replace(".", ","); return o.txt || (o.unidad === "1:n" ? "1:" + t : o.unidad === "°" ? t + "°" : t + " %"); }
+// el rótulo que sigue: 1, 2, 3… · A, B… Z, AA… · E-1, E-2…
+function sigRotulo(n) {
+  n = String(n || ""); let m = n.match(/^(.*?)(\d+)$/); if (m) return m[1] + String(+m[2] + 1).padStart(m[2].length, "0");
+  m = n.match(/^(.*?)([A-Z]+|[a-z]+)$/); if (!m) return n ? n + "1" : "1";
+  const mi = m[2] === m[2].toLowerCase(), c = m[2].toUpperCase().split("").map(x => x.charCodeAt(0) - 65); let i = c.length - 1; while (i >= 0 && ++c[i] > 25) c[i--] = 0; if (i < 0) c.unshift(0);
+  const r = c.map(x => String.fromCharCode(65 + x)).join(""); return m[1] + (mi ? r.toLowerCase() : r);
+}
+const angEje = o => ((grad(Math.atan2(o.b[1] - o.a[1], o.b[0] - o.a[0])) % 180) + 180) % 180;
+const mismaDir = (a, b) => { const d = Math.abs(a - b) % 180; return Math.min(d, 180 - d) < 0.5; };
+// rótulo libre para un eje nuevo: sigue la serie de los paralelos a él; la primera dirección va con números y la segunda con letras
+function rotuloEje(lista, o) {
+  const E = lista.filter(x => x.t === "eje" && x !== o), usados = new Set(E.map(x => x.n)), P = E.filter(x => mismaDir(angEje(x), angEje(o)));
+  let n = P.length ? sigRotulo(P[P.length - 1].n) : E.length && E.every(x => /\d$/.test(x.n || "")) ? "A" : E.length ? "1" : Math.abs(angEje(o) - 90) < 45 ? "1" : "A"; for (let i = 0; usados.has(n) && i < 500; i++) n = sigRotulo(n); return n;
+}
+// «4000, 3x5000» → distancias
+function luces(t) { if (Array.isArray(t)) return t.map(Number).filter(x => x > 0); const out = []; for (const x of String(t || "").replace(/\s*[x×*]\s*/gi, "x").split(/[;,\s]+/).filter(Boolean)) { const m = x.match(/^(\d+)x([\d.]+)$/), d = parseFloat(m ? m[2] : x); if (d > 0) for (let i = 0; i < (m ? +m[1] : 1); i++) out.push(d); } return out; }
+/* una retícula entera: r = {x: luces entre los ejes verticales, y: entre los horizontales, vuelo, ang, nx, ny (primer rótulo), globoX, globoY}; p, el cruce de los dos primeros */
+function reticula(r, p) {
+  const X = [0], Y = [0]; for (const d of luces(r.x)) X.push(X[X.length - 1] + d); for (const d of luces(r.y)) Y.push(Y[Y.length - 1] + d);
+  const v = r.vuelo === undefined ? 1500 : +r.vuelo, g = rad(r.ang || 0), P = (x, y) => [r3(p[0] + x * Math.cos(g) - y * Math.sin(g)), r3(p[1] + x * Math.sin(g) + y * Math.cos(g))], out = [];
+  let n = r.nx || "1"; for (const x of X) { out.push({t: "eje", clase: "l-eje", a: P(x, -v), b: P(x, Y[Y.length - 1] + v), n, globo: r.globoX || "fin"}); n = sigRotulo(n); }
+  n = r.ny || "A"; for (const y of Y) { out.push({t: "eje", clase: "l-eje", a: P(-v, y), b: P(X[X.length - 1] + v, y), n, globo: r.globoY || "ini"}); n = sigRotulo(n); } return out;
+}
+function crucesEjes(E) { const out = []; for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) { const c = cruce(E[i].a, E[i].b, E[j].a, E[j].b); if (c && !out.some(q => dist(q.p, c) < 1)) out.push({p: [r3(c[0]), r3(c[1])], ang: angEje(E[i]) > 45 && angEje(E[i]) <= 135 ? angEje(E[j]) : angEje(E[i])}); } return out; }
+/* los ejes en una sección: los perpendiculares al corte, en vertical, con el globo por encima del recorte. Coordenadas del plano de la sección */
+function ejesDeVP(v) {
+  if (!v.corte || v.ejes === false) return []; const {a, b} = v.corte, L = dist(a, b) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], o0 = a[0] * u[0] + a[1] * u[1], F = cajaPts(v.recorte), e = v.escala, ya = new Set(), out = [];
+  for (const c of capasDeVP(v)) for (const o of c.objetos) {
+    if (o.t !== "eje" || o.estudio) continue; const vc = visClaseVP(v, o.clase || "l-eje"); if (vc === 2) continue; const l = dist(o.a, o.b) || 1; if (Math.abs((o.b[0] - o.a[0]) * u[0] + (o.b[1] - o.a[1]) * u[1]) / l > 0.02) continue;
+    const x = r3(((o.a[0] + o.b[0]) * u[0] + (o.a[1] + o.b[1]) * u[1]) / 2 - o0), k = o.n + "|" + Math.round(x / 10); if (x < F[0] || x > F[2] || ya.has(k)) continue; ya.add(k);
+    const n = Object.assign({}, o, {a: [x, F[1]], b: [x, F[3] + EJE.hombro * e], globo: "fin"}); delete n.id; if (vc === 1 || visCapaVP(v, c.n) === 1) n._gris = true; out.push(n);
+  } return out;
+}
 function expandeAnot(o, e) {
-  const cl = o.clase || (o.t === "llamada" ? "l-text" : "Dimension"), out = [], pt = o.pt || 6, h = pt * PT * e, b = {clase: cl}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) b[k] = o[k];
+  const cl = o.clase || (o.t === "eje" ? "l-eje" : o.t === "llamada" || NOTAS.includes(o.t) ? "l-text" : "Dimension"), out = [], pt = o.pt || 6, h = pt * PT * e, b = {clase: cl}; for (const k of ["lw", "linea", "pluma"]) if (o[k] !== undefined) b[k] = o[k];
   const lin = (a, c) => out.push(Object.assign({t: "linea", a, b: c}, b)), txt = (p, t, giro, alin) => out.push({t: "texto", clase: cl, p, txt: t, pt, giro: giro || 0, alin: alin || "centro"});
   const barra = (p, ang) => { const u = rad(ang + 45), q = 0.9 * e; lin([p[0] - q * Math.cos(u), p[1] - q * Math.sin(u)], [p[0] + q * Math.cos(u), p[1] + q * Math.sin(u)]); };
   const recto = a => { a = ((a % 360) + 360) % 360; return a > 90 && a <= 270 ? a - 180 : a > 270 ? a - 360 : a; };
+  if (NOTAS.includes(o.t)) return expandeNota(o, e, {cl, out, pt, h, b, lin, txt, recto});
   if (o.t === "cotar") {
     const u = [Math.cos(rad(o.ang)), Math.sin(rad(o.ang))], P = d => [o.c[0] + u[0] * d, o.c[1] + u[1] * d], fin = o.r + Math.max(0, o.ext || 0), m = textoMedida(o.diam ? 2 * o.r : o.r);
     lin(P(o.diam ? -o.r : 0), P(fin)); barra(P(o.r), o.ang); if (o.diam) barra(P(-o.r), o.ang);
@@ -590,6 +643,44 @@ function expandeAnot(o, e) {
     out.push({t: "texto", clase: cl, p: [q[0] + (der ? sep : -sep), q[1] - h * 0.36], txt: o.txt || "", pt, alin: der ? "izq" : "der", negrita: o.negrita, cursiva: o.cursiva});
   }
   return out;
+}
+
+function expandeNota(o, e, {cl, out, pt, h, b, lin, txt, recto}) {
+  const NEGRO = {color: [0, 0, 0]}, fig = (v, extra) => out.push(Object.assign({t: "polilinea", cerrada: true, relleno: null, v}, b, extra)), T = (p, t, alin, extra) => out.push(Object.assign({t: "texto", clase: cl, p, txt: t, pt, alin: alin || "centro"}, extra));
+  const dir = (a, c) => { const L = dist(a, c) || 1; return [(c[0] - a[0]) / L, (c[1] - a[1]) / L]; };
+  if (o.t === "eje") {
+    const u = dir(o.a, o.b), r = (o.diam || EJE.diam) / 2 * e, g = o.globo || "fin"; out.push(Object.assign({t: "linea", a: o.a, b: o.b}, cl === "l-eje" ? {} : {linea: EJE.linea}, b));
+    for (const [si, p, s] of [[g === "ini" || g === "ambos", o.a, -1], [g === "fin" || g === "ambos", o.b, 1]]) if (si) { const c = [p[0] + u[0] * r * s, p[1] + u[1] * r * s]; out.push(Object.assign({t: "circulo", c, r, relleno: null}, b, {linea: null})); T([c[0], c[1] - h * 0.36], String(o.n || ""), "centro", {negrita: true}); }
+  } else if (o.t === "nivel") {
+    const s = o.lado === -1 ? -1 : 1, t = txtNivel(nivelDe(o)) + (o.txt ? "  " + o.txt : ""), p = o.p;
+    if ((o.modo || "planta") === "planta") {
+      const r = 1.1 * e; out.push(Object.assign({t: "circulo", c: p, r, relleno: null}, b)); for (const a of [0, 180]) fig([p.slice()].concat(ptsArco(p, r, a, 90, 8)), {relleno: NEGRO});
+      T([p[0] + s * 2 * e, p[1] - h * 0.36], t, s > 0 ? "izq" : "der");
+    } else { const w = 1.1 * e, a = 1.9 * e; lin(p, [p[0] + s * (o.largo || 14) * e, p[1]]); const x = p[0] + s * 1.6 * e; fig([[x, p[1]], [x + w, p[1] + a], [x - w, p[1] + a]]); T([x + s * 1.8 * e, p[1] + 0.8 * e], t, s > 0 ? "izq" : "der"); }
+  } else if (o.t === "pendiente") {
+    const u = dir(o.a, o.b), n = [-u[1], u[0]], q = o.b, L1 = 1.8 * e, w = 0.4 * e; lin(o.a, o.b); fig([q.slice(), [q[0] - u[0] * L1 + n[0] * w, q[1] - u[1] * L1 + n[1] * w], [q[0] - u[0] * L1 - n[0] * w, q[1] - u[1] * L1 - n[1] * w]], {relleno: NEGRO});
+    const g = recto(grad(Math.atan2(u[1], u[0]))), m = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2], k = [-Math.sin(rad(g)), Math.cos(rad(g))]; txt([m[0] + k[0] * 0.8 * e, m[1] + k[1] * 0.8 * e], txtPendiente(o), g);
+  } else if (o.t === "norte") {
+    const r = (o.r || 4) * e, a = rad(o.ang === undefined ? 90 : o.ang), u = [Math.cos(a), Math.sin(a)], P = d => [o.p[0] + u[0] * d, o.p[1] + u[1] * d], c = P(r + 1.4 * e + h * 0.5);
+    out.push(Object.assign({t: "circulo", c: o.p, r, relleno: null}, b)); out.push(Object.assign({t: "linea", a: o.p.slice(), b: P(r)}, b, {lw: o.lw || 0.18})); T([c[0], c[1] - h * 0.36], "N", "centro", {negrita: true});
+  } else if (o.t === "escalag") {
+    const paso = +o.paso || 1000, d = o.esc ? paso / o.esc : paso, n = Math.max(1, Math.round(o.n || 5)), [x, y] = o.p, m = v => String(Math.round(v / 10) / 100).replace(".", ",");
+    lin([x, y], [x + d * n, y]); for (let i = 0; i <= n; i++) { lin([x + d * i, y], [x + d * i, y + 1.2 * e]); T([x + d * i, y + 2 * e], m(paso * i) + (i === n ? " m" : ""), "centro"); if (i % 2 === 0 && i < n) out.push(Object.assign({t: "linea", a: [x + d * i, y], b: [x + d * (i + 1), y]}, b, {lw: 0.35})); }
+  } else if (o.t === "ruptura") {
+    const u = dir(o.a, o.b), n = [-u[1], u[0]], m = [(o.a[0] + o.b[0]) / 2, (o.a[1] + o.b[1]) / 2], P = (x, y) => [m[0] + (u[0] * x + n[0] * y) * e, m[1] + (u[1] * x + n[1] * y) * e];
+    out.push(Object.assign({t: "polilinea", cerrada: false, v: dist(o.a, o.b) > 4 * e ? [o.a.slice(), P(-1, 0), P(-0.4, 2), P(0.4, -2), P(1, 0), o.b.slice()] : [o.a.slice(), o.b.slice()]}, b));
+  } else if (o.t === "detalle") {
+    const x0 = Math.min(o.a[0], o.b[0]), x1 = Math.max(o.a[0], o.b[0]), y0 = Math.min(o.a[1], o.b[1]), y1 = Math.max(o.a[1], o.b[1]); fig([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], {clase: "l-dotted", linea: "ISO-07 Dotted", lw: o.lw || 0.07});
+    T([x1 + 1.2 * e, y1 - h * 0.72], String(o.n || ""), "izq", {negrita: true}); if (o.hoja) T([x1 + 1.2 * e, y1 - h * 2], String(o.hoja), "izq");
+  }
+  return out;
+}
+// lo que Vectorworks no tiene igual se le pasa ya dibujado: al guardar (y en cada operación) se deja en o.objetos
+function congelaDoc(doc) {
+  const antes = D; D = doc; try {
+    const r = (l, e) => { for (const o of l || []) { if (o.t === "grupo") r(o.objetos, e); if (o.t === "tabla") o.objetos = expandeTabla(o, e); if (NOTAS.includes(o.t)) o.objetos = expandeAnot(o, e); } };
+    for (const c of doc.capas || []) r(c.objetos, c.escala); for (const h of doc.hojas || []) { r(h.objetos, 1); for (const v of h.viewports || []) { r(v.anotaciones, v.escala); const E = ejesDeVP(v); if (E.length) v.ejesV = E.flatMap(o => expandeAnot(o, v.escala)); else delete v.ejesV; } }
+  } finally { D = antes; }
 }
 
 /* ---- longitud y área de un objeto */

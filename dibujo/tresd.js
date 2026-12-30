@@ -558,7 +558,7 @@ const Tres = (() => {
       else for (const P of window.PC.intersection([[cerr(o.v.map(p => [p[0], p[1]]))].concat((o.huecos || []).map(cerr))], [[cerr(R)]])) { const x = Object.assign({}, b, {id: nid(), v: P[0].slice(0, -1)}); delete x.huecos; if (P.length > 1) x.huecos = P.slice(1).map(r => r.slice(0, -1)); out.push(x); }
     }
     const pasa = o => { const x = DWG.aPapel(o, g0.S, v.escala); return gir ? transformar(x, gir) : x; };
-    return {lineas: out.map(pasa), anot: (v.anotaciones || []).flatMap(o => ANOTX.includes(o.t) ? expandeAnot(o, v.escala) : [o]).map(pasa).concat(v.borde ? [{t: "polilinea", clase: v.borde, cerrada: true, relleno: null, v: geoVP(v).pol.map(p => p.slice())}] : [], v.rotulo ? rotuloVP(h, v).map(clon) : [])};
+    return {lineas: out.map(pasa), anot: (v.anotaciones || []).concat(ejesDeVP(v)).flatMap(o => ANOTX.includes(o.t) ? expandeAnot(o, v.escala) : [o]).map(pasa).concat(v.borde ? [{t: "polilinea", clase: v.borde, cerrada: true, relleno: null, v: geoVP(v).pol.map(p => p.slice())}] : [], v.rotulo ? rotuloVP(h, v).map(clon) : [])};
   }
   async function vpALineas(v) {
     const h = hojaAct(); if (!h || !(h.viewports || []).includes(v)) return; const w = v.corte || v.vista3d;

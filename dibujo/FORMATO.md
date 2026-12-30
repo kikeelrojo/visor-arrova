@@ -126,6 +126,16 @@ Las cotas, textos y referencias de un dibujo van como **anotaciones del viewport
   el cuerpo es el de la planta donde arranca). El grafismo es el de las plantas 1_100 de Lodosa. Operaciones: add_stair, update_stair,
   stair_to_floor_above. En 3D e IFC (IfcStair), prismas de `prismasEsc`; en .vwx, símbolo híbrido con IfcStair en la capa BIM. Las cuentas
   están también en a_vwx.py: si se toca una, `node servidor/construir.js && node servidor/prueba_escalera.mjs` (tienen que dar lo mismo).
+- `eje` (Grid Line; clase `l-eje`): `{a, b, n (rótulo), globo: "ini" | "fin" | "ambos" | "no", diam?}`. El globo va a tamaño de papel (7 mm, 6 pt) a
+  continuación del extremo. `rotuloEje` sigue la serie de los paralelos; `reticula` hace la retícula entera (op `add_grid`). En las secciones
+  salen solos los perpendiculares al corte, por encima del recorte (`ejesDeVP`; `viewport.ejes: false` los quita). IFC: IfcGrid (dos o más
+  direcciones). En .vwx, Grid Line de Vectorworks (`GridAxis`, estilo «arrova eje»); en las secciones, dibujados (`viewport.ejesV`).
+- Estructura: `extrusion` con `bim: "pilar" | "viga" | "forjado"` (y `sec`: `"circ"` o `"HEB 200"` en pilares). Medidas, siempre leídas del contorno
+  (`medidasEst`). Pilar: clase l-0.13; viga: l-dashed, con la cara superior a la altura de muro de la capa; forjado: cara superior a la cota de la capa,
+  huecos en `huecos`. Ops: add_columns, add_beam, add_slab. IFC: IfcColumn, IfcBeam, IfcSlab. En .vwx, a la capa BIM: Slab de Vectorworks (el espesor lo
+  coge del estilo «Forjado N mm») y símbolos híbridos para pilares y vigas.
+- Notas a tamaño de papel (nucleo.js, `expandeNota`): `nivel`, `pendiente`, `norte`, `escalag`, `ruptura`, `detalle`; campos, en el comentario de `ANOTX`.
+  Al guardar se dejan dibujadas en `objetos` (`congelaDoc`) y así pasan a .vwx, como grupo. Herramientas y Object Info de todo esto: constru.js.
 - `pagina` (del documento, opcional): `{papel: [ancho, alto] mm, c: [x, y] centro en mm del modelo, ver}`. La hoja que se ve sobre las capas de
   diseño, a la escala de la activa (vport.js): Page Setup…, Move Page y Export Page to PDF (⌘P). Si no está, la app enseña la que ajusta.
 - Capa de diseño: `cota` (elevación, mm) y `altMuro` (altura de muro por defecto, 2700).

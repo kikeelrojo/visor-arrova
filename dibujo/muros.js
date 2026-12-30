@@ -701,3 +701,32 @@ function validaEsc(o) {
   for (const [k, n] of [["ancho", "width"], ["huella", "tread"], ["h", "height"]]) if (!(+o[k] > 0)) return n + " must be greater than 0";
   return null;
 }
+
+/* ======================================================================== estructura: pilares, vigas y forjados
+   Son extrusiones ({t: "extrusion", v, z0, h}) con `bim`: "pilar" | "viga" | "forjado": se dibujan, se cortan y se editan como cualquier sólido, y salen
+   al IFC y a Vectorworks como lo que son. `sec`: "circ" o un perfil («HEB 160») en los pilares; las medidas se leen siempre del contorno */
+const EST = {pilar: {w: 300, d: 300}, viga: {w: 300, d: 300}, forjado: {h: 300}, nombre: {pilar: "Column", viga: "Structural Member", forjado: "Slab"}};
+const HEB = {100: [100, 100, 6, 10], 120: [120, 120, 6.5, 11], 140: [140, 140, 7, 12], 160: [160, 160, 8, 13], 180: [180, 180, 8.5, 14], 200: [200, 200, 9, 15], 220: [220, 220, 9.5, 16], 240: [240, 240, 10, 17], 260: [260, 260, 10, 17.5], 280: [280, 280, 10.5, 18], 300: [300, 300, 11, 19]};
+const gira2 = (l, p, ang) => { const c = Math.cos(rad(ang || 0)), s = Math.sin(rad(ang || 0)); return l.map(q => [r3(p[0] + q[0] * c - q[1] * s), r3(p[1] + q[0] * s + q[1] * c)]); };
+function contornoPilar(p, m) {
+  const w = m.w || EST.pilar.w, d = m.d || w; if (m.sec === "circ") return gira2(Array.from({length: 48}, (_, i) => [w / 2 * Math.cos(2 * Math.PI * i / 48), w / 2 * Math.sin(2 * Math.PI * i / 48)]), p, 0);
+  const k = /^HEB (\d+)$/.exec(m.sec || ""); if (k && HEB[k[1]]) { const [h, b, tw, tf] = HEB[k[1]], x = b / 2, y = h / 2, a = tw / 2, z = y - tf; return gira2([[-x, -y], [x, -y], [x, -z], [a, -z], [a, z], [x, z], [x, y], [-x, y], [-x, z], [-a, z], [-a, -z], [-x, -z]], p, m.ang); }
+  return gira2([[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]], p, m.ang);
+}
+const nuevoPilar = (p, m, h) => { const o = {t: "extrusion", bim: "pilar", clase: m.clase || "l-0.13", v: contornoPilar(p, m), z0: m.z0 || 0, h: m.h || h || MURO.alt}; if (m.sec) o.sec = m.sec; return o; };
+const nuevaViga = (a, b, m, alt) => { const L = dist(a, b) || 1, n = [-(b[1] - a[1]) / L * m.w / 2, (b[0] - a[0]) / L * m.w / 2], sup = m.sup === undefined || m.sup === null ? alt || MURO.alt : m.sup; return {t: "extrusion", bim: "viga", clase: m.clase || "l-dashed", relleno: null, v: [[a[0] - n[0], a[1] - n[1]], [b[0] - n[0], b[1] - n[1]], [b[0] + n[0], b[1] + n[1]], [a[0] + n[0], a[1] + n[1]]].map(q => q.map(r3)), z0: r3(sup - m.d), h: m.d}; };
+const nuevoForjado = (v, m) => ({t: "extrusion", bim: "forjado", clase: m.clase || "l-0.05", relleno: null, v: v.map(q => [r3(q[0]), r3(q[1])]), z0: r3((m.sup || 0) - m.h), h: m.h});
+// medidas de un pilar o una viga leídas de su contorno: centro, ancho, canto en planta y giro (o los extremos del eje)
+function medidasEst(o) {
+  const v = o.v, n = v.length; if (o.bim === "viga" && n === 4) { const m = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; return {a: m(v[0], v[3]), b: m(v[1], v[2]), w: dist(v[0], v[3]), d: o.h}; }
+  if (o.sec === "circ") { const c = cajaPts(v); return {c: [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2], w: c[2] - c[0], d: c[2] - c[0], ang: 0}; }
+  const e = n === 4 ? [v[0], v[1], v[2], v[3]] : n === 12 ? [v[0], v[1], v[6], v[7]] : null; if (!e) return null;
+  return {c: [(e[0][0] + e[2][0]) / 2, (e[0][1] + e[2][1]) / 2], w: dist(e[0], e[1]), d: dist(e[1], e[2]), ang: ((grad(Math.atan2(e[1][1] - e[0][1], e[1][0] - e[0][0])) % 360) + 360) % 360};
+}
+// contorno exterior de los muros que rodean p (sin contar puertas ni ventanas): el borde del forjado
+function contornoMuros(lista, p) {
+  const M = lista.filter(o => o.t === "muro" && !o.estudio && dist(o.a, o.b) > 1e-6); if (!M.length) return null; let P;
+  try { P = window.PC.union(...M.map(w => { const c = typeof cuerpoCompleto === "function" ? cuerpoCompleto(w, M) : cuerpoMuro(w, M); return [c.map(q => [q[0], q[1]]).concat([[c[0][0], c[0][1]]])]; })); } catch (e) { return null; }
+  const R = P.map(x => x[0].slice(0, -1)).filter(r => !p || dentro(p, r)).sort((a, b) => Math.abs(areaObj({t: "polilinea", cerrada: true, v: b})) - Math.abs(areaObj({t: "polilinea", cerrada: true, v: a})))[0]; if (!R) return null;
+  return R.filter((q, i) => distSeg(q, R[(i + R.length - 1) % R.length], R[(i + 1) % R.length]) > 0.5);
+}

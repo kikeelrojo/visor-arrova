@@ -234,7 +234,7 @@ cad.textStyles.add(s);
             L.addViewport(w); cuenta.viewports++;
           }
           // anotaciones del viewport: en la hoja, en mm de papel
-          if ((v.anotaciones || []).length) { FAC = facVP(null); const g0 = v.giro ? geoVP(Object.assign({}, v, {giro: 0})) : g, R = v.giro ? M.girar(v.centro, v.giro) : null, mm = v.anotaciones.flatMap(o => ANOTX.includes(o.t) ? expandeAnot(o, v.escala) : [o]).map(o => { const x = aPapel(o, g0.S, v.escala); return R ? transformar(x, R) : x; }); espacio(B, 0, 1).lista(mm); }
+          const anotV = (v.anotaciones || []).concat(ejesDeVP(v)); if (anotV.length) { FAC = facVP(null); const g0 = v.giro ? geoVP(Object.assign({}, v, {giro: 0})) : g, R = v.giro ? M.girar(v.centro, v.giro) : null, mm = anotV.flatMap(o => ANOTX.includes(o.t) ? expandeAnot(o, v.escala) : [o]).map(o => { const x = aPapel(o, g0.S, v.escala); return R ? transformar(x, R) : x; }); espacio(B, 0, 1).lista(mm); }
           if (v.borde) espacio(B, 0, 1).lista([{t: "polilinea", clase: v.borde, cerrada: true, relleno: null, v: g.pol.map(p => p.slice())}]);
           if (v.rotulo) espacio(B, 0, 1).lista(rotuloVP(h, v));
         }

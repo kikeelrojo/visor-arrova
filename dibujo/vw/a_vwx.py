@@ -23,6 +23,10 @@ IN = 25.4
 AVISOS = []
 
 
+NOTAS = ("eje", "nivel", "pendiente", "norte", "escalag", "ruptura", "detalle")
+LIB_EJE = "/Applications/Vectorworks 2025/Libraries/Annotations/Grid Line (styles)/Grid Line.vwx"
+
+
 def _mils(mm):
     return int(round(float(mm) / 0.0254))
 
@@ -378,7 +382,7 @@ class Conv:
                     usadas.add(o["clase"])
                 if o.get("t") == "escalera":
                     usadas.update(("l-0.05", "l-dashed"))
-                if o.get("t") in ("grupo", "tabla"):
+                if o.get("t") in ("grupo", "tabla") + NOTAS:
                     recoge(o.get("objetos"))
         for c in self.doc.get("capas", []):
             recoge(c.get("objetos"))
@@ -390,6 +394,7 @@ class Conv:
             recoge(h.get("objetos"))
             for v in h.get("viewports", []):
                 recoge(v.get("anotaciones"))
+                recoge(v.get("ejesV"))
         usadas.add("Dimension")
         existentes = set(vs.ClassList(i) for i in range(1, vs.ClassNum() + 1))
         for c in sorted(usadas | set((self.doc.get("clases") or {}).keys())):
@@ -413,6 +418,7 @@ class Conv:
                 vs.SetClFPat(c, 0)
             vs.SetClUseGraphic(c, bool(d.get("usa_graficos", True)))
             _aviso("clase «%s» %s" % (c, "actualizada" if c in existentes else "creada"))
+        vs.NameClass("None")                                   # crear una clase la deja activa, y lo que se dibuja solo (el borde de un forjado) la cogería
 
     # ---------------------------------------------------------- objetos
     def _atributos(self, h, o):
@@ -425,7 +431,7 @@ class Conv:
         vs.SetFillColorByClass(h)
         if o.get("lw") is not None:
             vs.SetLW(h, _mils(o["lw"]))
-        if o.get("linea") is not None:
+        if "linea" in o:                                        # null: continua, aunque la clase no lo sea (como en la app)
             vs.SetLSN(h, _tipo_linea(o["linea"]))
         if o.get("pluma") is not None:
             vs.SetPenFore(h, _c16(o["pluma"]))
@@ -565,7 +571,7 @@ class Conv:
                 _aviso("no ha salido la operación «%s» del sólido %s" % (o["op"], o.get("id")))
                 return None
         elif t == "extrusion":
-            z0 = float(o.get("z0", 0))
+            z0 = float(o.get("z0") or 0)
             vs.BeginXtrd(z0, z0 + float(o["h"]))
             vs.ClosePoly()
             vs.BeginPoly()
@@ -597,6 +603,8 @@ class Conv:
             return self.cota_curva(o, T, k)
         elif t == "llamada":
             return self.objeto({"t": "grupo", "clase": o.get("clase") or "l-text", "objetos": self._llamada(o)}, T, k)
+        elif t in NOTAS:                                       # vienen ya dibujadas de la app (congelaDoc en nucleo.js)
+            return self.objeto({"t": "grupo", "clase": o.get("clase") or "l-text", "nombre": o.get("nombre"), "objetos": o.get("objetos") or []}, T, k)
         elif t == "escalera":
             return self.objeto({"t": "grupo", "clase": "None", "nombre": o.get("nombre"), "objetos": escalera_lineas(o, getattr(self, "ctx", 50.0))}, T, k)
         elif t == "simbolo":
@@ -845,7 +853,7 @@ class Conv:
         # las capas BIM, antes: las nuevas van encima, y en la app los muros se pintan primero y lo dibujado va por delante (una puerta
         # corredera dentro del muro, una bajante, un registro)
         for c in self.doc.get("capas", []):
-            if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada") or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
+            if any(not o.get("estudio") and (o.get("t") == "muro" or (o.get("t") == "extrusion" and o.get("bim")) or (o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada") or (o.get("clase") == "BIM-recintos" and o.get("espacio"))) for o in c.get("objetos", [])):
                 vs.Layer(self._nombre_bim(c["n"]))
         for c in self.doc.get("capas", []):
             vs.Layer(c["n"])
@@ -857,7 +865,7 @@ class Conv:
             except Exception:
                 _aviso("no se pudo poner la cota de la capa %s" % c["n"])
             self.ctx = float(c.get("escala", 100))
-            muros, espacios, escaleras = [], [], []
+            muros, espacios, escaleras, estr, ejes = [], [], [], [], []
             for o in c.get("objetos", []):
                 if o.get("estudio"):
                     continue                                   # de estudio: no sale
@@ -867,14 +875,21 @@ class Conv:
                 if o.get("t") == "escalera" and (o.get("caso") or "arranque") != "llegada":
                     escaleras.append(o)                        # con su cuerpo: a la capa BIM. La de llegada es solo dibujo
                     continue
+                if o.get("t") == "extrusion" and o.get("bim"):
+                    estr.append(o)
+                    continue
+                if o.get("t") == "eje":
+                    ejes.append(o)
+                    continue
                 if o.get("clase") == "BIM-recintos" and o.get("espacio") and o.get("t") == "polilinea":
                     espacios.append(o)
                     continue
                 if o.get("t") in ("cota", "cadena", "cotar", "cotang", "llamada") or (o.get("t") == "texto" and not o.get("en_modelo")):
                     _aviso("%s «%s» en la capa de diseño: se pasa igual (debería ir como anotación)" % (o.get("t"), o.get("id")))
                 self.objeto(o, lambda p: (float(p[0]), float(p[1])))
-            if muros or espacios or escaleras:
-                self.bim.append((c, muros, espacios, escaleras, alt))
+            self.ejes(ejes)
+            if muros or espacios or escaleras or estr:
+                self.bim.append((c, muros, espacios, escaleras, estr, alt))
         self.capas_bim()
         if not self.doc.get("capas"):
             vs.Layer("_base")
@@ -893,7 +908,7 @@ class Conv:
         plantas y sin tener que asignar capas. Los viewports de cada capa de la app muestran también su capa BIM."""
         self.capa_bim = {}
         self.pisos = []
-        for i, (c, muros, espacios, escaleras, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
+        for i, (c, muros, espacios, escaleras, estr, alt) in enumerate(sorted(self.bim, key=lambda x: float(x[0].get("cota") or 0))):
             n = self._nombre_bim(c["n"])
             vs.Layer(n)
             L = vs.GetLayerByName(n)
@@ -907,6 +922,8 @@ class Conv:
             self.ctx = float(c.get("escala", 100))
             if muros:
                 self.muros(muros, alt)
+            for o in sorted(estr, key=lambda x: {"forjado": 0, "viga": 1}.get(x["bim"], 2)):
+                self.estructura(o)
             for o in escaleras:
                 self.escalera(o)
             for k, o in enumerate(espacios):
@@ -1357,6 +1374,170 @@ class Conv:
         self.cuenta["puertas" if pio == "Door" else "ventanas"] = self.cuenta.get("puertas" if pio == "Door" else "ventanas", 0) + 1
         return h
 
+    # ---------------------------------------------------------- ejes y estructura
+    def _estilo_eje(self):
+        """El estilo «arrova eje» de Grid Line: el de la biblioteca de Vectorworks (sin estilo no lleva globo) con el globo de la app,
+        7 mm y rótulo Helvetica Bold de 6 pt. Se crea una vez por archivo. Ojo: vs.UpdatePIOFromStyle tira Vectorworks."""
+        n = "arrova eje"
+        if vs.GetObject(n):
+            return n
+        try:
+            lid, num = vs.BuildResourceListN(16, LIB_EJE)
+            i = next((j for j in range(1, num + 1) if vs.GetNameFromResourceList(lid, j) == "Grid Line"), 0)
+            s = vs.ImportResourceToCurrentFile(lid, i) if i else None
+            if not s:
+                return None
+            vs.SetName(s, n)
+            pio, activa = vs.FInSymDef(s), vs.ActiveClass()
+            # la línea, por clase: un tipo de línea puesto en el objeto no lo aplica (GridLineStyle no hace nada por script)
+            if not vs.GetObject("l-eje"):
+                i = vs.Name2Index("ISO-10 Dashed Dotted")
+                vs.NameClass("l-eje")
+                vs.SetClLW("l-eje", _mils(0.05))
+                vs.SetClLSN("l-eje", -i if i else 2)
+                vs.SetClUseGraphic("l-eje", True)
+            for k, v in (("GridLineClass", "l-eje"), ("GridLineStyleByClass", "True"), ("GridLineWeightByClass", "True"), ("GridLineColorByClass", "True"),
+                         ("ShoulderLengthAtStart", "0"), ("ShoulderLengthAtEnd", "0")):
+                vs.SetRField(pio, "GridAxis", k, v)
+            g = vs.FInGroup(pio)
+            x, hs = vs.FInGroup(g), []
+            while x:
+                hs.append(x)
+                x = vs.NextObj(x)
+            for x in hs:
+                t = vs.GetTypeN(x)
+                if t == 6:
+                    (a, b), (c, d) = vs.GetBBox(x)
+                    f = 7.0 / abs(c - a)
+                    vs.HScale2D(x, 0, 0, f, f, False)
+                    vs.SetLW(x, _mils(0.05))
+                    vs.SetFPat(x, 0)
+                elif t == 10:
+                    m = vs.GetTextLength(x)
+                    vs.SetTextFont(x, 0, m, vs.GetFontID("Helvetica"))
+                    vs.SetTextStyle(x, 0, m, 1)
+                    vs.SetTextSize(x, 0, m, 0.12)
+                    (a, b), (c, d) = vs.GetBBox(x)             # la unidad depende de la escala de la capa: se ajusta a los 2,1 mm de alto de los 6 pt
+                    vs.SetTextSize(x, 0, m, 0.12 * 2.0955 / (abs(d - b) or 2.0955))
+                    (a, b), (c, d) = vs.GetBBox(x)
+                    cx = 3.5 if vs.GetText(x) == "Label" else 8 + abs(c - a) / 2
+                    vs.HMove(x, cx - (a + c) / 2, -(b + d) / 2)
+            vs.NameClass(activa)
+            vs.UpdateStyledObjects(n)
+            return n
+        except Exception as e:
+            _aviso("no se pudo preparar el estilo de los ejes: %s" % e)
+            return None
+
+    def ejes(self, lista):
+        """Grid Line de Vectorworks (GridAxis), con su rótulo y su globo. Si no está su estilo, dibujados."""
+        if not lista:
+            return
+        est, hs = self._estilo_eje(), []
+        activa = vs.ActiveClass()
+        if est:
+            vs.NameClass("l-eje")                              # nacen ya en su clase: los que no cambian de globo no rehacen la línea después
+        for o in lista:
+            h = None
+            if est:
+                vs.BeginPoly()
+                for p in ((o["b"], o["a"]) if o.get("globo") == "ini" else (o["a"], o["b"])):   # el globo, siempre al final: un eje con el lado del estilo (Start) no rehace su línea
+                    vs.AddPoint(float(p[0]), float(p[1]))
+                vs.EndPoly()
+                h = vs.CreateCustomObjectPath("GridAxis", vs.LNewObj(), None)
+            if not h:
+                self.objeto(o, lambda p: (float(p[0]), float(p[1])))
+                continue
+            vs.SetPluginStyle(h, est)
+            vs.SetClass(h, o.get("clase") or "l-eje")
+            hs.append((h, o))
+        vs.NameClass(activa)
+        if not hs:
+            return
+        vs.UpdateStyledObjects(est)
+        for h, o in hs:
+            campos = {"Label": str(o.get("n") or ""), "ShowBubbleAt": {"ambos": "Both Ends", "no": "None"}.get(o.get("globo"), "End Point"),
+                      "ShoulderLengthAtStart": "0", "ShoulderLengthAtEnd": "0", "BubbleScaleFactor": "%g" % (float(o.get("diam") or 7) / 7.0)}
+            for k, v in campos.items():
+                vs.SetRField(h, "GridAxis", k, v)
+            vs.ResetObject(h)
+            _ifc(h, "IfcGridAxis", str(o.get("n") or ""))
+            self.cuenta["ejes"] = self.cuenta.get("ejes", 0) + 1
+
+    def estructura(self, o):
+        """Forjado: Slab de Vectorworks con su espesor y sus huecos. Pilar y viga: símbolo híbrido (en planta, su contorno con el relleno de la
+        app; en 3D, su extrusión), IfcColumn e IfcBeam."""
+        pol = [(float(v[0]), float(v[1])) for v in o["v"]]
+        z0, alto, b = float(o.get("z0") or 0), float(o["h"]), o["bim"]
+
+        def poli(ps):
+            vs.ClosePoly()
+            vs.BeginPoly()
+            for p in ps:
+                vs.AddPoint(p[0], p[1])
+            vs.EndPoly()
+            return vs.LNewObj()
+        if b == "forjado":
+            # el espesor solo lo coge del estilo que esté puesto al crearlo (SetComponentWidth no rehace la geometría), y los huecos, del contorno
+            est = "Forjado %g mm" % alto
+            st = vs.GetObject(est)
+            if not st:
+                st = vs.CreateSlabStyle(est)
+                vs.SetComponentWidth(st, 1, alto)
+            prev = vs.GetSlabPreferencesStyle()
+            vs.SetSlabPreferencesStyle(vs.Name2Index(est))
+            perfil = poli(pol)
+            if o.get("huecos"):
+                r = vs.ConvertToPolyline(perfil)
+                perfil = r or vs.LNewObj()
+                for q in o["huecos"]:
+                    vs.AddHole(perfil, poli([(float(v[0]), float(v[1])) for v in q]))
+            h = vs.CreateSlab(perfil)
+            vs.SetSlabPreferencesStyle(prev)
+            if not h:
+                _aviso("no se pudo crear el forjado %s como Slab" % o.get("id"))
+                return None
+            vs.SetSlabStyle(h, vs.Name2Index(est))
+            vs.SetSlabHeight(h, z0 + alto)
+            vs.ResetObject(h)
+            self._atributos(h, o)
+            _ifc(h, "IfcSlab", o.get("nombre") or "Forjado %d mm" % round(alto))
+            self.cuenta["forjados"] = self.cuenta.get("forjados", 0) + 1
+            return h
+        xs, ys = [p[0] for p in pol], [p[1] for p in pol]
+        c = ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+        w, d = max(xs) - min(xs), max(ys) - min(ys)
+        # los iguales comparten símbolo
+        rel = tuple((round(p[0] - c[0], 1), round(p[1] - c[1], 1)) for p in pol)
+        k = (b, rel, round(z0, 1), round(alto, 1), repr([o.get(x) for x in ("clase", "relleno", "lw", "linea", "pluma")]))
+        self.simb_est = getattr(self, "simb_est", {})
+        nom = self.simb_est.get(k)
+        if not nom:
+            if b == "pilar":
+                base = "Pilar " + (o["sec"] if str(o.get("sec") or "").startswith("HEB") else "Ø%g" % round(w) if o.get("sec") == "circ" else "%gx%g" % (round(math.dist(pol[0], pol[1])), round(math.dist(pol[1], pol[2]))))
+            else:
+                base = "Viga %gx%g L%g" % (round(math.dist(pol[0], pol[3])) if len(pol) == 4 else round(min(w, d)), round(alto), round(math.dist(pol[0], pol[1])) if len(pol) == 4 else round(max(w, d)))
+            nom, i = base, 2
+            while vs.GetObject(nom):
+                nom, i = "%s (%d)" % (base, i), i + 1
+            vs.BeginSym(nom)
+            h = poli(rel)
+            self._atributos(h, dict(o, t="polilinea", cerrada=True, id=None, nombre=None))
+            vs.SetPlanarRef(h, 0)                              # plano de pantalla: es el 2D del símbolo
+            vs.BeginXtrd(z0, z0 + alto)
+            poli(rel)
+            vs.EndXtrd()
+            self._atributos(vs.LNewObj(), dict(o, relleno={"color": [255, 255, 255]}, id=None, nombre=None))
+            vs.EndSym()
+            self.simb_est[k] = nom
+        vs.Symbol(nom, c, 0)
+        h = vs.LNewObj()
+        vs.SetClass(h, o.get("clase") or "None")
+        _ifc(h, "IfcColumn" if b == "pilar" else "IfcBeam", o.get("nombre") or nom.split(" (")[0])
+        n = "pilares" if b == "pilar" else "vigas"
+        self.cuenta[n] = self.cuenta.get(n, 0) + 1
+        return h
+
     def escalera(self, o):
         """Escalera con cuerpo: símbolo híbrido (en planta, el dibujo de la app; en 3D, su sólido), IfcStair. El punto de inserción es el
         arranque. Se edita como símbolo; para cambiar peldaños o alturas, en la app."""
@@ -1554,7 +1735,7 @@ class Conv:
         A.k_long = 1.0                                        # en el espacio ampliado las longitudes de modelo no cambian
         self.ctx = e
         borde = [{"t": "polilinea", "cerrada": True, "clase": v["borde"], "relleno": None, "v": [list(p) for p in poli]}] if v.get("borde") else []
-        for o in (v.get("anotaciones") or []) + borde:
+        for o in (v.get("anotaciones") or []) + (v.get("ejesV") or []) + borde:
             if o.get("estudio"):
                 continue
             hs = self.objeto(o, A, e)
@@ -1713,6 +1894,6 @@ def convertir(ruta_json, guardar=None, ruta_biblioteca=None):
     if guardar:
         vs.DSelectAll()
         r["guardado"] = vs.SaveActiveDocument(guardar)
-    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios") or c.cuenta.get("escaleras"))    # entonces dib_cola deja también el .ifc (ifc.js)
+    r["bim"] = bool(c.cuenta.get("muros") or c.cuenta.get("espacios") or c.cuenta.get("escaleras") or c.cuenta.get("pilares") or c.cuenta.get("vigas") or c.cuenta.get("forjados"))    # entonces dib_cola deja también el .ifc (ifc.js)
     r["pisos"] = getattr(c, "pisos", [])
     return r

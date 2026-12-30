@@ -4,7 +4,7 @@
    entero o no se aplica; nunca se toca un objeto bloqueado. Además: describir, comprobar, SVG y segmentos del plano de fondo. */
 const Ops = (() => {
   const LISTA_OPS = {
-    add: "Add an object {target, object} → its id. target: {layer} (design layer name or id), {sheet} (sheet layer), or {sheet, viewport} (annotation of that viewport). Object fields as in FORMATO.md (mm).",
+    add: "Add an object {target, object} → its id. target: {layer} (design layer name or id), {sheet} (sheet layer), or {sheet, viewport} (annotation of that viewport). Object fields as in FORMATO.md (mm). Notes at paper size: nivel {p, modo: planta|alzado, z (mm), ref, lado, txt} (elevation benchmark) · pendiente {a, b (downhill), valor, unidad: %|°|1:n} · norte {p, ang} · escalag {p, paso, n, esc} (scale bar) · ruptura {a, b} (break line) · detalle {a, b, n, hoja} (detail callout).",
     update: "Change fields {id, set: {...}, unset: [fields]}.",
     delete: "Delete objects {ids}.",
     move: "Move objects {ids, dx, dy}.",
@@ -25,6 +25,10 @@ const Ops = (() => {
     add_stair: "Add a stair {layer (where it starts), start: [x,y], direction (degrees, the way the first flight goes up), width? (900), tread? (270), height? (default: up to the elevation of the next layer), risers? (default: 2R + T closest to 640, risers of 185 mm at most), flights?: [treads of each flight] (default: one straight flight), turns?: [between flights: left|right|straight|u-left|u-right], gap? (between the two flights of a U turn), align? (center|left|right: the start point is on the centre or on an edge), representation? (lowest: seen up to the cut, the rest dashed | middle: up to a diagonal cut and, from there, the one arriving from below | top: whole, 2D only), cut? (height of the cut plane, 1500), above_cut? (outline|treads|none), slab? (thickness)} → id. Risers = treads + landings + 1.",
     update_stair: "Change a stair {id, set: {any field of add_stair}}. Changing risers alone puts or takes the treads in the last flight.",
     stair_to_floor_above: "Show a stair on the layer it arrives at {id, layer? (default: next layer up)}: the whole stair as seen from above (representation top, 2D only) → id.",
+    add_grid: "Add a structural grid (Grid Line objects) {layer, origin: [x,y] (crossing of the first two axes), x: [spans between the vertical axes, mm], y: [spans between the horizontal ones], overhang? (1500), angle?, first_x? (\"1\"), first_y? (\"A\"), bubble_x? , bubble_y? (start|end|both|none)} → ids. A single axis: add {t: \"eje\", a, b, n (label), globo: \"ini\"|\"fin\"|\"ambos\"|\"no\"}. Axes show up by themselves in the section viewports.",
+    add_columns: "Add columns {layer, points: [[x,y],…] or at_grid: true (every crossing of the grid), width? (300), depth?, section? (rect|circ|HEB 100…300), angle?, height? (layer wall height), base? (0), class?} → ids.",
+    add_beam: "Add a beam {layer, a, b, width? (300), depth? (300), top? (upper face from the layer elevation; default: layer wall height), class? (l-dashed)} → id.",
+    add_slab: "Add a slab {layer, points: [[x,y],…] or inside: [x,y] (outline of the walls around that point), thickness? (300), top? (0: at the layer elevation), holes?: [[[x,y],…]], class?} → id.",
     redraw: "Redraw a 2D plan drawn with loose lines the way an experienced draughtsman would {layer, ids? (default: all unlocked objects of the layer), walls?: auto|yes|no}: cleans gaps, overshoots and duplicates; reads wall masses (thick cut lines, or the closed polygons the author drew as walls) as real walls with their doors, windows and composition (only when the inner lines match a library wall type); objects that were already closed stay as they are, rooms and pieces made of loose lines become closed polylines when all their sides are the same line, and the rest joined polylines, keeping the drawing order and the look. Walls are only made inside plans (drawings with doors, furniture, fixtures or turning circles); sections, elevations and details are cleaned but never turned into walls (walls: yes forces them, no skips them). Wall types come from the library by the wall's role (façade, party wall, load-bearing interior, partition) and total thickness; the tapered part of a party wall goes with its wall (muro.recrecido). What cannot be read safely is left as it was and listed in the result (doubts with position) → {summary, doubts, ids}.",
     walls_from_drawing: "Convert closed polylines/rectangles of a layer (the structure, thick line or hatched) into walls, with doors (from swing arcs), windows (glass lines in gaps) and openings (dashed lintel lines) {layer, ids? (default: closed objects with line ≥ 0.13 mm or hatched), keep_source? (default false)} → wall ids.",
     spaces_from_walls: "Create spaces (class BIM-recintos, become Vectorworks Space objects) in the rooms enclosed by walls {layer, names?: [..] in order, point?: [x,y] only the room containing it} → ids.",
@@ -62,11 +66,11 @@ const Ops = (() => {
   function vpDe(h, ref) { return (h.viewports || []).find(v => v.id === ref || v.n === ref) || fallo("viewport «" + ref + "» not found in " + h.n); }
   const bloqueado = x => x.o.bloq || (x.padres || []).some(g => g.bloq);
   function editable(doc, id) { const x = busca(doc, id); if (!x) fallo("object " + id + " not found"); if (bloqueado(x)) fallo("object " + id + " is locked (only Enrique can unlock it)"); return x; }
-  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "escalera", "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", "cotar", "cotang", "llamada"];
+  const TIPOS_OK = ["linea", "polilinea", "rect", "circulo", "arco", "ovalo", "texto", "cota", "cadena", "grupo", "simbolo", "escalera", "locus", "tabla", "extrusion", "barrido", "curva3", "superficie", "solido", "muro", "imagen", ...ANOTX];
   function compruebaObj(o) {
     if (!o || typeof o !== "object") fallo("object missing");
     if (!TIPOS_OK.includes(o.t)) fallo("unknown object type «" + o.t + "»");
-    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], escalera: ["p"], barrido: ["c"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"]}[o.t] || [];
+    const req = {linea: ["a", "b"], rect: ["a", "b"], circulo: ["c"], arco: ["c"], ovalo: ["c"], texto: ["p"], cota: ["a", "b"], muro: ["a", "b"], simbolo: ["p"], escalera: ["p"], barrido: ["c"], locus: ["p"], cotar: ["c"], cotang: ["c"], llamada: ["p", "q"], eje: ["a", "b"], pendiente: ["a", "b"], ruptura: ["a", "b"], detalle: ["a", "b"], nivel: ["p"], norte: ["p"], escalag: ["p"]}[o.t] || [];
     for (const k of req) pt(o[k], o.t + "." + k);
     if (o.t === "polilinea" || o.t === "extrusion") { if (!Array.isArray(o.v) || o.v.length < 2) fallo(o.t + ".v needs 2+ vertices"); o.v.forEach(v => pt(v, o.t + ".v")); }
     if (o.t === "curva3" || o.t === "superficie") { const F = o.t === "curva3" ? [o.P] : o.P; if (!Array.isArray(F) || !F.length || F.some(f => !Array.isArray(f) || f.length < 2 || f.length !== F[0].length)) fallo(o.t + ".P needs control points [x, y, z]" + (o.t === "superficie" ? " in rows of the same length" : "")); for (const f of F) for (const q of f) { pt(q, o.t + ".P"); q[2] = q[2] || 0; num(q[2], "z"); } if (o.t === "superficie" && F.length < 2) fallo("superficie.P needs 2+ rows"); }
@@ -192,10 +196,24 @@ const Ops = (() => {
         const c = op.layer !== undefined ? capaDe(doc, op.layer) : capaSobre(doc, x.capa) || fallo("there is no layer above (give the layers their elevation)");
         const o = clon(x.o); o.id = nid(); delete o.bloq; o.caso = "llegada"; c.objetos.push(o); return o.id;
       }
+      case "add_grid": {
+        const c = capaDe(doc, op.layer), G = {start: "ini", end: "fin", both: "ambos", none: "no"}, E = reticula({x: op.x, y: op.y, vuelo: op.overhang, ang: op.angle, nx: op.first_x, ny: op.first_y, globoX: G[op.bubble_x], globoY: G[op.bubble_y]}, pt(op.origin || [0, 0], "origin"));
+        if (E.length < 3) fallo("give the spans in x and y"); for (const o of E) { o.id = nid(); c.objetos.push(o); } return E.map(o => o.id);
+      }
+      case "add_columns": {
+        const c = capaDe(doc, op.layer), sec = !op.section || op.section === "rect" ? undefined : op.section, heb = /^HEB (\d+)$/.exec(sec || ""); if (sec && sec !== "circ" && !(heb && HEB[heb[1]])) fallo("section must be rect, circ or HEB 100…300");
+        const P = op.at_grid ? crucesEjes(c.objetos.filter(o => o.t === "eje")) : (op.points || []).map(p => ({p: pt(p, "point")})); if (!P.length) fallo(op.at_grid ? "there are no grid crossings on that layer" : "points missing");
+        return P.map(q => { const o = nuevoPilar(q.p, {w: op.width ? num(op.width, "width") : 0, d: op.depth ? num(op.depth, "depth") : op.width ? num(op.width, "width") : 0, sec, ang: op.angle !== undefined ? num(op.angle, "angle") : q.ang || 0, h: op.height ? num(op.height, "height") : 0, z0: op.base ? num(op.base, "base") : 0, clase: op.class}, +c.altMuro); o.id = nid(); c.objetos.push(o); return o.id; });
+      }
+      case "add_beam": { const c = capaDe(doc, op.layer), a = pt(op.a, "a"), b = pt(op.b, "b"); if (dist(a, b) < 1) fallo("beam too short"); const o = nuevaViga(a, b, {w: num(op.width || EST.viga.w, "width"), d: num(op.depth || EST.viga.d, "depth"), sup: op.top === undefined ? undefined : num(op.top, "top"), clase: op.class}, +c.altMuro); o.id = nid(); c.objetos.push(o); return o.id; }
+      case "add_slab": {
+        const c = capaDe(doc, op.layer), v = op.points ? op.points.map(p => pt(p, "points")) : contornoMuros(c.objetos, op.inside ? pt(op.inside, "inside") : null); if (!v || v.length < 3) fallo("no outline: give points, or a point inside the walls");
+        const o = nuevoForjado(v, {h: num(op.thickness || EST.forjado.h, "thickness"), sup: op.top === undefined ? 0 : num(op.top, "top"), clase: op.class}); if (op.holes) o.huecos = op.holes.map(h => h.map(p => pt(p, "holes"))); o.id = nid(); c.objetos.push(o); return o.id;
+      }
       case "delete_opening": { const x = editable(doc, op.wall); const i = (x.o.aberturas || []).findIndex(a => a.id === op.id); if (i < 0) fallo("opening not found"); x.o.aberturas.splice(i, 1); return null; }
       case "redraw": {
         const c = capaDe(doc, op.layer); escalaPintado = c.escala || 50;
-        const objs = op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio);
+        const objs = (op.ids ? op.ids.map(i => editable(doc, i).o) : c.objetos.filter(o => !o.bloq && !o.estudio)).filter(o => !NOTAS.includes(o.t) && !o.bim);
         const r = RED.redibujar(objs, {escala: c.escala || 50, muros: {yes: "si", no: "no"}[op.walls] || "auto"});
         if (!r.nuevos.length) fallo("nothing to redraw (no lines or polylines)");
         for (const o of r.nuevos) { o.id = o.id || nid(); for (const ab of o.aberturas || []) ab.id = ab.id || nid(); }
@@ -255,7 +273,7 @@ const Ops = (() => {
     try {
       ops.forEach((op, i) => { try { res.resultados.push(aplicaUna(copia, op, res)); } catch (e) { throw new Error("operation " + (i + 1) + " (" + op.op + "): " + e.message); } });
     } finally { D = antes; }
-    res.doc = copia; return res;
+    congelaDoc(copia); res.doc = copia; return res;
   }
 
   /* ---- describir: resumen para leer de un vistazo */

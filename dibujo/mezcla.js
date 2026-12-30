@@ -3,7 +3,7 @@
    dibujado se mezcla entero, nunca a medias. Si los dos han cambiado el mismo, queda el mío y se avisa. Sin interfaz: se prueba en Node. */
 const Mezcla = (() => {
   const esObj = x => x !== null && typeof x === "object" && !Array.isArray(x);
-  const claves = o => Object.keys(o).filter(k => k.charAt(0) !== "_" && o[k] !== undefined && !(o.t === "tabla" && k === "objetos"));
+  const claves = o => Object.keys(o).filter(k => k.charAt(0) !== "_" && o[k] !== undefined && !((o.t === "tabla" || typeof NOTAS !== "undefined" && NOTAS.includes(o.t)) && k === "objetos") && k !== "ejesV");
   function igual(a, b) {
     if (a === b) return true;
     if (Array.isArray(a)) { if (!Array.isArray(b) || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (!igual(a[i], b[i])) return false; return true; }

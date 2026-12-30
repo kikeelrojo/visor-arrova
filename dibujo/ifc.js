@@ -108,13 +108,13 @@ const IFC = (() => {
     const lista = l => { const out = []; const r = x => { for (const o of x || []) { if (o.estudio) continue; if (o.t === "grupo") r(o.objetos); else out.push(o); } }; r(l); return out; };
     const capas = (doc.capas || []).filter(c => !c.fondo).map(c => {
       const objs = lista(c.objetos);
-      return {c, escaleras: typeof cuerpoEsc === "function" ? objs.filter(cuerpoEsc) : [], muros: objs.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6),
+      return {c, escaleras: typeof cuerpoEsc === "function" ? objs.filter(cuerpoEsc) : [], estr: objs.filter(o => o.t === "extrusion" && o.bim && o.v.length > 2 && o.h > 0), ejes: objs.filter(o => o.t === "eje" && dist(o.a, o.b) > 1), muros: objs.filter(o => o.t === "muro" && dist(o.a, o.b) > 1e-6),
               espacios: objs.filter(o => o.clase === "BIM-recintos" && o.espacio && (o.t === "polilinea" || o.t === "rect") && (o.cerrada || o.t === "rect"))};
-    }).filter(x => x.muros.length || x.espacios.length || x.escaleras.length).sort((a, b) => (+a.c.cota || 0) - (+b.c.cota || 0));
-    const cuenta = {plantas: 0, muros: 0, puertas: 0, ventanas: 0, huecos: 0, espacios: 0, escaleras: 0};
+    }).filter(x => x.muros.length || x.espacios.length || x.escaleras.length || x.estr.length).sort((a, b) => (+a.c.cota || 0) - (+b.c.cota || 0));
+    const cuenta = {plantas: 0, muros: 0, puertas: 0, ventanas: 0, huecos: 0, espacios: 0, escaleras: 0, pilares: 0, vigas: 0, forjados: 0, ejes: 0};
     const plantas = [];
 
-    for (const {c, muros, espacios, escaleras} of capas) {
+    for (const {c, muros, espacios, escaleras, estr, ejes: lineasEje} of capas) {
       const cota = +c.cota || 0, altC = +c.altMuro || MURO.alt, kc = "capa|" + (c.id || c.n);
       const lpP = ref("IFCLOCALPLACEMENT(" + lpEdif + "," + ejes(pt3([0, 0, cota])) + ")");
       const planta = ref("IFCBUILDINGSTOREY('" + guid(raiz + "|" + kc) + "'," + OH + "," + cad(c.n) + ",$,$," + lpP + ",$,$,.ELEMENT.," + num(cota) + ")");
@@ -181,6 +181,23 @@ const IFC = (() => {
         propiedades(ke, el, "arrova_Escalera", [["Contrahuellas", N], ["Peldaños", N - 1 - G.length], ["Descansos", G.length], ["Contrahuella", Math.round(r * 10) / 10], ["Huella", +o.huella], ["Ancho", +o.ancho], ["Altura", +o.h], ["Losa", +o.losa || ESC.losa]]);
         cantidades(ke, el, [["V", "NetVolume", Q.reduce((s, q) => s + areaP(q.pol) * q.L, 0) / 1e9]]);
       });
+
+      // pilares, vigas y forjados: su contorno extruido
+      estr.forEach((o, i) => {
+        const ke = o.bim + "|" + (o.id || i), pts = ccw(limpia(o.v)), H = (o.huecos || []).map(r => ccw(limpia(r)).reverse()).filter(r => r.length > 2), A = areaP(pts) - H.reduce((t, r) => t + areaP(r), 0), m = medidasEst(o), R = Math.round, z0 = +o.z0 || 0;
+        const nom = o.nombre || (o.bim === "pilar" ? "Pilar " + (o.sec === "circ" ? "Ø" + R(m.w) : o.sec || (m ? R(m.w) + "x" + R(m.d) : "")) : o.bim === "viga" ? "Viga " + (m ? R(m.w) + "x" + R(m.d) : "") : "Forjado " + R(o.h) + " mm").trim();
+        const cab = "('" + guid(raiz + "|" + ke) + "'," + OH + "," + cad(nom) + ",$,$," + situa(lpP, z0) + "," + forma(extr(pts, +o.h, H)) + "," + cad(o.id || null), el = ref(o.bim === "pilar" ? "IFCCOLUMN" + cab + ")" : o.bim === "viga" ? "IFCBEAM" + cab + ")" : "IFCSLAB" + cab + ",.FLOOR.)");
+        contenido.push(el); cuenta[{pilar: "pilares", viga: "vigas", forjado: "forjados"}[o.bim]]++; conMaterial(o.material, el);
+        propiedades(ke, el, {pilar: "Pset_ColumnCommon", viga: "Pset_BeamCommon", forjado: "Pset_SlabCommon"}[o.bim], [["Reference", nom]]);
+        cantidades(ke, el, (o.bim === "forjado" ? [["L", "Width", +o.h], ["A", "GrossArea", areaP(pts) / 1e6], ["A", "NetArea", A / 1e6]] : [["L", "Length", o.bim === "viga" && m ? dist(m.a, m.b) : +o.h], ["A", "CrossSectionArea", (o.bim === "viga" && m ? m.w * m.d : A) / 1e6]]).concat([["V", "NetVolume", A * o.h / 1e9]]));
+      });
+      // retícula de ejes (IfcGrid): cada dirección, una familia (U, V, W); hacen falta dos
+      const fam = []; for (const o of lineasEje) { const g = angEje(o), f = fam.find(x => mismaDir(x.g, g)); if (f) f.l.push(o); else fam.push({g, l: [o]}); }
+      if (fam.length > 1) {
+        const F = fam.slice(0, 3).map(f => f.l.map(o => { const pl = ref("IFCPOLYLINE((" + pt2(o.a) + "," + pt2(o.b) + "))"); cuenta.ejes++; return {pl, ax: ref("IFCGRIDAXIS(" + cad(String(o.n || "")) + "," + pl + ",.T.)")}; }));
+        const gs = ref("IFCGEOMETRICCURVESET((" + F.flat().map(x => x.pl).join(",") + "))"), sh = ref("IFCPRODUCTDEFINITIONSHAPE($,$,(" + ref("IFCSHAPEREPRESENTATION(" + ref("IFCGEOMETRICREPRESENTATIONSUBCONTEXT('FootPrint','Model',*,*,*,*," + ctx + ",$,.MODEL_VIEW.,$)") + ",'FootPrint','GeometricCurveSet',(" + gs + "))") + "))");
+        contenido.push(ref("IFCGRID('" + guid(raiz + "|" + kc + "|ejes") + "'," + OH + ",'Ejes de estructura',$,$," + situa(lpP, 0) + "," + sh + "," + [0, 1, 2].map(i => F[i] ? "(" + F[i].map(x => x.ax).join(",") + ")" : "$").join(",") + ")"));
+      }
 
       espacios.forEach((o, i) => {
         const ks = "esp|" + (o.id || i), pts = ccw(limpia(poliAprox(o.t === "rect" ? rectAPoli(o) : o)));

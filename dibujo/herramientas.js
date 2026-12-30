@@ -96,12 +96,12 @@ function moverPuntos(p) {
 /* Reshape: tocar un vértice o un lado y arrastrarlo; o marcar varios con un recuadro (de uno o de muchos objetos) y arrastrarlos juntos */
 const Ref = (() => {
   let S = new Map(), caja = null, drag = null;
-  const vert = o => o.t === "linea" || o.t === "cota" || o.t === "muro" ? [o.a, o.b] : o.t === "polilinea" || o.t === "extrusion" ? o.v : o.t === "rect" ? esquinasRect(o) : o.t === "cadena" ? o.pts : o.t === "texto" || o.t === "simbolo" || o.t === "escalera" || o.t === "locus" ? [o.p] : o.t === "circulo" || o.t === "arco" || o.t === "ovalo" ? [o.c] : o.t === "llamada" ? [o.p, o.q] : [];
+  const vert = o => ["linea", "cota", "muro", "eje", "pendiente", "ruptura"].includes(o.t) ? [o.a, o.b] : o.t === "polilinea" || o.t === "extrusion" ? o.v : o.t === "rect" ? esquinasRect(o) : o.t === "cadena" ? o.pts : o.t === "texto" || o.t === "simbolo" || o.t === "escalera" || o.t === "locus" ? [o.p] : o.t === "circulo" || o.t === "arco" || o.t === "ovalo" ? [o.c] : o.t === "llamada" ? [o.p, o.q] : [];
   const lados = o => { const v = vert(o), n = v.length; if (["linea", "muro"].includes(o.t)) return [[0, 1]]; if (o.t === "rect" || o.t === "extrusion" || (o.t === "polilinea" && o.cerrada)) return v.map((_, i) => [i, (i + 1) % n]); return o.t === "polilinea" ? v.slice(1).map((_, i) => [i, i + 1]) : []; };
   const cand = () => { const s = sel(); return (s.length ? s : listaEdit()).filter(o => !o.bloq && !o.caj && estadoClase(o, anot && anot.vp).mod); };
   function mueve(o0, idx, d) {
     const o = clon(o0), v = vert(o0).map(q => q.slice()), M2 = i => { v[i][0] += d[0]; v[i][1] += d[1]; }; for (const i of idx) M2(i);
-    if (o.t === "linea" || o.t === "cota" || o.t === "muro") { o.a = v[0]; o.b = v[1]; } else if (o.t === "polilinea" || o.t === "extrusion") { o.v = v; if (idx.size === v.length && o.huecos) o.huecos = o.huecos.map(h => h.map(q => { const x = q.slice(); x[0] += d[0]; x[1] += d[1]; return x; })); } else if (o.t === "cadena") o.pts = v;
+    if (["linea", "cota", "muro", "eje", "pendiente", "ruptura"].includes(o.t)) { o.a = v[0]; o.b = v[1]; } else if (o.t === "polilinea" || o.t === "extrusion") { o.v = v; if (idx.size === v.length && o.huecos) o.huecos = o.huecos.map(h => h.map(q => { const x = q.slice(); x[0] += d[0]; x[1] += d[1]; return x; })); } else if (o.t === "cadena") o.pts = v;
     else if (o.t === "rect") { const c = cajaPts(v), recto = !o.giro && v.every(q => (Math.abs(q[0] - c[0]) < 1e-6 || Math.abs(q[0] - c[2]) < 1e-6) && (Math.abs(q[1] - c[1]) < 1e-6 || Math.abs(q[1] - c[3]) < 1e-6)); if (recto) { o.a = [c[0], c[1]]; o.b = [c[2], c[3]]; } else { o.t = "polilinea"; o.cerrada = true; o.v = v.map(q => o.r > 0 ? [q[0], q[1], "arco", o.r] : q); for (const k of ["a", "b", "r", "giro"]) delete o[k]; } }
     else if (o.t === "llamada") { o.p = v[0]; o.q = v[1]; } else if (o.c) o.c = v[0]; else if (o.p) o.p = v[0];
     return o;
@@ -172,7 +172,8 @@ const HX = {
   llamada: {async clic(p) { if (!pts.length) { pts = [p]; ayuda(); return; } const o = {t: "llamada", clase: "l-text", p: pts[0], q: [p[0], p[1]], txt: "", pt: 6, punta: opt.punta || "punto"}; pts = []; tmp = null; const c = await pideLlamada(o); if (c) { opt.punta = c.punta; guardaOpt(); marca(); añade(c); selec.clear(); selec.add(listaEdit()[listaEdit().length - 1]); cambiado(); } ayuda(); pedir(); }, tmp: p => pts.length ? [{t: "llamada", clase: "l-text", p: pts[0], q: p, txt: "Text", pt: 6, punta: opt.punta || "punto"}] : null, ayuda: () => pts.length ? "Where the text goes" : "Point to mark"},
 };
 function ataModoHX(m) {
-  m.querySelectorAll("[data-hx]").forEach(i => i.onchange = () => { const v = pnum(i.value); if (isFinite(v) && v >= 0) { opt[i.dataset.hx] = v; guardaOpt(); } else i.value = nfmt(opt[i.dataset.hx] || 0); });
+  Obra.ataModo(m);
+  m.querySelectorAll("[data-hx]").forEach(i => i.onchange = () => { const v = pnum(i.value); if (isFinite(v) && v >= 0) { opt[i.dataset.hx] = v; guardaOpt(); actualizaTmp(); } else i.value = nfmt(opt[i.dataset.hx] || 0); });
   m.querySelectorAll("[data-hc]").forEach(i => i.onchange = () => { opt[i.dataset.hc] = i.checked; guardaOpt(); });
   m.querySelectorAll("[data-hm]").forEach(b => b.onclick = () => { opt[b.dataset.hm] = b.dataset.v; guardaOpt(); hx = {}; pts = []; tmp = null; pintaModo(); ayuda(); pedir(); });
 }
