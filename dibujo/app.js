@@ -1262,7 +1262,9 @@ function finPuntero(ev) {
 }
 cv.addEventListener("pointerup", finPuntero); cv.addEventListener("pointercancel", finPuntero);
 cv.addEventListener("contextmenu", ev => ev.preventDefault());
-cv.addEventListener("wheel", ev => { ev.preventDefault(); if (!ev.ctrlKey && !ev.metaKey && Math.abs(ev.deltaX) + Math.abs(ev.deltaY) < 40 && ev.deltaMode === 0 && !Number.isInteger(ev.deltaY)) { cx += ev.deltaX / z; cy -= ev.deltaY / z; pedir(); return; } const f = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015)); const Mm = aM(ev.offsetX, ev.offsetY); z *= f; cx = Mm[0] - (ev.offsetX - W / 2) / z; cy = Mm[1] + (ev.offsetY - H / 2) / z; pedir(); }, {passive: false});
+// velocidad del zoom con rueda y pellizco del trackpad, la misma en planta y en 3D (tresd.js); con tope por evento para no perder el dibujo en un golpe de rueda
+const factorRueda = ev => Math.exp(Math.max(-0.7, Math.min(0.7, -ev.deltaY * [1, 16, 100][ev.deltaMode || 0] * (ev.ctrlKey ? 0.018 : 0.0028))));
+cv.addEventListener("wheel", ev => { ev.preventDefault(); if (!ev.ctrlKey && !ev.metaKey && Math.abs(ev.deltaX) + Math.abs(ev.deltaY) < 40 && ev.deltaMode === 0 && !Number.isInteger(ev.deltaY)) { cx += ev.deltaX / z; cy -= ev.deltaY / z; pedir(); return; } const f = factorRueda(ev); const Mm = aM(ev.offsetX, ev.offsetY); z *= f; cx = Mm[0] - (ev.offsetX - W / 2) / z; cy = Mm[1] + (ev.offsetY - H / 2) / z; pedir(); }, {passive: false});
 function seleccionables() { const l = listaEdit().filter(o => !o.caj && (o.t === "grupo" || estadoClase(o, anot && anot.vp).mod)); if (vista.tipo === "hoja" && !anot && !pilaGrupo.length) l.push(...(hojaAct().viewports || [])); return l; }
 function dobleToque(p) {
   const o = tocaObj(p);

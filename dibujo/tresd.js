@@ -249,7 +249,9 @@ const Tres = (() => {
     escena = new THREE.Scene(); cam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1e7, 1e7); cam.up.set(0, 0, 1); vivo = new THREE.Group(); vivo.renderOrder = 5; escena.add(vivo);
     // antes que OrbitControls: si el gesto es de edición, la cámara no se mueve
     const el = ren.domElement; el.addEventListener("pointerdown", baja, true); el.addEventListener("pointermove", mueve, true); el.addEventListener("pointerup", sube, true); el.addEventListener("pointercancel", sube, true); el.addEventListener("dblclick", doble);
-    ctl = new OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.screenSpacePanning = true; ctl.addEventListener("change", () => { siluetas(); flechas(); pinta(); });
+    // el zoom de la rueda va a la velocidad de la planta y hacia el cursor; con los dedos (tableta) sigue al gesto
+    el.addEventListener("wheel", ev => { const d = Math.abs(ev.deltaY) * [1, 16, 100][ev.deltaMode || 0] * (ev.ctrlKey ? 10 : 1); if (d) ctl.zoomSpeed = Math.abs(Math.log(factorRueda(ev))) / (d * 0.01 * -Math.log(0.95)); }, true);
+    ctl = new OrbitControls(cam, ren.domElement); ctl.enableDamping = false; ctl.screenSpacePanning = true; ctl.zoomToCursor = true; ctl.addEventListener("change", () => { siluetas(); flechas(); pinta(); }); el.addEventListener("wheel", () => { ctl.zoomSpeed = 1; });
   }
   function tam() { if (!ren || !abiertoYa) return; const r = div.getBoundingClientRect(); ren.setSize(r.width, r.height); const k = r.width / r.height, h = cam.userData.h || 10000; cam.left = -h * k / 2; cam.right = h * k / 2; cam.top = h / 2; cam.bottom = -h / 2; cam.updateProjectionMatrix(); flechas(); pinta(); }
   function pinta() { if (ren && abiertoYa) { pagina3d(); ren.render(escena, cam); } }
