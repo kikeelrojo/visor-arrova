@@ -2,6 +2,52 @@
 /* ops.js · operaciones de la app de dibujo arrova. La misma lista la usan las herramientas de la app (muros, aberturas,
    espacios) y Claude (servidor MCP en Supabase, que carga nucleo.js + muros.js + ops.js). Cada lote de operaciones se aplica
    entero o no se aplica; nunca se toca un objeto bloqueado. Además: describir, comprobar, SVG y segmentos del plano de fondo. */
+/* ======================================================================== Purge: quita del documento lo que no se usa. purga(doc, q, x) lo cambia y devuelve
+   {clave: {n, l: [nombres]}}. q: claves que se purgan. x: {capa, hoja, clase: lo activo, que se queda; no: ids de capas y hojas que no se tocan; clases: las
+   clases a la vista (para las de la biblioteca)}. No toca lo bloqueado ni las capas de fondo. Las clases y los recursos cuentan como usados con que su nombre salga en algún sitio */
+const PURGA = [["capas", "Empty Design Layers", 1], ["hojas", "Empty Sheet Layers", 0], ["clases", "Unused Classes", 1], ["clasesBib", "Unused Library Classes", 0], ["simbolos", "Unused Symbols", 1], ["tramas", "Unused Hatches", 1], ["imagenes", "Unused Images", 1],
+  ["dobles", "Coincident Duplicate Objects", 1], ["nulos", "Zero-Length and Empty Objects", 1], ["vertices", "Redundant Vertices", 0]];
+function purga(doc, q, x) {
+  x = x || {}; const Q = new Set(q), no = new Set(x.no || []), out = {}, son = (k, n, c) => { const o = out[k] = out[k] || {n: 0, l: []}; o.n += c || 1; if (n !== undefined && !o.l.includes(n)) o.l.push(n); }, vps = ajenas => (doc.hojas || []).filter(h => no.has(h.id) === !!ajenas).flatMap(h => h.viewports || []);
+  // todas las listas de objetos que se pueden tocar, con su nombre
+  const listas = []; for (const c of doc.capas) if (!c.fondo && !no.has(c.id)) listas.push([c.objetos, c.n]); for (const h of doc.hojas || []) if (!no.has(h.id)) { listas.push([h.objetos || [], "Sheet " + h.n]); for (const v of h.viewports || []) listas.push([v.anotaciones || [], "Sheet " + h.n]); }
+  const hondo = (l, f) => { for (const o of l) if (o.t === "grupo" && !o.bloq) hondo(o.objetos, f); f(l); };
+  if (Q.has("nulos")) {
+    const cero = o => { const j = (a, b) => dist(a, b) < 1e-3; switch (o.t) { case "linea": case "cota": case "muro": return j(o.a, o.b); case "rect": return j(o.a, o.b); case "polilinea": return o.v.length < 2 || o.v.every(p => j(p, o.v[0])); case "texto": return !String(o.txt === undefined ? "" : o.txt).trim(); case "grupo": return !o.objetos.length; case "circulo": return !(o.r > 0); case "arco": return !(o.r > 0) || !o.barrido; } return false; };
+    for (const [l, n] of listas) hondo(l, l => { for (let i = l.length - 1; i >= 0; i--) if (!l[i].bloq && !l[i].caj && cero(l[i])) { l.splice(i, 1); son("nulos", n); } });
+  }
+  if (Q.has("dobles")) {
+    // el mismo objeto dos veces en el mismo sitio: se queda el de encima
+    const cambia = new Map(), limpia = o => { if (typeof o === "number") return Math.round(o * 100) / 100 || 0; if (!o || typeof o !== "object") return o; if (Array.isArray(o)) return o.map(limpia); if (o.t === "linea" && (o.a[0] > o.b[0] || o.a[0] === o.b[0] && o.a[1] > o.b[1])) o = Object.assign({}, o, {a: o.b, b: o.a}); const s = {}; for (const k of Object.keys(o).sort()) if (k !== "id" && k !== "bloq" && k !== "malla" && k !== "lin" && k.charAt(0) !== "_" && !(k === "objetos" && o.t !== "grupo") && o[k] !== undefined && o[k] !== null) s[k] = limpia(o[k]); return s; };
+    for (const [l, n] of listas) hondo(l, l => { const ya = new Map(); for (let i = l.length - 1; i >= 0; i--) { const o = l[i]; if (o.t === "terreno" || o.t === "imagen" || o.caj) continue; const k = JSON.stringify(limpia(o)); if (!ya.has(k)) ya.set(k, o); else if (!o.bloq) { cambia.set(o.id, ya.get(k).id); l.splice(i, 1); son("dobles", n); } } });
+    if (cambia.size) for (const [l] of listas) hondo(l, l => { for (const o of l) if (o.de && cambia.has(o.de)) o.de = cambia.get(o.de); });
+  }
+  if (Q.has("vertices")) for (const [l, n] of listas) hondo(l, l => { for (const o of l) {
+    if (o.t !== "polilinea" || o.bloq || o.zs || o.v.length < 3) continue; const v = o.v.slice(), min = o.cerrada ? 3 : 2;
+    for (let i = o.cerrada ? 0 : 1; i < v.length - (o.cerrada ? 0 : 1) && v.length > min; ) { const p = v[(i + v.length - 1) % v.length], q = v[i], r = v[(i + 1) % v.length]; if (p.length === 2 && q.length === 2 && r.length === 2 && distSeg(q, p, r) < 0.01) v.splice(i, 1); else i++; }
+    if (v.length < o.v.length) { son("vertices", n, o.v.length - v.length); o.v = v; }
+  } });
+  if (Q.has("hojas")) doc.hojas = (doc.hojas || []).filter(h => { if (h.id === x.hoja || no.has(h.id) || (h.viewports || []).length || (h.objetos || []).some(o => !o.caj)) return true; son("hojas", h.n); return false; });
+  if (Q.has("capas")) {
+    let activa = x.capa; if (!doc.capas.some(c => c.id === activa)) activa = (doc.capas.find(c => c.objetos.length) || doc.capas[0]).id;
+    doc.capas = doc.capas.filter(c => { if (c.objetos.length || c.id === activa || no.has(c.id) || vps().some(v => v.capas && v.capas.length === 1 && v.capas[0] === c.n) || vps(true).some(v => (v.capas || []).includes(c.n))) return true; for (const v of vps()) for (const k of ["capas", "capasGris"]) if (v[k]) { v[k] = v[k].filter(n => n !== c.n); if (k === "capasGris" && !v[k].length) delete v[k]; } son("capas", c.n); return false; });
+  }
+  // los nombres que salen en el documento, sin contar las listas de clases ni las capas de los viewports
+  const SALTA = new Set(["txt", "id", "n", "titulo", "capas", "capasGris", "malla", "curvas", "puntos", "lin", "lin3d", "v", "imagenes", "clasesBorradas", "recursos"]), nombres = (o, f, s) => { if (typeof o === "string") { s.add(o); return s; } if (!o || typeof o !== "object") return s; if (Array.isArray(o)) { for (const y of o) if (typeof y !== "number") nombres(y, f, s); return s; } for (const k of Object.keys(o)) if (!SALTA.has(k) && !f(k, o)) nombres(o[k], f, s); return s; };
+  const dibujado = f => { const s = new Set(); for (const c of doc.capas) nombres(c.objetos, f, s); for (const h of doc.hojas || []) nombres(h, f, s); return s; };
+  if (Q.has("simbolos") && doc.simbolos) for (let otra = true; otra; ) { otra = false; const s = dibujado(() => false); for (const d of Object.values(doc.simbolos)) nombres(d, () => false, s); for (const n of Object.keys(doc.simbolos)) if (!s.has(n)) { delete doc.simbolos[n]; son("simbolos", n); otra = true; } }
+  if (Q.has("imagenes") && doc.imagenes) { const s = dibujado(() => false); for (const d of Object.values(doc.simbolos || {})) nombres(d, () => false, s); const q = Object.keys(doc.imagenes).filter(i => !s.has(i)); if (q.length) { doc.imagenes = Object.fromEntries(Object.entries(doc.imagenes).filter(([i]) => s.has(i))); son("imagenes", undefined, q.length); } }
+  if (Q.has("clases") || Q.has("clasesBib")) {
+    const s = dibujado((k, o) => (k === "clases" || k === "estilos") && o.escala !== undefined); for (const d of Object.values(doc.simbolos || {})) nombres(d, () => false, s); if (x.clase) s.add(x.clase);
+    const fuera = []; if (Q.has("clases")) for (const c of Object.keys(doc.clases || {})) if (!s.has(c) && !BIB.clases[c] && c !== "None" && c !== "Dimension") { fuera.push(c); son("clases", c); }
+    // las de la biblioteca solo se dejan de ver: siguen ahí para cuando hagan falta. Las básicas (l-…) y las que usan las herramientas, siempre
+    if (Q.has("clasesBib")) for (const c of x.clases || []) if (BIB.clases[c] && !s.has(c) && !/^(l-|BIM|None$|Dimension)/.test(c)) { fuera.push(c); son("clasesBib", c); doc.clasesBorradas = [...new Set((doc.clasesBorradas || []).concat([c]))]; }
+    for (const c of fuera) { if (doc.clases) delete doc.clases[c]; for (const v of vps()) for (const k of ["clases", "estilos"]) if (v[k]) delete v[k][c]; }
+  }
+  const T = (doc.recursos || {}).tramas; if (Q.has("tramas") && T) for (let otra = true; otra; ) { otra = false; const s = dibujado(() => false); nombres(doc.simbolos, () => false, s); nombres(doc.clases, () => false, s); for (const [n, t] of Object.entries(T)) if (t.base && t.base !== n) s.add(t.base); for (const n of Object.keys(T)) if (!s.has(n)) { delete T[n]; son("tramas", n); otra = true; } }
+  return out;
+}
+
 const Ops = (() => {
   const LISTA_OPS = {
     add: "Add an object {target, object} → its id. target: {layer} (design layer name or id), {sheet} (sheet layer), or {sheet, viewport} (annotation of that viewport). Object fields as in FORMATO.md (mm). Notes at paper size: nivel {p, modo: planta|alzado, z (mm), ref, lado, txt} (elevation benchmark) · pendiente {a, b (downhill), valor, unidad: %|°|1:n} · norte {p, ang} · escalag {p, paso, n, esc} (scale bar) · ruptura {a, b} (break line) · detalle {a, b, n, hoja} (detail callout).",
@@ -43,6 +89,7 @@ const Ops = (() => {
     update_sheet: "Change a sheet layer {sheet, set: {...}}.",
     add_viewport: "Add a viewport {sheet, name, scale, layers: [names], crop: [[x,y],[x,y]] model mm (rectangle), center: [x,y] paper mm} → id.",
     update_viewport: "Change a viewport {sheet, viewport, set: {...}}. Fields: escala, centro, giro (degrees), recorte (polygon, model mm, any shape), capas (layers shown), capasGris (of those, grayed), clases {class: true|false|\"gris\"}, estilos (class overrides only here: {class: {lw, linea, pluma, relleno}}), avanzado {grosor, tipo, trama, texto} (multipliers for line weight, line type, hatch, text), borde (class of the visible crop line), titulo, rotulo {num, pos, pt, escala} (drawing label).",
+    purge: "Remove what is not used {what?: [capas|hojas|clases|simbolos|tramas|imagenes|dobles|nulos|vertices] (empty design layers, empty sheet layers, unused classes, symbols, hatches, images, coincident duplicate objects, zero-length and empty objects, redundant vertices; default: all but hojas and vertices)} → what was removed. Locked objects stay. Only when Enrique asks.",
     define_class: "Create or edit a class {name, lw?, linea?, pluma?, relleno?}.",
   };
   const fallo = m => { throw new Error(m); };
@@ -287,6 +334,7 @@ const Ops = (() => {
         (h.viewports = h.viewports || []).push(v); return v.id;
       }
       case "update_viewport": { const h = hojaDe(doc, op.sheet), v = vpDe(h, op.viewport); Object.assign(v, clon(op.set || {})); return v.id; }
+      case "purge": { const q = op.what || PURGA.filter(p => p[2]).map(p => p[0]); for (const k of q) if (k === "clasesBib" || !PURGA.some(p => p[0] === k)) fallo("purge: unknown «" + k + "»"); return purga(doc, q, {}); }
       case "define_class": { doc.clases = doc.clases || {}; const n = String(op.name || fallo("name needed")), c = doc.clases[n] || {}; for (const k of ["lw", "linea", "pluma", "relleno"]) if (k in op) c[k] = op[k]; c.editada = true; doc.clases[n] = c; return n; }
     }
     fallo("unknown operation «" + op.op + "». Operations: " + Object.keys(LISTA_OPS).join(", "));

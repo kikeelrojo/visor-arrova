@@ -261,6 +261,11 @@ esos lotes encima en vez de guardar una copia.
   capa por clase con color, grosor y tipo de línea; tramas, textos y arcos de verdad; una presentación por hoja con sus viewports a escala. Los muros y
   las cotas van como líneas y textos. Lo que tapa un relleno blanco no se escribe. No salen los objetos de estudio ni las imágenes.
 
+### Purge (AEC y Tools › Purge…; `purga(doc, q, x)` en ops.js, operación `purge`)
+Quita capas de diseño y de hoja vacías, clases, símbolos, tramas e imágenes sin usar, objetos repetidos en el mismo sitio (se queda el de encima), los de longitud
+cero o vacíos y los vértices que sobran en una recta. No toca lo bloqueado, las capas de fondo, la capa y la clase activas ni lo que tiene reservado otro. Una
+capa que es la única de un viewport se queda (sin lista, el viewport las enseñaría todas). Las clases de la biblioteca solo dejan de verse (`clasesBorradas`).
+
 ## Archivo madre y archivos de trabajo (Project Sharing)
 
 Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y panel) y `servidor/archivo_madre.sql` (base de datos).
