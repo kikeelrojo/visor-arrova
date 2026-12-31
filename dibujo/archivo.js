@@ -96,7 +96,7 @@ const Archivo = (() => {
   const instala = async () => { const i = instalar; instalar = null; await i.prompt(); };
   // arrastrar un .arrova a la ventana
   addEventListener("dragover", ev => { if ([...(ev.dataTransfer || {items: []}).items].some(i => i.kind === "file")) ev.preventDefault(); });
-  addEventListener("drop", ev => { const f = [...ev.dataTransfer.files][0]; if (!f || !/\.arrovap?(\.json)?$/i.test(f.name)) return; ev.preventDefault(); const it = [...ev.dataTransfer.items].find(i => i.kind === "file"), p = it.getAsFileSystemHandle ? it.getAsFileSystemHandle() : Promise.resolve(null); p.then(h => abre(h, h ? null : f)); });
+  addEventListener("drop", ev => { const f = [...ev.dataTransfer.files][0]; if (f && /\.(dwg|dxf)$/i.test(f.name)) { ev.preventDefault(); if (D) importaDwg(f); return; } if (!f || !/\.arrovap?(\.json)?$/i.test(f.name)) return; ev.preventDefault(); const it = [...ev.dataTransfer.items].find(i => i.kind === "file"), p = it.getAsFileSystemHandle ? it.getAsFileSystemHandle() : Promise.resolve(null); p.then(h => abre(h, h ? null : f)); });
   const menu = () => [["Open from Disk…", abreDisco], [(Proy.activo() ? "Project Folder on Disk…" : "Save to Disk…") + (enlace ? "  (" + enlace.h.name + ")" : ""), guardaEn]], menuInst = () => instalar ? [["Install App (opens .arrova files)…", instala]] : [];
   /* dónde está cada archivo, para el panel de Project Sharing y la pestaña del documento */
   const enDisco = () => carpeta ? {carpeta: carpeta.dir.name, madre: carpeta.madre, trabajo: carpeta.trabajo} : null, titulo = () => Proy.activo() ? nombreT() : base();

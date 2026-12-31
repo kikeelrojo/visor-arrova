@@ -263,7 +263,10 @@ esos lotes encima en vez de guardar una copia.
 
 ### Purge (AEC y Tools › Purge…; `purga(doc, q, x)` en ops.js, operación `purge`)
 Quita capas de diseño y de hoja vacías, clases, símbolos, tramas e imágenes sin usar, objetos repetidos en el mismo sitio (se queda el de encima), los de longitud
-cero o vacíos y los vértices que sobran en una recta. No toca lo bloqueado, las capas de fondo, la capa y la clase activas ni lo que tiene reservado otro. Una
+cero o vacíos y los vértices que sobran en una recta. **Líneas encima de otras** (`quitaSolapes`): quita la línea, el arco o la polilínea abierta que
+otra tapa entera (varias juntas también) y hace una de dos iguales que se montan a trozos. Compara lo que se pinta de verdad (grosor, línea, color, orden y rellenos)
+en la capa y en cada viewport que la enseña, dentro de la misma capa y el mismo grupo; tolerancia 0,01 mm de papel, 0,5 mm como mucho. Las de grosor (l-0.05, l-dotted…) las puede
+tapar cualquier clase menos el mobiliario; las de otra clase solo con «Lines Hidden by Another Class». No toca lo bloqueado, las capas de fondo, la capa y la clase activas ni lo que tiene reservado otro. Una
 capa que es la única de un viewport se queda (sin lista, el viewport las enseñaría todas). Las clases de la biblioteca solo dejan de verse (`clasesBorradas`).
 
 ## Archivo madre y archivos de trabajo (Project Sharing)
@@ -309,6 +312,8 @@ Como en Vectorworks. `mezcla.js` (mezcla), `proyecto.js` (reservas, envío y pan
 - Editar un símbolo: la instancia se abre como grupo temporal (`_sim`); mientras está abierta no se guarda y al salir cambian todas.
 
 ## Import DWG/DXF (importa.js)
+
+En File y en Tools; también arrastrando el .dwg o .dxf a la ventana.
 
 - Lee de la R12 a la 2018 con acad-ts. Unidades: se deducen de las hojas de puerta (arcos de 90°), de lo que dice el archivo y del tamaño; se pueden cambiar.
 - Las capas del DWG pasan a clases (o a capas de diseño) con un prefijo. Los nombres con el mismo prefijo antes del primer «-» se pliegan juntos en Navigation.

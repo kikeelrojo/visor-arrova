@@ -2,15 +2,84 @@
 /* ops.js · operaciones de la app de dibujo arrova. La misma lista la usan las herramientas de la app (muros, aberturas,
    espacios) y Claude (servidor MCP en Supabase, que carga nucleo.js + muros.js + ops.js). Cada lote de operaciones se aplica
    entero o no se aplica; nunca se toca un objeto bloqueado. Además: describir, comprobar, SVG y segmentos del plano de fondo. */
+/* ---- Purge › líneas encima de otras. Se pinta cada capa en un lienzo que apunta los trazos y los rellenos en su orden, en la capa de diseño y en cada viewport que la
+   enseña (con sus clases y atributos), y solo se quita una línea si en todos queda igual de dibujada por lo que tiene debajo o encima en su misma lista. Dos líneas iguales que se montan a
+   trozos se hacen una. vistas: [{e, clvp, ve(clase)}]; otras: también las de una clase que no es de grosor (l-0.05…) tapadas por otra clase */
+const SOL = {llaves: new Set(["id", "t", "clase", "a", "b", "v", "cerrada", "c", "r", "ini", "barrido", "lw", "linea", "pluma", "relleno"]), tapan: new Set(["linea", "polilinea", "rect", "arco", "circulo", "muro"]), grosor: /^(?:[^-]+-)?l-(\d|dotted$|dashed$)/, muebles: /mobil|mueble|furniture|sanitar|aparato/i};
+function trazosLista(l, x) {
+  const tr = [], re = []; let z = 0, de = null, cam = [], p0 = null, u = null;
+  const L = {moveTo(p) { p0 = u = p; cam.push([p]); }, lineTo(p) { if (!u) return L.moveTo(p); cam[cam.length - 1].push(p); u = p; }, bez(a, b, c) { const q = ptsBez([u, a, b, c], 8); for (let i = 1; i < q.length; i++) { q[i].curva = 1; cam[cam.length - 1].push(q[i]); } u = c; }, close() { if (cam.length && p0) { cam[cam.length - 1].push(p0); u = p0; } },
+    stroke(w, dash, col, fina) { if (fina) { L.discard(); return; } z++; for (const s of cam) for (let i = 1; i < s.length; i++) if (!s[i].curva) { const a = s[i - 1], b = s[i], d = dist(a, b); if (d > 1e-6) tr.push({a, b, d, w, k: dash ? dash.map(r3).join() : "", col: col.join(), z, de}); } L.discard(); },
+    fillSolid() { z++; const an = cam.filter(s => s.length > 2); if (an.length) re.push({an, z, c: cajaPts(an.flat())}); L.discard(); }, discard() { cam = []; p0 = u = null; }, clip() { L.discard(); }, save() {}, restore() { L.discard(); }, texto() {}, trama() { L.discard(); }};
+  const T = p => [p[0], p[1]], ve = o => (x.ve ? x.ve(o.clase || "l-0.05") : true) && !o.estudio, F0 = FAC, C0 = CLVP; FAC = facVP(null); CLVP = x.clvp || null;
+  try {
+    let W = l.filter(o => o.t === "muro" && !o.estudio);              // de los muros, su contorno
+    if (W.length) { de = {t: "muro"}; if (W.some(w => w.arco)) W = rectos(W); const G = geoMuros(W); if (G.grupos.length) { const P = gruposPintado(G, x.e, w => ve(w._de || w) ? {} : {oculto: true}); for (const g of P) { const gu = guionesDe(g.at.linea); if (gu !== "sin") for (const c of trazosContorno(g, P)) { c.v.forEach((q, i) => i ? L.lineTo(q) : L.moveTo(q)); if (c.cerrado) L.close(); L.stroke(g.lw, gu, g.at.pluma); } } } for (const s of tr) s.muro = 1; }
+    for (const o of l) { if (o.t === "muro" && !o.estudio || o.t === "imagen" || !ve(o)) continue; de = o; const n = tr.length; pintaObj(L, o, T, 1, x.e, {}); L.discard(); if (o.t === "arco" || o.t === "circulo") { const at = atrib(o), g = guionesDe(at.linea); if (g !== "sin") { z++; tr.length = n; tr.push({arco: o, w: at.lw, k: g ? g.map(r3).join() : "", col: (at.pluma).join(), z, de}); } } }
+  } finally { FAC = F0; CLVP = C0; }
+  return {tr, re};
+}
+function quitaSolapes(l, nombre, vistas, otras, son) {
+  const lib = o => !o.bloq && !o.estudio && !o.caj && Object.keys(o).every(k => SOL.llaves.has(k) || k.charAt(0) === "_" || o[k] === undefined || o[k] === null || o[k] === false), cand = o => (o.t === "linea" || o.t === "arco" || o.t === "polilinea" && !o.cerrada) && lib(o), cl = o => o.clase || "l-0.05";
+  if (l.filter(o => SOL.tapan.has(o.t)).length < 2 || !l.some(cand)) return;
+  // vistas que pintan lo mismo, una vez
+  const clases = [...new Set(l.map(cl))], ya = new Set(); vistas = vistas.filter(x => { const k = JSON.stringify([x.e, x.clvp || 0, clases.map(c => x.ve ? x.ve(c) : true)]); return !ya.has(k) && ya.add(k); });
+  for (let vuelta = 0; vuelta < 12; vuelta++) {
+    const largo = new Map(), V = vistas.map(x => {
+      const R = trazosLista(l, x), tol = Math.min(0.5, 0.01 * x.e), P = Math.max(1, 20 * x.e), M_ = new Map(), por = new Map(), A = [];
+      // los trazos, por su recta: ángulo y distancia al origen (en casillas, para mirar solo los que pueden coincidir)
+      for (const s of R.tr) { if (!por.has(s.de)) por.set(s.de, []); por.get(s.de).push(s); if (s.arco) { A.push(s); continue; } s.c = cajaPts([s.a, s.b]); const n = Math.max(1, Math.ceil(s.d / P)); let u = ""; for (let i = 0; i <= n; i++) { const k = Math.floor((s.a[0] + (s.b[0] - s.a[0]) * i / n) / P) + "," + Math.floor((s.a[1] + (s.b[1] - s.a[1]) * i / n) / P); if (k !== u) { u = k; if (!M_.has(k)) M_.set(k, []); M_.get(k).push(s); } } }
+      const cerca = s => { const S = new Set(), n = Math.max(1, Math.ceil(s.d / P)); for (let i = 0; i <= n; i++) { const X = Math.floor((s.a[0] + (s.b[0] - s.a[0]) * i / n) / P), Y = Math.floor((s.a[1] + (s.b[1] - s.a[1]) * i / n) / P); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const q of M_.get((X + a) + "," + (Y + b)) || []) S.add(q); } return S; };
+      return Object.assign(R, {tol, por, cerca, A});
+    });
+    const fuera = new Set();
+    // ¿el trazo s se ve igual sin él? tramos de s que tapan otros: {t0, t1, q}
+    const rel = (s, q, tol) => { const ux = (s.b[0] - s.a[0]) / s.d, uy = (s.b[1] - s.a[1]) / s.d, h = p => (p[0] - s.a[0]) * uy - (p[1] - s.a[1]) * ux, t = p => (p[0] - s.a[0]) * ux + (p[1] - s.a[1]) * uy; let t0 = t(q.a), t1 = t(q.b), h0 = h(q.a), h1 = h(q.b); if (t0 > t1) [t0, t1, h0, h1] = [t1, t0, h1, h0]; const x0 = Math.max(0, t0), x1 = Math.min(s.d, t1); if (x1 - x0 < -tol || t1 - t0 < 1e-9) return null; const H = x => h0 + (h1 - h0) * (x - t0) / (t1 - t0); if (x1 <= x0 || Math.abs(H(x0)) > tol || Math.abs(H(x1)) > tol) return null; return {t0: x0, t1: x1, ini: t0, fin: t1}; };
+    const relleno = (X, p, z0, z1) => X.re.some(f => f.z > z0 && f.z < z1 && p[0] >= f.c[0] - X.tol && p[0] <= f.c[2] + X.tol && p[1] >= f.c[1] - X.tol && p[1] <= f.c[3] + X.tol && (f.an.reduce((d, a) => dentro(p, a) ? !d : d, false) || f.an.some(a => a.some((q, i) => i && distSeg(p, a[i - 1], q) < X.tol))));
+    const igual = (o, s, q) => {                   // ¿puede q (de otro objeto) hacer innecesario a s?
+      if (q.de === o || fuera.has(q.de) || !SOL.tapan.has(q.de.t) || q.w < s.w - 1e-6) return false; const c = q.muro ? "" : cl(q.de);
+      if (c !== cl(o)) { if (!otras && !SOL.grosor.test(cl(o))) return false; if (SOL.muebles.test(c)) return false; }
+      if (q.k !== "") return q.k === s.k && q.col === s.col && Math.abs(q.w - s.w) < 1e-6; return q.z > s.z || q.col === s.col;
+    };
+    const tramos = (X, o, s) => {
+      const out = [], en = t => [s.a[0] + (s.b[0] - s.a[0]) * t / s.d, s.a[1] + (s.b[1] - s.a[1]) * t / s.d], Q = []; for (const q of X.cerca(s)) if (q.de !== o && !fuera.has(q.de)) { const r = rel(s, q, X.tol); if (r) Q.push([q, r]); }
+      for (const [q, r] of Q) { if (!igual(o, s, q)) continue; if (q.z < s.z) { const m = [0.02, 0.35, 0.65, 0.98].map(f => en(r.t0 + (r.t1 - r.t0) * f)); if (m.some(p => relleno(X, p, q.z, s.z)) || Q.some(([p, y]) => p.z > q.z && p.z < s.z && p.col !== s.col && y.t0 < r.t1 - X.tol && y.t1 > r.t0 + X.tol)) continue; } out.push(Object.assign(r, {q})); }
+      return out.sort((a, b) => a.t0 - b.t0);
+    };
+    const cubierto = (X, o, s) => {
+      if (s.arco) { const vu = o => Math.abs(o.t === "circulo" ? 360 : +o.barrido), a0 = o => o.t === "circulo" ? 0 : o.barrido < 0 ? o.ini + o.barrido : +o.ini, g = X.tol / (s.arco.r || 1) * 57.3; return X.A.some(q => { if (!igual(o, s, q) || dist(q.arco.c, s.arco.c) > X.tol || Math.abs(q.arco.r - s.arco.r) > X.tol) return false; if (q.z < s.z && [0.02, 0.35, 0.65, 0.98].some(f => { const w = rad(a0(s.arco) + vu(s.arco) * f); return relleno(X, [s.arco.c[0] + s.arco.r * Math.cos(w), s.arco.c[1] + s.arco.r * Math.sin(w)], q.z, s.z); })) return false; if (vu(q.arco) >= 360 - g) return true; const d = ((a0(s.arco) - a0(q.arco)) % 360 + 360 + g) % 360 - g; return d + vu(s.arco) <= vu(q.arco) + g; }); }
+      const R = tramos(X, o, s); if (!R.length) return false; let t = 0; for (const r of R) { if (r.t0 > t + X.tol) return false; t = Math.max(t, r.t1); } return t >= s.d - X.tol;
+    };
+    const Ls = o => { if (!largo.has(o)) largo.set(o, longitudObj(o) || 0); return largo.get(o); }, C = l.filter(o => cand(o) && !(o.t === "polilinea" && o.v.some(p => p[2]))), orden = new Map(l.map((o, i) => [o, i])); C.sort((a, b) => Ls(a) - Ls(b) || orden.get(a) - orden.get(b));
+    let n = 0; for (const o of C) { const P = V.map(X => X.por.get(o)); if (!P.some(p => p)) continue; if (V.every((X, i) => !P[i] || P[i].every(s => cubierto(X, o, s)))) { fuera.add(o); n++; } }
+    // líneas iguales que se montan en parte: una sola, en la de encima. Y la línea que sobra por un extremo contra una polilínea abierta igual, se corta ahí
+    const mismo = (a, b) => cl(a) === cl(b) && a.lw === b.lw && JSON.stringify([a.linea, a.pluma]) === JSON.stringify([b.linea, b.pluma]), tocada = new Set();
+    for (const o of C.slice().reverse()) {
+      if (o.t !== "linea" || fuera.has(o) || tocada.has(o)) continue; const i = V.findIndex(X => X.por.get(o)); if (i < 0) continue; const s = V[i].por.get(o)[0], tr = tramos(V[i], o, s).filter(r => mismo(o, r.q.de) && lib(r.q.de) && !tocada.has(r.q.de) && r.t1 - r.t0 > V[i].tol);
+      const m = tr.find(r => r.q.de.t === "linea" && (r.ini < -V[i].tol || r.fin > s.d + V[i].tol));
+      const en = t => [r3(o.a[0] + (o.b[0] - o.a[0]) * t / s.d), r3(o.a[1] + (o.b[1] - o.a[1]) * t / s.d)];
+      if (m) {
+        const v = m.q.de, arriba = orden.get(o) > orden.get(v) ? o : v, abajo = arriba === o ? v : o;
+        if (V.some(X => { const p = X.por.get(abajo), q = X.por.get(arriba); return p && q && [0.02, 0.35, 0.65, 0.98].some(f => relleno(X, [p[0].a[0] + (p[0].b[0] - p[0].a[0]) * f, p[0].a[1] + (p[0].b[1] - p[0].a[1]) * f], p[0].z, q[0].z)); })) continue;
+        const pts = [o.a, o.b, v.a, v.b], par = [0, null, null]; for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) { const d = dist(pts[a], pts[b]); if (d > par[0]) { par[0] = d; par[1] = pts[a]; par[2] = pts[b]; } }
+        tocada.add(o); tocada.add(v); fuera.add(abajo); if ((arriba.b[0] - arriba.a[0]) * (par[2][0] - par[1][0]) + (arriba.b[1] - arriba.a[1]) * (par[2][1] - par[1][1]) < 0) par.push(par.splice(1, 1)[0]); arriba.a = [par[1][0], par[1][1]]; arriba.b = [par[2][0], par[2][1]]; n++; continue;
+      }
+      if (s.k === "") { let a = 0, b = s.d; for (const r of tr) if (r.q.de.t === "polilinea" && !r.q.de.cerrada) { if (r.t0 <= a + V[i].tol) a = Math.max(a, r.t1); } for (const r of tr.slice().reverse()) if (r.q.de.t === "polilinea" && !r.q.de.cerrada && r.t1 >= b - V[i].tol) b = Math.min(b, r.t0); if (b - a > V[i].tol * 2 && (a > 0 || b < s.d)) { const A = a > 0 ? en(a) : o.a, B = b < s.d ? en(b) : o.b; o.a = A; o.b = B; tocada.add(o); for (const r of tr) tocada.add(r.q.de); n++; } }
+    }
+    if (!n) return; if (fuera.size) { const q = l.filter(o => !fuera.has(o)); l.length = 0; for (const o of q) l.push(o); } son(nombre, n);
+  }
+}
 /* ======================================================================== Purge: quita del documento lo que no se usa. purga(doc, q, x) lo cambia y devuelve
    {clave: {n, l: [nombres]}}. q: claves que se purgan. x: {capa, hoja, clase: lo activo, que se queda; no: ids de capas y hojas que no se tocan; clases: las
    clases a la vista (para las de la biblioteca)}. No toca lo bloqueado ni las capas de fondo. Las clases y los recursos cuentan como usados con que su nombre salga en algún sitio */
 const PURGA = [["capas", "Empty Design Layers", 1], ["hojas", "Empty Sheet Layers", 0], ["clases", "Unused Classes", 1], ["clasesBib", "Unused Library Classes", 0], ["simbolos", "Unused Symbols", 1], ["tramas", "Unused Hatches", 1], ["imagenes", "Unused Images", 1],
-  ["dobles", "Coincident Duplicate Objects", 1], ["nulos", "Zero-Length and Empty Objects", 1], ["vertices", "Redundant Vertices", 0]];
+  ["dobles", "Coincident Duplicate Objects", 1], ["solapes", "Lines on Top of Others", 1], ["solapesCl", "Lines Hidden by Another Class", 0], ["nulos", "Zero-Length and Empty Objects", 1], ["vertices", "Redundant Vertices", 0]];
 function purga(doc, q, x) {
   x = x || {}; const Q = new Set(q), no = new Set(x.no || []), out = {}, son = (k, n, c) => { const o = out[k] = out[k] || {n: 0, l: []}; o.n += c || 1; if (n !== undefined && !o.l.includes(n)) o.l.push(n); }, vps = ajenas => (doc.hojas || []).filter(h => no.has(h.id) === !!ajenas).flatMap(h => h.viewports || []);
   // todas las listas de objetos que se pueden tocar, con su nombre
-  const listas = []; for (const c of doc.capas) if (!c.fondo && !no.has(c.id)) listas.push([c.objetos, c.n]); for (const h of doc.hojas || []) if (!no.has(h.id)) { listas.push([h.objetos || [], "Sheet " + h.n]); for (const v of h.viewports || []) listas.push([v.anotaciones || [], "Sheet " + h.n]); }
+  const VP = (doc.hojas || []).flatMap(h => h.viewports || []).filter(v => !es3DVP(v)), enVP = v => ({e: v.escala || 50, clvp: v.estilos, ve: c => visClaseVP(v, c) !== 2});
+  const listas = []; for (const c of doc.capas) if (!c.fondo && !no.has(c.id)) listas.push([c.objetos, c.n, () => [{e: c.escala || 50}].concat(VP.filter(v => !v.capas || !v.capas.length || v.capas.includes(c.n)).map(enVP))]); for (const h of doc.hojas || []) if (!no.has(h.id)) { listas.push([h.objetos || [], "Sheet " + h.n, () => [{e: 1}]]); for (const v of h.viewports || []) listas.push([v.anotaciones || [], "Sheet " + h.n, () => [enVP(v)]]); }
+  for (const [n, d] of Object.entries(doc.simbolos || {})) listas.push([d.objetos || [], "Symbol " + n, () => [{e: d.pagina ? 1 : 50}].concat(VP.map(v => Object.assign(enVP(v), d.pagina ? {e: 1} : {})))]);
   const hondo = (l, f) => { for (const o of l) if (o.t === "grupo" && !o.bloq) hondo(o.objetos, f); f(l); };
   if (Q.has("nulos")) {
     const cero = o => { const j = (a, b) => dist(a, b) < 1e-3; switch (o.t) { case "linea": case "cota": case "muro": return j(o.a, o.b); case "rect": return j(o.a, o.b); case "polilinea": return o.v.length < 2 || o.v.every(p => j(p, o.v[0])); case "texto": return !String(o.txt === undefined ? "" : o.txt).trim(); case "grupo": return !o.objetos.length; case "circulo": return !(o.r > 0); case "arco": return !(o.r > 0) || !o.barrido; } return false; };
@@ -18,9 +87,15 @@ function purga(doc, q, x) {
   }
   if (Q.has("dobles")) {
     // el mismo objeto dos veces en el mismo sitio: se queda el de encima
-    const cambia = new Map(), limpia = o => { if (typeof o === "number") return Math.round(o * 100) / 100 || 0; if (!o || typeof o !== "object") return o; if (Array.isArray(o)) return o.map(limpia); if (o.t === "linea" && (o.a[0] > o.b[0] || o.a[0] === o.b[0] && o.a[1] > o.b[1])) o = Object.assign({}, o, {a: o.b, b: o.a}); const s = {}; for (const k of Object.keys(o).sort()) if (k !== "id" && k !== "bloq" && k !== "malla" && k !== "lin" && k.charAt(0) !== "_" && !(k === "objetos" && o.t !== "grupo") && o[k] !== undefined && o[k] !== null) s[k] = limpia(o[k]); return s; };
+    // (un polígono es el mismo empiece donde empiece y vaya en el sentido que vaya)
+    const giraV = v => { let m = null, km = ""; for (const w of [v, v.slice().reverse()]) { let i = 0; w.forEach((p, k) => { const q = w[i], d = Math.round(p[0] * 100) - Math.round(q[0] * 100) || Math.round(p[1] * 100) - Math.round(q[1] * 100); if (d < 0) i = k; }); const x = w.slice(i).concat(w.slice(0, i)), k = JSON.stringify(x.map(p => [Math.round(p[0] * 100), Math.round(p[1] * 100)].concat(p.slice(2)))); if (!m || k < km) { m = x; km = k; } } return m; };
+    const cambia = new Map(), limpia = o => { if (typeof o === "number") return Math.round(o * 100) / 100 || 0; if (!o || typeof o !== "object") return o; if (Array.isArray(o)) return o.map(limpia); if (o.t === "linea" && (o.a[0] > o.b[0] || o.a[0] === o.b[0] && o.a[1] > o.b[1])) o = Object.assign({}, o, {a: o.b, b: o.a}); if (o.t === "polilinea" && o.cerrada && !o.zs && Array.isArray(o.v) && o.v.length > 2) o = Object.assign({}, o, {v: giraV(o.v)}); const s = {}; for (const k of Object.keys(o).sort()) if (k !== "id" && k !== "bloq" && k !== "malla" && k !== "lin" && k.charAt(0) !== "_" && !(k === "objetos" && o.t !== "grupo") && o[k] !== undefined && o[k] !== null) s[k] = limpia(o[k]); return s; };
     for (const [l, n] of listas) hondo(l, l => { const ya = new Map(); for (let i = l.length - 1; i >= 0; i--) { const o = l[i]; if (o.t === "terreno" || o.t === "imagen" || o.caj) continue; const k = JSON.stringify(limpia(o)); if (!ya.has(k)) ya.set(k, o); else if (!o.bloq) { cambia.set(o.id, ya.get(k).id); l.splice(i, 1); son("dobles", n); } } });
     if (cambia.size) for (const [l] of listas) hondo(l, l => { for (const o of l) if (o.de && cambia.has(o.de)) o.de = cambia.get(o.de); });
+  }
+  if (Q.has("solapes") || Q.has("solapesCl")) {
+    const D0 = D, M0 = MIVIS; D = doc; MIVIS = null;
+    try { for (const k of ["solapes", "solapesCl"]) if (Q.has(k)) for (const [l, n, vistas] of listas) { let vv = null; hondo(l, l => quitaSolapes(l, n, vv || (vv = vistas()), k === "solapesCl", (n, c) => son(k, n, c))); } } finally { D = D0; MIVIS = M0; }
   }
   if (Q.has("vertices")) for (const [l, n] of listas) hondo(l, l => { for (const o of l) {
     if (o.t !== "polilinea" || o.bloq || o.zs || o.v.length < 3) continue; const v = o.v.slice(), min = o.cerrada ? 3 : 2;
@@ -89,7 +164,7 @@ const Ops = (() => {
     update_sheet: "Change a sheet layer {sheet, set: {...}}.",
     add_viewport: "Add a viewport {sheet, name, scale, layers: [names], crop: [[x,y],[x,y]] model mm (rectangle), center: [x,y] paper mm} → id.",
     update_viewport: "Change a viewport {sheet, viewport, set: {...}}. Fields: escala, centro, giro (degrees), recorte (polygon, model mm, any shape), capas (layers shown), capasGris (of those, grayed), clases {class: true|false|\"gris\"}, estilos (class overrides only here: {class: {lw, linea, pluma, relleno}}), avanzado {grosor, tipo, trama, texto} (multipliers for line weight, line type, hatch, text), borde (class of the visible crop line), titulo, rotulo {num, pos, pt, escala} (drawing label).",
-    purge: "Remove what is not used {what?: [capas|hojas|clases|simbolos|tramas|imagenes|dobles|nulos|vertices] (empty design layers, empty sheet layers, unused classes, symbols, hatches, images, coincident duplicate objects, zero-length and empty objects, redundant vertices; default: all but hojas and vertices)} → what was removed. Locked objects stay. Only when Enrique asks.",
+    purge: "Remove what is not used {what?: [capas|hojas|clases|simbolos|tramas|imagenes|dobles|solapes|solapesCl|nulos|vertices] (empty design layers, empty sheet layers, unused classes, symbols, hatches, images, coincident duplicate objects, lines lying on top of others in the same layer (fully covered ones go, partly overlapping equal ones become one), the same when another class hides them, zero-length and empty objects, redundant vertices; default: all but hojas, solapesCl and vertices)} → what was removed. Locked objects stay. Only when Enrique asks.",
     define_class: "Create or edit a class {name, lw?, linea?, pluma?, relleno?}.",
   };
   const fallo = m => { throw new Error(m); };
